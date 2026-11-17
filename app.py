@@ -58,6 +58,7 @@ except AttributeError:
         database_module.DB_URL = fallback_url
         return str(fallback_path)
 
+from builder_workflow import campaign_audience
 from source_data import load_area_dna, load_catalog
 try:
     from source_data import load_builder_directory
@@ -571,12 +572,17 @@ def builder_completion(project: Project) -> int:
     return 18 + seed % 69
 
 
+def builder_workspace_banner(builder, city: str, title: str, description: str) -> None:
+    st.html(f"<section class='pc-builder-hero'><div class='pc-builder-kicker'>BUILDER WORKSPACE · {html.escape(city)}</div><h1>{html.escape(title)}</h1><p>{html.escape(description)}</p><div class='pc-builder-badge'>{html.escape(builder.name if builder else 'Your portfolio')}</div></section>")
+    st.space("small")
+
+
 def show_builder_portfolio(db, user: User, city: str):
     builder = db.get(Builder, user.builder_id) if user.builder_id else None
     if not builder:
         st.error("This builder login is not linked to a demo builder account.")
         return
-    top_header("Portfolio MIS", f"Management snapshot for {builder.name} · {city}")
+    builder_workspace_banner(builder, city, "Your portfolio, at a glance", "Track project progress, prioritise follow-ups and turn buyer interest into the next conversation.")
     projects = db.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city).order_by(Project.name)).all()
     if not projects:
         st.info("No demo projects are assigned to this builder in the selected market.")
@@ -2313,7 +2319,7 @@ def render_lead_timeline(record: dict) -> None:
 
 def show_leads(db, user: User, city: str):
     builder = db.get(Builder, user.builder_id)
-    top_header("Buyer demand & campaigns", f"{builder.name if builder else 'Your portfolio'} · follow-up, segmentation and soft campaign workspace.")
+    builder_workspace_banner(builder, city, "From enquiry to opportunity", "Manage buyer requests, prepare site visits and build a relevant campaign audience from submitted enquiries.")
     records = builder_leads(db, user.builder_id, city)
     workflow_records = [r for r in records if workflow_is_operational(r)]
     response_hours = []
@@ -2336,7 +2342,7 @@ def show_leads(db, user: User, city: str):
     conversion_cols = st.columns(2)
     conversion_cols[0].metric("Recorded contact → visit", f"{len(contacted_visits) / len(contacted) * 100:.1f}%" if contacted else "No contact records", help=f"{len(contacted_visits)} of {len(contacted)} contacted workflow leads have a scheduled/completed visit record.", border=True)
     conversion_cols[1].metric("Recorded visit → booking", f"{len(visited_bookings) / len(visited) * 100:.1f}%" if visited else "No visit records", help=f"{len(visited_bookings)} of {len(visited)} leads with a visit record are marked booked.", border=True)
-    tab_leads, tab_inventory, tab_campaigns = st.tabs(["Lead pipeline", "Project inventory", "Segments & soft campaigns"])
+    tab_leads, tab_inventory, tab_campaigns = st.tabs(["Lead pipeline", "Project inventory", "Campaign studio"])
     with tab_leads:
         if not records:
             st.info("No leads match this builder portfolio in the selected market.")
@@ -2409,25 +2415,23 @@ def show_leads(db, user: User, city: str):
     with tab_inventory:
         show_builder_inventory(db, user, city)
     with tab_campaigns:
-        if not records:
-            st.info("No portfolio leads are available for segmentation.")
+        st.markdown("#### Build your next buyer conversation")
+        st.caption("Submitted enquiries → marketing consent → relevant audience → campaign preview. Seeded sample leads are excluded; previews do not send messages.")
+        if not workflow_records:
+            st.info("No submitted enquiries or referrals yet. Buyer requests for your projects will appear here. Marketing consent is required for a campaign preview.")
         else:
-            localities = ["Any locality"] + sorted({r["Locality"] for r in records})
-            projects = ["Any project"] + sorted({r["Project"] for r in records})
+            localities = ["Any locality"] + sorted({r["Locality"] for r in workflow_records})
+            projects = ["Any project"] + sorted({r["Project"] for r in workflow_records})
             c1, c2, c3 = st.columns(3)
             locality_filter = c1.selectbox("Locality segment", localities, key="campaign-locality")
             project_filter = c2.selectbox("Project segment", projects, key="campaign-project")
             recency_days = c3.selectbox("Recent activity", ["Any time", "Last 7 days", "Last 30 days", "Last 90 days"], index=2, key="campaign-recency")
             days = {"Any time": 100000, "Last 7 days": 7, "Last 30 days": 30, "Last 90 days": 90}[recency_days]
-            segment = [r for r in records if r["Marketing eligible"]
-                       and (locality_filter == "Any locality" or r["Locality"] == locality_filter)
-                       and (project_filter == "Any project" or r["Project"] == project_filter)
-                       and (datetime.utcnow()-r["Lead"].last_activity).days <= days]
-            st.markdown("#### Campaign agent")
-            st.caption("A reviewable, multi-step campaign workflow inspired by the Utkarsh demo. The agent prepares a soft-campaign preview; it does not contact buyers.")
+            segment = campaign_audience(workflow_records, locality_filter, project_filter, days=days)
+            st.caption("Each buyer appears once. Closed leads and bookings are excluded; current marketing consent is checked on every refresh.")
             stage_cols = st.columns(4)
             stage_data = [
-                ("01 · Audience", f"{len(records)} lead records", "Filters by locality, project and recent activity."),
+                ("01 · Audience", f"{len(workflow_records)} submitted requests", "Buyer enquiries and channel-partner referrals only."),
                 ("02 · Consent gate", f"{len(segment)} eligible", "Excludes anyone without builder-marketing consent."),
                 ("03 · Channel", "Choose below", "SMS, WhatsApp or voice bot preview."),
                 ("04 · Outcome", "Simulation only", "Illustrative responses; no delivery or send."),
@@ -2438,7 +2442,12 @@ def show_leads(db, user: User, city: str):
                     st.markdown(f"**{value}**")
                     st.caption(detail)
             st.metric("Consent-eligible audience", len(segment), help="Filtered to buyers with synthetic builder-marketing consent.", border=True)
-            channel = st.radio("Campaign channel", ["SMS · Twilio", "WhatsApp · Twilio", "Voice bot · Twilio"], horizontal=True, key="campaign-channel")
+            if segment:
+                with st.expander("Review campaign audience", expanded=True):
+                    st.dataframe(pd.DataFrame([{key: row[key] for key in ["Buyer name", "Project", "Locality", "Budget", "Configuration", "Source", "Status"]} for row in segment]), hide_index=True, width="stretch", alt="Unique, consent-eligible submitted enquiries used for this campaign preview")
+            else:
+                st.info("No active, consent-eligible buyers match these filters. Widen the filters or review consent in the lead pipeline.")
+            channel = st.segmented_control("Campaign channel", ["SMS · Twilio", "WhatsApp · Twilio", "Voice bot · Twilio"], default="SMS · Twilio", required=True, key="campaign-channel")
             campaign_name = st.text_input("Campaign name", value=f"{city} buyer update · demo", key="soft-campaign-name")
             message = st.text_area("Draft", value="Hello, we have a project update that may match your stated preferences. Would you like more details?", key="soft-campaign-message")
             twilio_config = twilio_live_config(channel)
@@ -2465,11 +2474,11 @@ def show_leads(db, user: User, city: str):
                 clicks = int(round(len(segment) * random.Random(len(segment) + len(campaign_name) + len(channel)).uniform(.12, .38)))
                 campaign = Campaign(builder_id=user.builder_id, name=campaign_name.strip() or "Untitled demo campaign",
                     segment=f"{channel} · {locality_filter} · {project_filter} · activity {recency_days} · consent eligible",
-                    audience_size=len(records), eligible_count=len(segment), simulated_clicks=clicks, status="Simulated")
+                    audience_size=len(workflow_records), eligible_count=len(segment), simulated_clicks=clicks, status="Simulated")
                 db.add(campaign)
                 db.add(AuditLog(actor_id=user.id, action="campaign_simulated", detail=campaign.name))
                 db.commit()
-                st.success(f"Campaign agent complete · audience checked: {len(records)} · consent eligible: {len(segment)} · channel: {channel.split(' ·')[0]} · illustrative responses: {clicks}. Nothing was sent.")
+                st.success(f"Campaign agent complete · audience checked: {len(workflow_records)} · consent eligible: {len(segment)} · channel: {channel.split(' ·')[0]} · illustrative responses: {clicks}. Nothing was sent.")
             with st.expander("Live Twilio delivery · one test message or call"):
                 st.caption(f"This action contacts only the configured test destination ({masked_receiver}). It does not contact the synthetic buyer records.")
                 entered_pin = st.text_input("Private campaign send PIN", type="password", key="campaign-live-pin")
@@ -2492,10 +2501,6 @@ def show_leads(db, user: User, city: str):
                         st.success(f"Twilio accepted one live {channel.split(' ·')[0]} test to phone {masked_receiver}. Delivery status: {twilio_result['status']}.")
                     except (ValueError, RuntimeError, requests.RequestException) as exc:
                         st.error(str(exc) if isinstance(exc, (ValueError, RuntimeError)) else "Twilio could not be reached. Check the private account configuration and try again.")
-            campaigns = db.scalars(select(Campaign).where(Campaign.builder_id == user.builder_id).order_by(Campaign.created_at.desc())).all()
-            st.subheader("Previous soft campaign simulations")
-            st.dataframe(pd.DataFrame([{"Campaign": c.name, "Segment / channel": c.segment, "Eligible": c.eligible_count,
-                "Illustrative responses": c.simulated_clicks, "Status": c.status, "Created": c.created_at.strftime("%d %b %Y")} for c in campaigns]), width="stretch", hide_index=True, alt="Saved synthetic soft campaign summaries")
 
 
 def show_segments(db, user: User, city: str):
@@ -2537,6 +2542,31 @@ def show_segments(db, user: User, city: str):
 
 def assistant_answer(db, user: User, city: str, question: str) -> str:
     q = question.lower().strip()
+    if user.role == "builder":
+        records = builder_leads(db, user.builder_id, city) if user.builder_id else []
+        requests = [row for row in records if workflow_is_operational(row)]
+        if any(term in q for term in ("campaign", "audience", "consent", "marketing")):
+            audience = campaign_audience(records, days=30)
+            return (f"**Campaign audience · {city}**\n\n{len(requests)} submitted enquiries/referrals are assigned to your portfolio. "
+                    f"**{len(audience)} unique buyers** currently qualify for a campaign preview within the last 30 days.\n\n"
+                    "Eligibility requires a submitted enquiry or referral, current builder-marketing consent and an active lead. Seeded samples, bookings and closed leads are excluded. "
+                    "Open **Buyer demand & campaigns → Campaign studio** to filter and review the audience. A preview does not contact buyers.")
+        if any(term in q for term in ("visit", "appointment")):
+            visits = [row for row in requests if row["Status"] in {"Site visit requested", "Site visit scheduled"}]
+            if not visits:
+                return "No submitted enquiries currently have a requested or scheduled site visit in this market. Review qualified enquiries in the lead pipeline before proposing a visit."
+            return "**Site visits needing attention**\n\n" + "\n".join(f"- {row['Buyer name']} · {row['Project']} · {row['Status']}" for row in visits[:8]) + "\n\nReview the lead timeline for appointment details before following up."
+        if any(term in q for term in ("follow", "due", "priority", "priorit", "enquir", "lead", "buyer", "intent")):
+            due = sorted([row for row in requests if lead_followup_due(row)], key=lambda row: row["Lead"].last_activity)
+            if any(term in q for term in ("follow", "due")):
+                return ("**Follow-ups due**\n\n" + "\n".join(f"- {row['Buyer name']} · {row['Project']} · {row['Status']}" for row in due[:8]) + "\n\nOpen the lead pipeline to review the due date and contact permission.") if due else "No submitted enquiries have an overdue recorded follow-up in this market. Check the lead pipeline for new requests without a follow-up date."
+            ranked = sorted([row for row in requests if row["Status"] not in {"Booked", "Closed - lost", "Closed - cancelled"}], key=lambda row: row["Intent score"], reverse=True)
+            return ("**Active submitted enquiries**\n\n" + "\n".join(f"- {row['Buyer name']} · {row['Project']} · {row['Status']} · demo intent {row['Intent score']}/100" for row in ranked[:8]) + "\n\nIntent scores are illustrative; review the recorded request and consent before acting.") if ranked else "No active submitted enquiries are assigned to your portfolio in this market yet. Seeded sample leads are excluded from this summary."
+        if any(term in q for term in ("portfolio", "project", "inventory")):
+            own = db.scalars(select(Project).where(Project.builder_id == user.builder_id, Project.city == city)).all()
+            return f"**Portfolio snapshot · {city}**\n\n{len(own)} demo projects · {len(requests)} submitted enquiries/referrals · {sum(row['Status'] == 'Booked' for row in requests)} recorded bookings.\n\nOpen Portfolio overview for project details. Inventory and construction completion shown there are labelled demo proxies."
+        return "I can help with your portfolio’s submitted enquiries, overdue follow-ups, requested site visits and consent-eligible campaign audience. Which would you like to review?"
+
     locality_rows = db.scalars(select(Locality).where(Locality.city == city)).all()
     all_projects = db.scalars(select(Project)).all()
     projects_in_market = [p for p in all_projects if p.city == city]
@@ -2694,11 +2724,25 @@ def show_assistant(db, user: User, city: str, with_header: bool = True, floating
     cid = st.session_state[conv_key]
     messages = db.scalars(select(AIMessage).where(AIMessage.conversation_id == cid).order_by(AIMessage.created_at)).all()
     question = None
+    is_builder = user.role == "builder"
+    builder_prompts = ["Which enquiries should I prioritise?", "Who needs a follow-up?", "Who can enter a campaign?", "Which site visits need attention?"]
     with st.container(key="propclue-chat"):
-        st.html("<div class='pc-chat-heading'><div class='pc-chat-mark'>P<span>✦</span></div><div><div class='pc-chat-eyebrow'>YOUR PROPERTY COMPANION</div><h3>Ask PropClue</h3><p>A little clarity. A more confident next step.</p></div></div>")
-        st.caption(f":material/location_on: {context_label or city} · Property research")
+        chat_eyebrow = "YOUR BUILDER COMPANION" if is_builder else "YOUR PROPERTY COMPANION"
+        chat_subtitle = "Clear priorities for your next buyer conversation." if is_builder else "A little clarity. A more confident next step."
+        st.html(f"<div class='pc-chat-heading'><div class='pc-chat-mark'>P<span>✦</span></div><div><div class='pc-chat-eyebrow'>{chat_eyebrow}</div><h3>Ask PropClue</h3><p>{chat_subtitle}</p></div></div>")
+        st.caption(f":material/location_on: {city} · Builder workspace" if is_builder else f":material/location_on: {context_label or city} · Property research")
+        if is_builder and messages:
+            with st.expander("Suggested questions"):
+                for index, prompt in enumerate(builder_prompts):
+                    if st.button(prompt, key=f"propclue-builder-prompt-{user.id}-{index}", width="stretch"):
+                        question = prompt
         with st.container(height=320 if floating else 440, border=False, key="propclue-chat-messages", autoscroll=True):
-            if not messages:
+            if not messages and is_builder:
+                st.html("<div class='pc-chat-welcome'><span>Your next action starts here.</span><p>Prioritise enquiries, visits and campaign audiences.</p></div>")
+                for index, prompt in enumerate(builder_prompts):
+                    if st.button(prompt, key=f"propclue-builder-prompt-{user.id}-{index}", width="stretch"):
+                        question = prompt
+            if not messages and not is_builder:
                 st.html("<div class='pc-chat-welcome'><span>Let’s make sense of your options.</span><p>Ask about a property, explore the neighbourhood, or understand what to check before you buy.</p></div>")
                 prompts = [
                     ("Document checklist", "What legal documents should I check before buying a property?", ":material/fact_check:"),
@@ -2714,12 +2758,12 @@ def show_assistant(db, user: User, city: str, with_header: bool = True, floating
                     st.caption("You" if message.role == "user" else "PropClue")
                     st.markdown(message.content)
         with st.container(key="propclue-chat-composer"):
-            typed_question = st.chat_input("Ask about a property or locality…", key=f"propclue-chat-input-{user.id}", max_chars=2000)
+            typed_question = st.chat_input("Ask about leads, visits or campaigns…" if is_builder else "Ask about a property or locality…", key=f"propclue-chat-input-{user.id}", max_chars=2000)
             if typed_question:
                 question = typed_question
-        st.caption("Research guidance · Verify prices, documents and availability before deciding.")
+        st.caption("Portfolio guidance · Review enquiry history and consent before contacting buyers." if is_builder else "Research guidance · Verify prices, documents and availability before deciding.")
         with st.expander("About these answers", icon=":material/info:"):
-            st.caption("This demo uses catalogue context and predefined responses, not an external AI model. Legal and bank approval require verified documents. Nearby places and investment scenarios may be synthetic and are labelled in the answers.")
+            st.caption("Builder answers use your assigned portfolio, submitted enquiry history and current consent. Seeded sample leads are excluded from campaign and enquiry summaries. Responses are predefined guidance; they do not contact buyers or confirm a booking." if is_builder else "This demo uses catalogue context and predefined responses, not an external AI model. Legal and bank approval require verified documents. Nearby places and investment scenarios may be synthetic and are labelled in the answers.")
     if question and question.strip():
         with st.spinner("Finding the relevant details…"):
             answer = assistant_answer(db, user, city, question.strip())
@@ -3465,6 +3509,16 @@ def main():
         st.markdown("""
         <style>
         section[data-testid="stSidebar"],button[data-testid="stSidebarCollapsedControl"]{display:none!important}
+        .pc-builder-hero {padding:1.8rem 2rem;border:1px solid #dce8ed;border-radius:22px;background:linear-gradient(115deg,#0c213c,#164b59);box-shadow:0 8px 24px #0c213c12;color:#fff;margin:1rem 0}
+        .pc-builder-kicker {font-size:.68rem;font-weight:750;letter-spacing:.13em;color:#8de1cc}
+        .pc-builder-hero h1 {font-size:clamp(1.6rem,3vw,2.3rem);font-weight:750;letter-spacing:-.04em;color:#fff;margin:.65rem 0;padding:0;line-height:1.15}
+        .pc-builder-hero p {color:#cfdee5;font-size:.94rem;max-width:750px;line-height:1.6;margin:0 0 1rem}
+        .pc-builder-badge {display:inline-block;padding:.35rem .7rem;border:1px solid #6fb0b84d;border-radius:99px;color:#b9f2e4;font-size:.76rem;background:#ffffff0a}
+        .st-key-builder-workspace [role="tablist"] {background:#edf3f6;padding:6px;border-radius:14px;gap:6px;border:1px solid #dbe6ec}
+        .st-key-builder-workspace [role="tab"] {border-radius:10px;padding:.7rem 1.1rem;color:#476176;font-weight:650}
+        .st-key-builder-workspace [role="tab"][aria-selected="true"] {background:#fff;color:#0f766e;box-shadow:0 2px 8px #0c213c0d}
+        .st-key-builder-workspace [role="tabpanel"] {padding-top:1rem}
+        @media(max-width:640px){.pc-builder-hero{padding:1.3rem}.st-key-builder-workspace [role="tab"]{padding:.5rem;font-size:.8rem}}
         .st-key-primary-navigation {background:#edf3f6;border:1px solid #dbe6ec;border-radius:16px;padding:6px;box-shadow:0 3px 12px rgba(15,35,55,.04)}
         .st-key-primary-navigation a {justify-content:center!important;border-radius:11px!important;padding:.7rem .65rem!important;color:#476176!important;font-weight:650!important;white-space:nowrap!important;transition:background .15s,box-shadow .15s}
         .st-key-primary-navigation a p {font-size:.9rem!important;font-weight:650!important;letter-spacing:-.02em}
@@ -3489,7 +3543,6 @@ def main():
             ],
             "builder": [
                 st.Page(lambda: show_builder_portfolio(db, user, city), title="Portfolio MIS", url_path="portfolio-overview", icon=":material/monitoring:"),
-                st.Page(lambda: show_builder_market_workspace(db, user, city), title="Market intelligence", url_path="builder-market", icon=":material/trending_up:"),
                 st.Page(lambda: show_leads(db, user, city), title="Buyer demand & campaigns", url_path="buyer-demand-leads", icon=":material/group:"),
             ],
             "channel_partner": [
@@ -3516,14 +3569,14 @@ def main():
             module_cols = st.columns(len(role_pages), gap="small")
             labels_by_role = {
                 "buyer": ["Search Property", "Map Intelligence", "Compare & save"],
-                "builder": ["Portfolio MIS", "Market intelligence", "Buyer demand"],
+                "builder": ["Portfolio overview", "Buyer demand & campaigns"],
                 "channel_partner": ["Partner workspace"],
                 "admin": ["Platform", "Data coverage", "Map Intelligence", "Markets"],
             }
             nav_labels = labels_by_role.get(user.role, labels_by_role["buyer"])
             for col, page, label in zip(module_cols, role_pages, nav_labels):
                 with col:
-                    nav_icon = {"Search Property": ":material/search:", "Map Intelligence": ":material/map:", "Compare & save": ":material/bookmarks:"}.get(label, ":material/dashboard:")
+                    nav_icon = {"Search Property": ":material/search:", "Map Intelligence": ":material/map:", "Compare & save": ":material/bookmarks:", "Portfolio overview": ":material/space_dashboard:", "Buyer demand & campaigns": ":material/groups:"}.get(label, ":material/dashboard:")
                     st.page_link(page, label=label, icon=nav_icon, width="stretch")
         with market_header:
             city = get_city_filter(db, user)
@@ -3567,7 +3620,11 @@ def main():
         """)
         if not map_route and not market_route:
             assistant_launcher(db, user, city)
-        navigation.run()
+        if user.role == "builder":
+            with st.container(key="builder-workspace"):
+                navigation.run()
+        else:
+            navigation.run()
 
 
 main()
