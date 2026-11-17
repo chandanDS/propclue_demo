@@ -2062,11 +2062,9 @@ def show_map(db, user: User, city: str, show_header: bool = True):
         render_hover_map(data=map_payload, key=f"hover-map-v5-{market_slug}-{center_slug}")
         radius_anchor = str(selected_property["project_name"]) if selected_property is not None else str(center["name"])
         st.caption(f"Radius centered on {radius_anchor}. Project coordinates are approximate locality offsets. Map hover updates the adjacent detail pane; base map attribution: © OpenStreetMap contributors.")
-        map_assist_col = st.columns([1, 2, 1])[1]
-        with map_assist_col.popover("✦ Ask PropClue about this area", type="primary", width="stretch"):
-            st.caption("Ask about legal/title evidence, bank approval, proximity, or investment scenarios.")
-            show_assistant(db, user, city, with_header=False, floating=True)
         st.session_state["assistant_map_context"] = {"name": str(focus["name"]), "project_name": str(selected_property["project_name"]) if selected_property is not None else "", "slug": str(focus["slug"]), "latitude": map_center_lat, "longitude": map_center_lon, "radius_km": float(radius_km)}
+        assistant_launcher(db, user, city, context_label=radius_anchor)
+
 
     nearby_slugs = set(nearby["slug"].astype(str))
     radius_listings = matching_listings[matching_listings["locality_match_slug"].astype(str).isin(nearby_slugs)].copy()
@@ -2679,10 +2677,14 @@ def assistant_answer(db, user: User, city: str, question: str) -> str:
     return "Ask about a project’s USP or demo legal checklist, a locality’s QoQ/YoY trend, nearby highlights, or select a project to get a focused answer."
 
 
-def show_assistant(db, user: User, city: str, with_header: bool = True, floating: bool = False):
+def assistant_launcher(db, user: User, city: str, context_label: str = "") -> None:
+    with st.popover("Ask PropClue", icon=":material/chat_bubble:", type="primary", key="propclue-launcher", help="Open your property research assistant"):
+        show_assistant(db, user, city, with_header=False, floating=True, context_label=context_label)
+
+
+def show_assistant(db, user: User, city: str, with_header: bool = True, floating: bool = False, context_label: str = ""):
     if with_header:
-        top_header("PropClue assistant", "Ask in plain language about a project, market trend, documents or nearby amenities.")
-    st.caption("Ask about a project’s legal/title checklist, whether bank approval is verified, nearby locations in the selected radius, or an illustrative 1/3/5-year investment scenario. The demo has no official legal or bank feed and calls no external LLM.")
+        top_header("Ask PropClue", "A little clarity for your next property decision.")
     conv_key = f"conversation_id_{user.id}"
     if conv_key not in st.session_state:
         conversation = AIConversation(user_id=user.id, title="Demo property questions")
@@ -2691,24 +2693,41 @@ def show_assistant(db, user: User, city: str, with_header: bool = True, floating
         st.session_state[conv_key] = conversation.id
     cid = st.session_state[conv_key]
     messages = db.scalars(select(AIMessage).where(AIMessage.conversation_id == cid).order_by(AIMessage.created_at)).all()
-    message_area = st.container(height=340 if floating else None) if floating else st.container()
-    with message_area:
-        for message in messages[-20:]:
-            with st.chat_message(message.role):
-                st.markdown(message.content)
-    if floating:
-        with st.form(f"floating-chat-form-{user.id}", clear_on_submit=True):
-            question = st.text_input("Ask PropClue", placeholder="Ask about a project, price, or documents…", label_visibility="collapsed")
-            submitted = st.form_submit_button("Send message", type="primary", width="stretch")
-        if submitted and question.strip():
+    question = None
+    with st.container(key="propclue-chat"):
+        st.html("<div class='pc-chat-heading'><div class='pc-chat-mark'>P<span>✦</span></div><div><div class='pc-chat-eyebrow'>YOUR PROPERTY COMPANION</div><h3>Ask PropClue</h3><p>A little clarity. A more confident next step.</p></div></div>")
+        st.caption(f":material/location_on: {context_label or city} · Property research")
+        with st.container(height=320 if floating else 440, border=False, key="propclue-chat-messages", autoscroll=True):
+            if not messages:
+                st.html("<div class='pc-chat-welcome'><span>Let’s make sense of your options.</span><p>Ask about a property, explore the neighbourhood, or understand what to check before you buy.</p></div>")
+                prompts = [
+                    ("Document checklist", "What legal documents should I check before buying a property?", ":material/fact_check:"),
+                    ("Nearby essentials", "What schools, hospitals and public transport are nearby?", ":material/near_me:"),
+                    ("Price trends", f"What are the property price trends in {context_label or city}?", ":material/trending_up:"),
+                ]
+                st.caption("A few places to start")
+                for index, (label, prompt, icon) in enumerate(prompts):
+                    if st.button(label, icon=icon, key=f"propclue-chat-prompt-{user.id}-{index}", width="stretch"):
+                        question = prompt
+            for message in messages[-20:]:
+                with st.chat_message(message.role, avatar=":material/person:" if message.role == "user" else ":material/auto_awesome:"):
+                    st.caption("You" if message.role == "user" else "PropClue")
+                    st.markdown(message.content)
+        with st.container(key="propclue-chat-composer"):
+            typed_question = st.chat_input("Ask about a property or locality…", key=f"propclue-chat-input-{user.id}", max_chars=2000)
+            if typed_question:
+                question = typed_question
+        st.caption("Research guidance · Verify prices, documents and availability before deciding.")
+        with st.expander("About these answers", icon=":material/info:"):
+            st.caption("This demo uses catalogue context and predefined responses, not an external AI model. Legal and bank approval require verified documents. Nearby places and investment scenarios may be synthetic and are labelled in the answers.")
+    if question and question.strip():
+        with st.spinner("Finding the relevant details…"):
             answer = assistant_answer(db, user, city, question.strip())
             db.add_all([AIMessage(conversation_id=cid, role="user", content=question.strip()), AIMessage(conversation_id=cid, role="assistant", content=answer)])
             db.commit()
-            st.rerun()
-        st.caption("Legal/title status and bank approval are reported only from attached evidence; none is connected in this demo. Nearby POIs and investment horizons are clearly labeled scenarios.")
-        with st.expander("Try a prompt"):
-            st.write("Properties under ₹10k/sq ft? · Details for Devanahalli Residences 42 · Is this property dispute-free? · Show EC and Khata status · What is the YoY appreciation? · What are this project's USPs?")
-        return
+        st.rerun()
+
+
 def show_activity(db, user: User):
     top_header("My activity", "A timeline of demo events attached to your buyer account.")
     rows = db.scalars(select(Event).where(Event.buyer_id == user.id).order_by(Event.event_at.desc()).limit(80)).all()
@@ -3522,29 +3541,32 @@ def main():
         current_path = "/" + navigation.url_path.strip("/")
         map_route = current_path.endswith(("/map-explorer", "/admin-map"))
         market_route = current_path.endswith(("/market-overview", "/market-intelligence", "/admin-market"))
-        st.markdown("""
+        st.html("""
         <style>
-        div[data-testid="stPopover"] { position: fixed !important; display: inline-flex !important; width: max-content !important; max-width: calc(100vw - 1.5rem) !important; left: auto !important; right: 1.5rem !important; bottom: 1.25rem !important; z-index: 99999 !important; }
-        div[data-testid="stPopover"] button, button[title="Open the PropClue property assistant"] { display: inline-flex !important; width: 220px !important; min-width: 220px !important; min-height: 64px !important; justify-content: center !important; border-radius: 999px !important; padding: .8rem 1.45rem !important; box-shadow: 0 10px 32px rgba(14, 116, 109, .38) !important; font-weight: 800 !important; font-size: 1.2rem !important; border: 2px solid rgba(255,255,255,.9) !important; }
-        div[data-testid="stPopover"] button p, button[title="Open the PropClue property assistant"] p { font-size: 1.2rem !important; font-weight: 800 !important; }
-        div[data-testid="stPopoverBody"] { width: min(410px, calc(100vw - 2rem)) !important; }
-        @media (max-width: 640px) { div[data-testid="stPopover"] { right: .75rem !important; bottom: .75rem !important; } div[data-testid="stPopover"] button, button[title="Open the PropClue property assistant"] { width: 190px !important; min-width: 190px !important; min-height: 56px !important; font-size: 1.05rem !important; } }
+        .st-key-propclue-launcher {position:fixed;right:1.5rem;bottom:1.4rem;z-index:9999;width:auto!important}
+        .st-key-propclue-launcher button[aria-haspopup="dialog"] {min-height:50px;border-radius:16px;padding:.65rem 1.1rem;background:#0c213c;border:1px solid #25455f;box-shadow:0 6px 22px #0c213c26;gap:.6rem}
+        .st-key-propclue-launcher button[aria-haspopup="dialog"]:hover {background:#15364c;border-color:#0d9488}
+        .st-key-propclue-launcher button[aria-haspopup="dialog"] p {font-size:.9rem;font-weight:650}
+        [role="dialog"]:has(.st-key-propclue-chat) {position:fixed!important;right:24px!important;bottom:88px!important;top:auto!important;left:auto!important;transform:none!important;width:min(430px,calc(100vw - 24px))!important;border:1px solid #dce6ec;border-radius:22px;box-shadow:0 18px 65px #0c213c24;background:#fff;max-height:calc(100dvh - 112px)!important;overflow-y:auto}
+        .st-key-propclue-chat {gap:.65rem}
+        .pc-chat-heading {display:flex;gap:12px;align-items:center;padding:4px 0 12px;border-bottom:1px solid #edf2f5}
+        .pc-chat-mark {display:flex;align-items:center;justify-content:center;position:relative;width:46px;height:46px;flex-shrink:0;border-radius:15px;background:#0c213c;color:#fff;font-size:23px;font-weight:750}
+        .pc-chat-mark span {position:absolute;right:-4px;bottom:-4px;background:#d9f5ed;color:#0f766e;border:3px solid white;border-radius:50%;font-size:15px;width:24px;height:24px;text-align:center}
+        .pc-chat-eyebrow {color:#0f766e;font-size:9px;font-weight:750;letter-spacing:.12em}
+        .pc-chat-heading h3 {margin:3px 0 2px;padding:0;font-size:21px;letter-spacing:-.035em;color:#102b43}
+        .pc-chat-heading p {margin:0;color:#728393;font-size:11px;line-height:1.5}
+        .st-key-propclue-chat-messages {background:#f7f9fb;border:1px solid #edf2f5;border-radius:16px;padding:14px}
+        .pc-chat-welcome {padding:14px 0 7px}.pc-chat-welcome span {font-size:18px;font-weight:650;letter-spacing:-.025em;color:#16334a;line-height:1.4}
+        .pc-chat-welcome p {font-size:13px;color:#6b7f90;line-height:1.6;margin:9px 0}
+        .st-key-propclue-chat-messages button {background:#fff;border:1px solid #dde7ec;border-radius:11px;justify-content:flex-start;padding:.55rem .75rem;color:#294b60}
+        .st-key-propclue-chat-messages button:hover {border-color:#0d9488;background:#effaf7}
+        .st-key-propclue-chat-messages button p {font-size:12px}
+        .st-key-propclue-chat-composer {border-top:1px solid #edf2f5;padding-top:8px}
+        @media(max-width:640px){.st-key-propclue-launcher {right:12px;bottom:12px}.st-key-propclue-chat-messages {max-height:42dvh}}
         </style>
-        """, unsafe_allow_html=True)
-        if map_route:
-            st.markdown("""
-            <style>
-            div[data-testid="stPopover"] { left:50% !important; right:auto !important; bottom:1rem !important; transform:translateX(-50%) !important; }
-            div[data-testid="stPopover"] button, button[title="Open the PropClue property assistant"] { width:min(520px,92vw) !important; min-width:min(520px,92vw) !important; min-height:68px !important; border-radius:22px !important; background:linear-gradient(115deg,#0d9488,#087e8b) !important; }
-            div[data-testid="stPopoverBody"] { width:min(660px,94vw) !important; }
-            @media(max-width:640px){div[data-testid="stPopover"]{bottom:.6rem!important}div[data-testid="stPopover"] button{min-width:92vw!important}}
-            </style>
-            """, unsafe_allow_html=True)
+        """)
         if not map_route and not market_route:
-            with st.popover("Ask PropClue · map, documents & investment", type="primary", help="Ask about property details, legal evidence, bank status, nearby POIs, or illustrative investment scenarios"):
-                st.markdown("#### Property intelligence assistant")
-                st.caption("Ask about legal/title checks, bank approval evidence, nearby schools, hospitals, tech parks, transit and other radius signals, or whether an investment scenario fits your assumptions.")
-                show_assistant(db, user, city, with_header=False, floating=True)
+            assistant_launcher(db, user, city)
         navigation.run()
 
 
