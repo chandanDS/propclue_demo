@@ -2539,7 +2539,7 @@ def show_compare(db, user: User, city: str):
 
 
 def show_market_workspace(db, user: User, city: str):
-    page_title("Search property", "Filter the catalogue, or ask AI a question in your own words.")
+    page_title("Search property")
     show_source_catalog(db, st.session_state.get("market_slug"), city, user=user)
     previous = db.scalars(select(SavedProperty).where(SavedProperty.user_id == user.id)).all()
     if previous:
@@ -2915,6 +2915,70 @@ def show_builder_score_panel(city_listings: pd.DataFrame, listing: pd.Series, ci
         st.caption("Google Maps · rating and rating count fetched live for this view. Data is not stored. Verify the profile match before use.")
 
 
+@st.dialog("Compare projects", width="large", icon=":material/compare_arrows:")
+def compare_dialog(db, user: User, city_slug: str, listings: pd.DataFrame, localities: pd.DataFrame) -> None:
+    widget_key, tray_key = f"property-compare-{city_slug}", f"catalog-tray-{city_slug}"
+    if st.session_state.pop("compare-dialog-opened", False) or widget_key not in st.session_state:
+        st.session_state[widget_key] = list(st.session_state.get(tray_key, []))
+    render_property_comparison(db, user, city_slug, listings, localities, load_area_dna)
+    st.session_state[tray_key] = list(st.session_state.get(widget_key, []))
+
+
+@st.dialog("Project details", width="large", icon=":material/apartment:")
+def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, city_label: str) -> None:
+    def shown(value, fallback="Not provided"):
+        return str(value) if value is not None and not (isinstance(value, float) and pd.isna(value)) and str(value).strip() else fallback
+
+    st.markdown(f"### {html.escape(str(listing['project_name']))}")
+    st.caption(f"{shown(listing.get('builder_name'), 'Builder not provided')} · {listing['Type']} · {listing['Locality']}, {city_label}")
+    facts = [
+        ("Price", listing["Price range"]),
+        ("Units", f"{int(listing['units']):,}" if pd.notna(listing.get("units")) else "Not provided"),
+        ("Construction", listing["Construction status"]),
+        ("Possession", shown(listing.get("possession_date"))),
+        ("RERA registration", listing["RERA"]),
+        ("Address", shown(listing.get("address"))),
+    ]
+    rows = "".join(
+        f"<div class='pc-fact'><span>{html.escape(label)}</span><b class='{'muted' if value in ('Not provided', 'Price on request') else ''}'>"
+        f"{html.escape(str(value))}</b></div>" for label, value in facts)
+    st.html(f"<div class='pc-facts'>{rows}</div>")
+    links = [(label, listing.get(field)) for label, field in
+             [("Project page", "project_url"), ("Brochure", "brochure_url"), ("Floor plan", "floor_plan_url")]]
+    links = [(label, url) for label, url in links if isinstance(url, str) and url.startswith("https://")]
+    if links:
+        with st.container(horizontal=True, gap="small"):
+            for label, url in links:
+                st.link_button(label, url, icon=":material/open_in_new:")
+    st.caption(f"Last updated {listing['Updated']}. Bank approval isn't verified yet. Confirm prices and documents with the builder.")
+    with st.expander("Area brief, legal checks and returns", icon=":material/insights:"):
+        matched_slug = str(listing.get("locality_match_slug") or "")
+        listing_area = city_localities[city_localities["slug"].astype(str) == matched_slug]
+        listing_doc = {}
+        if matched_slug:
+            try:
+                listing_doc = load_area_dna(matched_slug) or {}
+            except Exception:
+                listing_doc = {}
+        real_estate = listing_doc.get("real_estate", {}) if isinstance(listing_doc, dict) else {}
+        if not listing_area.empty:
+            area_row = listing_area.iloc[0]
+            demo_pois = intelligence_demo_pois(float(area_row["latitude"]), float(area_row["longitude"]), 10, matched_slug)
+            age = 1 + int(hashlib.sha256(f"listing-map:{int(listing['id'])}".encode()).hexdigest()[12:16], 16) % 35
+            render_area_project_brief(str(listing["project_name"]), area_row.get("lifestyle_score"), area_row.get("connectivity_score"),
+                                      age, demo_pois, scope_label="Area / Project Brief · final demo rating")
+            gap_analysis = listing_doc.get("gap_analysis", {}) if isinstance(listing_doc, dict) else {}
+            buyer_note = gap_analysis.get("b2c_recommendation") if isinstance(gap_analysis, dict) else None
+            if buyer_note:
+                st.info(f"**Buyer insight**\n\n{buyer_note}", icon=":material/lightbulb:")
+        else:
+            st.info("This project isn't linked to a PropClue area yet, so area scores aren't shown.", icon=":material/lightbulb:")
+        render_property_legal_and_returns(
+            str(listing["project_name"]), listing.get("price_min"), listing.get("price_max"),
+            real_estate.get("rental_yield") if isinstance(real_estate, dict) else None, db=db,
+            locality_name=str(listing_area.iloc[0]["name"]) if not listing_area.empty else None, city_name=city_label)
+
+
 def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Bengaluru", user: User | None = None):
     """Read-only live view of the real PropClue PostgreSQL and MongoDB stores."""
     try:
@@ -2992,7 +3056,7 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     favourites_only = False
     flash = st.session_state.pop('favourite-save-message', None)
     if flash:
-        st.success(flash)
+        st.toast(flash, icon=":material/favorite:")
     if user is not None and user.role == "buyer":
         favourite_ids = {row.listing_id for row in db.scalars(select(ListingFavourite).where(ListingFavourite.user_id == user.id, ListingFavourite.city_slug == chosen_city_slug)).all()}
         def clear_filters_for_favourites():
@@ -3007,9 +3071,18 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     pending_search = st.session_state.pop("pending_catalog_search", None)
     if pending_search is not None:
         st.session_state[search_key] = pending_search
+    budget_options = {"Any budget": (0, 0), "Under ₹1 Cr": (0, 1), "₹1 Cr to ₹2 Cr": (1, 2), "₹2 Cr to ₹3 Cr": (2, 3),
+                      "₹3 Cr to ₹5 Cr": (3, 5), "Above ₹5 Cr": (5, 0)}
+    locality_filter_names = {str(row.locality_slug): locality_names.get(row.locality_match_slug, str(row.locality_slug).replace("-", " ").title())
+                             for row in city_listings.itertuples()}
+    def options_for(field):
+        return sorted(city_listings[field].dropna().astype(str).loc[lambda x: x.str.strip().ne("")].unique())
+    def pretty(value):
+        return str(value).replace("_", " ").capitalize()
+    selections = {}
     with st.container(border=True, key="catalog-filters"):
         with st.container(horizontal=True, vertical_alignment="bottom", key="catalog-search-row"):
-            search = st.text_input("Search project, builder or locality", placeholder="Search by project, builder or address…",
+            search = st.text_input("Search project, builder or locality", placeholder="Search a project, builder or area",
                                    key=search_key, icon=":material/search:", label_visibility="collapsed")
             if user is not None and st.button("Ask AI", icon=":material/auto_awesome:", type="primary", key="catalog-ask-ai",
                                               help="Ask anything in your own words, like which area suits a family with school kids."):
@@ -3025,38 +3098,29 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
                         if st.button(query, key=f"catalog-recent-{index}", icon=":material/history:"):
                             st.session_state["pending_catalog_search"] = query
                             st.rerun()
-        filter_state_keys = [filter_prefix + name for name in ("locality_slug", "builder_name", "project_type", "construction_status", "documents")]
-        active_filters = sum(1 for key in filter_state_keys if st.session_state.get(key))
-        active_filters += sum(1 for key in (filter_prefix + "min", filter_prefix + "max") if st.session_state.get(key))
-        active_filters += 1 if st.session_state.get("catalog-favourites-only") else 0
-        filter_label = f"Filters · {active_filters} active" if active_filters else "Filters"
-        with st.expander(filter_label, icon=":material/tune:", expanded=False):
-            filter_cols = st.columns(4)
-            locality_filter_names = {str(row.locality_slug): locality_names.get(row.locality_match_slug, str(row.locality_slug).replace("-", " ").title()) for row in city_listings.itertuples()}
-            filter_fields = [("Locality", "locality_slug"), ("Builder", "builder_name"),
-                             ("Property type", "project_type"), ("Construction status", "construction_status")]
-            selections = {}
-            for col, (label, field) in zip(filter_cols, filter_fields):
-                options = sorted(city_listings[field].dropna().astype(str).loc[lambda x: x.str.strip().ne("")].unique())
-                with col:
-                    selections[field] = st.multiselect(label, options, key=filter_prefix + field,
-                        format_func=lambda value, field=field: locality_filter_names.get(value, value) if field == "locality_slug" else value.replace("_", " ").title(),
-                        placeholder={"Locality": "All localities", "Builder": "All builders", "Property type": "All property types", "Construction status": "All statuses"}[label])
-            budget_cols = st.columns([1.2, 1.2, 1.6, 1.6], vertical_alignment="bottom")
-            min_budget = budget_cols[0].number_input("Min budget (₹ Cr)", min_value=0.0, value=0.0, step=0.25, key=filter_prefix + "min")
-            max_budget = budget_cols[1].number_input("Max budget (₹ Cr)", min_value=0.0, value=0.0, step=0.25, key=filter_prefix + "max", help="Leave at 0 for no upper limit.")
-            documents = budget_cols[2].multiselect("Source documents", ["RERA reference", "Brochure", "Floor plan"], key=filter_prefix + "documents", placeholder="Any documentation")
-            sort_order = budget_cols[3].selectbox("Sort projects", ["Recently updated", "Price: low to high", "Price: high to low", "Project name"], key=filter_prefix + "sort")
-            with st.container(horizontal=True, gap="large"):
+        with st.container(horizontal=True, vertical_alignment="bottom", gap="small", key="catalog-quick-filters"):
+            selections["locality_slug"] = st.multiselect("Area", options_for("locality_slug"), key=filter_prefix + "locality_slug",
+                                                         format_func=lambda v: locality_filter_names.get(v, v), placeholder="Any area")
+            budget_label = st.selectbox("Budget", list(budget_options), key=filter_prefix + "budget")
+            selections["project_type"] = st.multiselect("Type", options_for("project_type"), key=filter_prefix + "project_type",
+                                                        format_func=pretty, placeholder="Any type")
+            selections["construction_status"] = st.multiselect("Status", options_for("construction_status"), key=filter_prefix + "construction_status",
+                                                               format_func=pretty, placeholder="Any status")
+            sort_order = st.selectbox("Sort by", ["Recently updated", "Price: low to high", "Price: high to low", "Project name"], key=filter_prefix + "sort")
+            with st.popover("More filters", icon=":material/tune:", key="catalog-more"):
+                selections["builder_name"] = st.multiselect("Builder", options_for("builder_name"), key=filter_prefix + "builder_name", placeholder="Any builder")
+                documents = st.multiselect("Must have", ["RERA reference", "Brochure", "Floor plan"], key=filter_prefix + "documents", placeholder="Anything")
                 include_unpriced = st.checkbox("Include projects without a listed price", value=True, key=filter_prefix + "unpriced")
                 if user is not None and user.role == "buyer":
                     favourites_only = st.toggle(f"Favourites only ({len(favourite_ids)})", key="catalog-favourites-only",
-                                                    on_change=clear_filters_for_favourites)
-            if st.button("Reset filters", icon=":material/filter_alt_off:", key="catalog-reset"):
-                for state_key in list(st.session_state):
-                    if state_key.startswith(filter_prefix):
-                        del st.session_state[state_key]
-                st.rerun()
+                                                on_change=clear_filters_for_favourites)
+                if st.button("Clear all filters", icon=":material/filter_alt_off:", key="catalog-reset", width="stretch"):
+                    for state_key in list(st.session_state):
+                        if state_key.startswith(filter_prefix):
+                            del st.session_state[state_key]
+                    st.session_state.pop("catalog-favourites-only", None)
+                    st.rerun()
+    min_budget, max_budget = budget_options[budget_label]
     total_projects = len(city_listings)
     if search.strip():
         query = search.strip().casefold()
@@ -3079,9 +3143,6 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     for label, field in [("RERA reference", "rera_number"), ("Brochure", "brochure_url"), ("Floor plan", "floor_plan_url")]:
         if label in documents:
             city_listings = city_listings[city_listings[field].fillna("").astype(str).str.strip().ne("")]
-    if max_budget and max_budget < min_budget:
-        st.warning("Set a maximum budget greater than or equal to the minimum budget.")
-        city_listings = city_listings.iloc[:0]
     sort_field = {"Recently updated": "updated_at", "Project name": "project_name"}.get(sort_order)
     if sort_field:
         city_listings = city_listings.sort_values(sort_field, ascending=sort_order != "Recently updated", na_position="last", kind="stable")
@@ -3091,163 +3152,85 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
         city_listings = city_listings[city_listings["id"].isin(favourite_ids)]
     display_listings = city_listings.copy()
     display_listings["Price range"] = display_listings.apply(
-        lambda row: "–".join(money(v, True) for v in [row["price_min"], row["price_max"]] if pd.notna(v)) or "Not listed",
-        axis=1,
-    )
+        lambda row: " to ".join(dict.fromkeys(money(v, True) for v in [row["price_min"], row["price_max"]] if pd.notna(v))) or "Price on request", axis=1)
     display_listings["RERA"] = display_listings["rera_number"].replace("", pd.NA).fillna("Not provided")
-    display_listings["Updated"] = pd.to_datetime(display_listings["updated_at"], errors="coerce").dt.strftime("%d %b %Y").fillna("—")
+    display_listings["Updated"] = pd.to_datetime(display_listings["updated_at"], errors="coerce").dt.strftime("%d %b %Y").fillna("not recorded")
     display_listings["Locality"] = display_listings["locality_match_slug"].map(locality_names)
     display_listings["Locality"] = display_listings["Locality"].fillna(
-        "Unmatched: " + display_listings["locality_slug"].fillna("not provided")
-    )
-    display_listings["Type"] = display_listings["project_type"].fillna("Not provided").str.replace("_", " ").str.title()
-    display_listings["Construction status"] = display_listings["construction_status"].fillna("Not provided").str.replace("_", " ").str.title()
-    display_listings["Bank approval"] = "Not verified"
-    listing_columns = ["project_name", "Locality", "Price range", "Construction status"]
-    listing_display = display_listings[listing_columns].rename(columns={"project_name": "Project"})
-    if user is not None and user.role == "buyer":
-        listing_display.insert(0, "Favourite", display_listings["id"].map(lambda pid: "Remove saved" if int(pid) in favourite_ids else "Save favourite"))
-    results_pane, details_pane = st.columns([1.15, 1], gap="large")
-    listing_key_hash = hashlib.sha1("|".join(display_listings["id"].astype(str)).encode("utf-8")).hexdigest()[:10]
-    listing_event = None
-    selected_id = None
-    listing = None
-    with results_pane:
-        st.markdown(f"#### {len(display_listings):,} {'project' if len(display_listings) == 1 else 'projects'} found")
-        st.caption(f"From {total_projects:,} active projects in {city_label}")
-        if not display_listings.empty:
-            favourite_config = {}
-            if user is not None and user.role == "buyer":
-                action_key = f'catalog-favourite-action-{chosen_city_slug}'
-                visible_records = display_listings.reset_index(drop=True).to_dict('records')
-                buyer_id = user.id
-                def save_favourite_from_row():
-                    click = st.session_state.get(action_key)
-                    if click is None:
-                        return
-                    position = click['row']
-                    if not isinstance(position, int) or not 0 <= position < len(visible_records):
-                        return
-                    record = visible_records[position]
-                    try:
-                        # Callbacks run before the next script body; use a fresh
-                        # session instead of the previous render's closed session.
-                        with SessionLocal() as favourite_db:
-                            exists = favourite_db.scalar(select(ListingFavourite.id).where(ListingFavourite.user_id == buyer_id, ListingFavourite.city_slug == chosen_city_slug, ListingFavourite.listing_id == int(record['id']))) is not None
-                            set_listing_favourite(favourite_db, buyer_id, int(record['id']), chosen_city_slug, str(record['project_name']), not exists)
-                        st.session_state['favourite-save-message'] = 'Removed from favourites.' if exists else f"Saved {record['project_name']} to your favourites."
-                    except SQLAlchemyError:
-                        st.session_state['favourite-save-error'] = True
-                favourite_config['Favourite'] = st.column_config.ButtonColumn('Favourite', key=action_key, on_click=save_favourite_from_row, width=130)
-            if st.session_state.pop('favourite-save-error', False):
-                st.error('Could not update the favourite. Please retry.')
-            listing_event = st.dataframe(listing_display.reset_index(drop=True), width="stretch", hide_index=True,
-                     height=min(560, 38 + 35 * max(1, len(listing_display))),
-                     column_config=favourite_config,
-                     alt="Active PropClue project listing records read from PostgreSQL",
-                     on_select="rerun", selection_mode="multi-row",
-                     selection_default={"selection": {"rows": [0]}}, key=f"live-listing-row-selection-{chosen_city_slug}-{listing_key_hash}")
-            selected_rows = listing_event.selection.rows if hasattr(listing_event, "selection") else []
-            selected_row = selected_rows[0] if selected_rows else 0
-            selected_id = int(display_listings.reset_index(drop=True).iloc[selected_row]["id"])
-            listing = display_listings.loc[display_listings["id"] == selected_id].iloc[0]
-            if user is not None and user.role == 'buyer':
-                if st.button('Add selected rows to comparison', key='compare-selected-properties', icon=':material/compare_arrows:'):
-                    compare_key = f'property-compare-{chosen_city_slug}'
-                    existing = st.session_state.get(compare_key, [])
-                    selected_ids = [int(display_listings.iloc[index]['id']) for index in (selected_rows or [0]) if 0 <= index < len(display_listings)]
-                    combined = list(dict.fromkeys(existing + selected_ids))
-                    st.session_state[compare_key] = combined[:4]
-                    if len(combined) > 4:
-                        st.session_state['comparison-tray-message'] = 'The tray holds four properties. Remove one below before adding another.'
-                    st.rerun()
-        else:
-            st.info("No project listings match this search.")
-        st.caption("Use Save favourite in a row to save it. Select rows to compare; the first selected property opens on the right.")
-    with details_pane:
-        if listing is not None:
-            with st.container(border=True, key="catalog-property-detail"):
+        display_listings["locality_slug"].fillna("Area not provided").astype(str).str.replace("-", " ").str.title())
+    display_listings["Type"] = display_listings["project_type"].fillna("Not provided").str.replace("_", " ").str.capitalize()
+    display_listings["Construction status"] = display_listings["construction_status"].fillna("Not provided").str.replace("_", " ").str.capitalize()
+
+    # The tray lives in its own key. The comparison's multiselect state disappears whenever
+    # its dialog is closed, so the dialog copies the tray in and writes changes back.
+    compare_key = f"catalog-tray-{chosen_city_slug}"
+    tray = st.session_state.get(compare_key, [])
+    with st.container(horizontal=True, vertical_alignment="center", key="catalog-result-bar"):
+        count = len(display_listings)
+        st.markdown(f"**{count:,} {'project' if count == 1 else 'projects'}** in {city_label}"
+                    + (f" · out of {total_projects:,}" if count != total_projects else ""), width="content")
+        st.space("stretch")
+        if user is not None and user.role == "buyer":
+            reopening = "pending_property_comparison" in st.session_state
+            if tray and st.button(f"Compare {len(tray)} {'project' if len(tray) == 1 else 'projects'}", type="primary",
+                                  icon=":material/compare_arrows:", key="catalog-open-compare") or reopening:
+                st.session_state["compare-dialog-opened"] = not reopening
+                compare_dialog(db, user, chosen_city_slug, listings[listings["city_slug"] == chosen_city_slug].copy(), city_localities)
+    if st.session_state.pop("favourite-save-error", False):
+        st.error("Could not update the favourite. Please retry.")
+    if display_listings.empty:
+        with st.container(border=True):
+            st.markdown("**No projects match these filters.**")
+            st.caption("Try a wider budget, another area, or clear the filters under More filters.")
+    is_buyer = user is not None and user.role == "buyer"
+    records = display_listings.to_dict("records")
+    for start in range(0, len(records), 3):
+        columns = st.columns(3, gap="medium")
+        for column, record in zip(columns, records[start:start + 3]):
+            listing_id = int(record["id"])
+            with column, st.container(border=True, key=f"catalog-card-{listing_id}"):
                 with st.container(horizontal=True, vertical_alignment="top", horizontal_alignment="distribute"):
-                    st.markdown(f"#### {listing['project_name']}", width="stretch")
-                    if user is not None and user.role == "buyer":
-                        is_favourite = selected_id in favourite_ids
-                        if st.button("", icon=":material/favorite:" if is_favourite else ":material/favorite_border:",
-                                     key=f"favourite-listing-{chosen_city_slug}-{selected_id}", type="tertiary",
-                                     help="Remove from favourites" if is_favourite else "Save to favourites"):
+                    st.markdown(f"**{html.escape(str(record['project_name']))}**", width="stretch")
+                    if is_buyer:
+                        saved = listing_id in favourite_ids
+                        if st.button("", icon=":material/favorite:" if saved else ":material/favorite_border:", type="tertiary",
+                                     key=f"fav-card-{chosen_city_slug}-{listing_id}", help="Remove from favourites" if saved else "Save to favourites"):
                             try:
-                                set_listing_favourite(db, user.id, selected_id, chosen_city_slug, str(listing["project_name"]), not is_favourite)
-                                st.session_state['favourite-save-message'] = 'Removed from favourites.' if is_favourite else f"Saved {listing['project_name']} to your favourites."
-                                st.rerun()
+                                set_listing_favourite(db, user.id, listing_id, chosen_city_slug, str(record["project_name"]), not saved)
+                                st.session_state["favourite-save-message"] = "Removed from favourites." if saved else f"Saved {record['project_name']} to your favourites."
                             except SQLAlchemyError:
                                 db.rollback()
-                                st.error('Could not update the favourite. Please retry.')
-                st.caption(f"{listing['builder_name'] or 'Builder not provided'} · {listing['Type']} · {listing['Locality']}")
-                if user is not None and user.role == "buyer":
-                    compare_key = f'property-compare-{chosen_city_slug}'
-                    tray = st.session_state.get(compare_key, [])
-                    if st.button('In comparison' if selected_id in tray else 'Add to comparison', icon=':material/compare_arrows:', key=f'compare-listing-{chosen_city_slug}-{selected_id}', disabled=selected_id in tray or len(tray) >= 4, width='stretch'):
-                        st.session_state[compare_key] = tray + [selected_id]
-                        st.rerun()
-                details = st.columns(2)
-                details[0].metric("Stored price range", listing["Price range"], border=True)
-                details[1].metric("Units stated", str(int(listing["units"])) if pd.notna(listing["units"]) else "Not provided", border=True)
-                st.write(f"**Construction:** {listing['Construction status']}")
-                st.write(f"**RERA reference:** {listing['RERA']}")
-                st.write(f"**Address:** {listing['address'] if pd.notna(listing['address']) and str(listing['address']).strip() else 'Not provided'}")
-                st.caption(f"Source: {listing['source'] or 'Not specified'} · confidence label: {listing['data_confidence'] or 'Not specified'} · last updated: {listing['Updated']}")
-                links = st.columns(3)
-                for col, label, field in zip(links, ["Project page", "Brochure", "Floor plan"], ["project_url", "brochure_url", "floor_plan_url"]):
-                    url = listing.get(field)
-                    if isinstance(url, str) and url.startswith("https://"):
-                        col.link_button(label, url, width="stretch")
-                st.caption(f"Possession stated: {listing.get('possession_date') if pd.notna(listing.get('possession_date')) else 'Not provided'} · Bank approval: Not verified")
-                with st.expander("Area intelligence, legal checks & returns"):
-                    matched_slug = str(listing.get("locality_match_slug") or "")
-                    listing_area = city_localities[city_localities["slug"].astype(str) == matched_slug]
-                    listing_doc = {}
-                    if matched_slug:
-                        try:
-                            listing_doc = load_area_dna(matched_slug) or {}
-                        except Exception:
-                            listing_doc = {}
-                    real_estate = listing_doc.get("real_estate", {}) if isinstance(listing_doc, dict) else {}
-                    if not listing_area.empty:
-                        area_row = listing_area.iloc[0]
-                        demo_pois = intelligence_demo_pois(float(area_row["latitude"]), float(area_row["longitude"]), 10, matched_slug)
-                        age = 1 + int(hashlib.sha256(f"listing-map:{int(listing['id'])}".encode()).hexdigest()[12:16], 16) % 35
-                        render_area_project_brief(
-                            str(listing["project_name"]), area_row.get("lifestyle_score"), area_row.get("connectivity_score"),
-                            age, demo_pois, scope_label="Area / Project Brief · final demo rating",
-                        )
-                        if user is not None and user.role == "buyer":
-                            gap_analysis = listing_doc.get("gap_analysis", {}) if isinstance(listing_doc, dict) else {}
-                            buyer_note = gap_analysis.get("b2c_recommendation") if isinstance(gap_analysis, dict) else None
-                            if not buyer_note:
-                                score_value = area_row.get("composite_score")
-                                score_summary = f"The linked locality score is {float(score_value):.1f}/10" if pd.notna(score_value) else "The linked locality has no stored composite score"
-                                price_summary = f"The source lists {listing['Price range']}" if listing.get("Price range") != "Not listed" else "No price range is stored for this project"
-                                rera_summary = "A RERA reference is present but has not been verified" if listing.get("RERA") != "Not provided" else "No RERA reference is stored"
-                                buyer_note = f"{score_summary}. {price_summary}; {rera_summary}. Compare the source date, title documents, bank letter and actual unit availability before deciding."
-                            st.info(f"**Buyer insight**\n\n{buyer_note}", icon=":material/lightbulb:")
-                    elif user is not None and user.role == "buyer":
-                        st.info(
-                            "**Buyer insight**\n\nThis project does not have a unique locality match in the published catalogue. Treat nearby locality scores and price context as unlinked until the source mapping is corrected; verify documents, bank approval and unit availability directly.",
-                            icon=":material/lightbulb:",
-                        )
-                    render_property_legal_and_returns(
-                        str(listing["project_name"]), listing.get("price_min"), listing.get("price_max"),
-                        real_estate.get("rental_yield") if isinstance(real_estate, dict) else None, db=db,
-                        locality_name=str(listing_area.iloc[0]["name"]) if not listing_area.empty else None,
-                        city_name=city_label,
-                    )
-        else:
-            st.info("Adjust your filters to find a property. Its details will appear here.")
+                                st.session_state["favourite-save-error"] = True
+                            st.rerun()
+                st.caption(f"{record['builder_name'] or 'Builder not provided'} · {record['Locality']}")
+                price = record["Price range"]
+                st.markdown(f"<span class='pc-card-price{' muted' if price == 'Price on request' else ''}'>{html.escape(price)}</span>",
+                            unsafe_allow_html=True)
+                with st.container(horizontal=True, gap="small"):
+                    st.badge(record["Type"], color="gray")
+                    if record["Construction status"] != "Not provided":
+                        st.badge(record["Construction status"], color="blue")
+                    if record["RERA"] != "Not provided":
+                        st.badge("RERA listed", icon=":material/verified:", color="green")
+                with st.container(horizontal=True, gap="small"):
+                    if st.button("View details", key=f"details-{chosen_city_slug}-{listing_id}", width="stretch"):
+                        property_details_dialog(db, record, city_localities, city_label)
+                    if is_buyer:
+                        added = listing_id in tray
+                        if st.button("Added" if added else "Compare", icon=":material/check:" if added else ":material/compare_arrows:",
+                                     key=f"compare-card-{chosen_city_slug}-{listing_id}", type="tertiary",
+                                     help="Remove from comparison" if added else "Add to comparison"):
+                            if added:
+                                st.session_state[compare_key] = [i for i in tray if i != listing_id]
+                            elif len(tray) >= 4:
+                                st.session_state["comparison-tray-message"] = "You can compare up to four projects. Remove one first."
+                            else:
+                                st.session_state[compare_key] = tray + [listing_id]
+                            st.rerun()
     if user is not None and user.role == 'buyer':
         tray_message = st.session_state.pop('comparison-tray-message', None)
         if tray_message:
-            st.info(tray_message)
-        render_property_comparison(db, user, chosen_city_slug,
-            listings[listings['city_slug'] == chosen_city_slug].copy(), city_localities, load_area_dna)
+            st.toast(tray_message, icon=":material/info:")
 
 
 def main():

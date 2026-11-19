@@ -75,7 +75,7 @@ def render_property_comparison(db, user, city_slug, listings, localities, load_a
         st.markdown('### Your property comparison')
         st.caption('Choose 2–4 properties, tell us what matters, then save the comparison and its decision insight to your dashboard. Your tray stays selected when search filters change.')
         chosen = st.multiselect('Properties to compare', options, max_selections=4,
-            format_func=lambda pid: f'{names[pid]} · #{pid}', key=key, placeholder='Select properties or use Add to comparison in the details pane')
+            format_func=lambda pid: f'{names[pid]} · #{pid}', key=key, placeholder='Select properties, or use Compare on a project card')
         if len(chosen) < 2:
             st.info('Select at least two properties to compare prices, commute and family essentials.')
             return
