@@ -1,0 +1,10 @@
+.st-key-auth-page{padding:clamp(24px,7vh,80px) 16px 48px;min-height:75vh;align-items:center}
+.st-key-auth-shell{max-width:480px;gap:24px;font-family:'PropClue Inter',sans-serif}
+.st-key-auth-shell :is(p,label,input,button){font-family:'PropClue Inter',sans-serif!important}
+.pc-auth-brand{display:flex;gap:10px;align-items:center;height:48px}.pc-auth-brand img{width:34px;height:40px;object-fit:contain}.pc-auth-brand strong{font-size:26px;font-weight:800;letter-spacing:-.04em;color:#0c213c}.pc-auth-brand span{color:#0d9488}
+.st-key-auth-home button{color:#64748b;border-radius:999px;font-weight:600}
+.st-key-auth-card{padding:32px;border:1px solid #dce9e7;border-radius:24px;background:#fff;box-shadow:0 20px 70px #0c213c0a,0 4px 18px #0c213c04}
+.st-key-auth-card label{font-size:13px;font-weight:600;color:#40556a}
+.st-key-auth-card button[kind='primaryFormSubmit']{min-height:46px;border-radius:12px;box-shadow:0 6px 18px #0d94881a}
+.st-key-auth-card :is(input,[role='combobox']){font-size:14px}
+@media(max-width:600px){.st-key-auth-page{padding:12px 0 32px}.st-key-auth-card{padding:24px 20px}.st-key-auth-shell{gap:20px}}

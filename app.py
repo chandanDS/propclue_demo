@@ -18,6 +18,7 @@ import pydeck as pdk
 import requests
 import streamlit as st
 import landing_design
+import auth_design
 from sqlalchemy import select, func
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -810,7 +811,7 @@ def open_public_route(route: str, query: str = "") -> None:
 
 def render_public_hero() -> None:
     with st.container(key="landing-hero"):
-        st.html("<div class='pc-landing-copy'><div class='pc-landing-eyebrow'><span class='pc-pulse-dot'></span>LOCALITY INTELLIGENCE</div><h1>Find the <span>Best Locality</span><br>Before Buying a Property.</h1><p>Explore the neighbourhood. Compare what matters. Find a home that fits your life with property research that brings the bigger picture together.</p></div>")
+        st.html("<div class='pc-landing-copy'><div class='pc-landing-eyebrow'><span class='pc-pulse-dot'></span>LOCALITY INTELLIGENCE</div><h1>Find the <span>Best Locality</span><br>Before <span class='pc-word-sr'>Buying or Investing in</span><span class='pc-word-flip' aria-hidden='true'><span class='pc-flip-buy' aria-hidden='true'>Buying</span><span class='pc-flip-invest' aria-hidden='true'>Investing in</span></span> a Property.</h1><p>Explore the neighbourhood. Compare what matters. Find a home that fits your life with property research that brings the bigger picture together.</p></div>")
         with st.container(key="landing-searchbar"):
             with st.form("landing-locality-search", border=False):
                 query_col, action_col = st.columns([4, 1], vertical_alignment="bottom")
@@ -907,114 +908,114 @@ def _public_landing_content(db) -> None:
 
 
 def login_screen(db):
-    brand_col, _, home_col = st.columns([1.2, 5, 1], vertical_alignment="center")
-    with brand_col:
-        brand_lockup(compact=False)
-    with home_col:
-        if st.button("← Home", key="auth-home", width="stretch"):
-            st.session_state["show_auth"] = False
-            st.rerun()
-    st.markdown("## Welcome to PropClue")
-    st.caption("Sign in or create a demo account to open your property research workspace.")
-    left, right = st.columns([1.0, 1.0], gap="large")
-    with left:
-        st.markdown("#### Research a locality before choosing a project")
-        st.write("Explore connected project records, compare localities on the map and review an evidence-aware project brief.")
-        st.info("Live source fields and generated demo insights are labeled separately. Legal, title, tax, bank approval, price and availability claims are not independently verified.")
-    with right:
-        with st.container(border=True):
-            st.subheader("Sign in or create a demo account")
-            st.caption("Demo sign-in accepts any password. Buyer and builder workflow records remain synthetic.")
-            mode = st.segmented_control("Account access", ["Sign in", "Create account"], default="Sign in", key="login-mode")
-            account_type = st.selectbox("Account type", ["Buyer", "Builder", "Channel partner"], key="login_account_type")
-            markets, has_live_market_data = available_market_labels(db)
-            if not has_live_market_data:
-                st.info("Live PropClue market data is unreachable right now. Showing demo market choices until the source database is available.")
-            if markets:
-                market_slugs = sorted(markets, key=lambda slug: markets[slug].casefold())
-                city_labels = {"Bengaluru" if slug == "bangalore" else markets[slug]: slug for slug in market_slugs}
-                city_options = list(city_labels)
-                preferred_city = "Bengaluru" if "Bengaluru" in city_labels else city_options[0]
-                city = st.selectbox("Market", city_options, index=city_options.index(preferred_city), key="login_market")
-                selected_market_slug = city_labels[city]
-            else:
-                st.warning("Live market options could not be loaded. You can still sign in to the demo.")
-                city = st.selectbox("Market", ["Bengaluru", "Delhi"], key="login_market-fallback")
-                selected_market_slug = "bangalore" if city == "Bengaluru" else "delhi"
-            builders = db.scalars(select(Builder).order_by(Builder.name)).all()
-            builder_by_name = {f"{x.name} · {x.city}": x for x in builders}
-            eligible_builders = {label: builder for label, builder in builder_by_name.items() if builder.city == city}
-            if account_type in {"Builder", "Channel partner"} and not eligible_builders:
-                st.info("This demo has no builder workspace linked to the selected live market. Choose Bengaluru or Delhi for a builder or channel-partner demo login.")
-            with st.form("demo_login_form", border=False):
-                username = st.text_input("Username or email", placeholder="Enter a demo email")
-                _password = st.text_input("Password", type="password", placeholder="Demo only; not validated")
-                selected_builder = None
-                if account_type in {"Builder", "Channel partner"} and eligible_builders:
-                    selected_builder = st.selectbox("Builder company / requested partner affiliation", list(eligible_builders))
-                partner_company = st.text_input("Channel partner company", max_chars=120) if account_type == "Channel partner" else ""
-                record_interactions = st.checkbox("Record my demo interactions in this session", value=True,
-                                                  help="Hover and explore actions are stored as synthetic demo activity.")
-                action_label = "Create demo account" if mode == "Create account" else "Continue to demo"
-                submit = st.form_submit_button(action_label,
-                                               type="primary", width="stretch",
-                                               disabled=account_type in {"Builder", "Channel partner"} and not eligible_builders)
-            if submit:
-                raw_name = username.strip()
-                if not raw_name:
-                    st.error("Enter a username to create or open a demo profile.")
-                    st.stop()
-                if "@" in raw_name:
-                    email = raw_name.lower()
-                    display_name = raw_name.split("@", 1)[0]
-                else:
-                    slug = re.sub(r"[^a-z0-9]+", ".", raw_name.lower()).strip(".") or "demo.user"
-                    email = f"{slug}@propclue.test"
-                    display_name = raw_name[:100]
-                role = account_type.lower()
-                role = {"channel partner": "channel_partner"}.get(role, role)
-                user = db.scalar(select(User).where(User.email == email))
-                if mode == "Create account" and user:
-                    st.error("An account with this email already exists. Choose Sign in or use another email.")
-                    st.stop()
-                if user and user.role != role:
-                    st.error("That username already has a different demo role. Use another username or sign in with its saved role.")
-                    st.stop()
-                selected_builder_row = builder_by_name.get(selected_builder) if selected_builder else None
-                builder_id = selected_builder_row.id if role == "builder" and selected_builder_row else None
-                if user:
-                    user.name = display_name
-                    user.city = city
-                    user.role = role
-                    user.builder_id = builder_id
-                else:
-                    user = User(role=role, name=display_name, email=email, city=city,
-                                locality="Whitefield" if city == "Bengaluru" else "Dwarka", builder_id=builder_id)
-                    db.add(user)
-                    db.flush()
-                db.add(ConsentRecord(user_id=user.id, purpose="analytics", granted=record_interactions))
-                if role == "channel_partner":
-                    profile = db.scalar(select(ChannelPartnerProfile).where(ChannelPartnerProfile.user_id == user.id))
-                    if not profile:
-                        profile = ChannelPartnerProfile(user_id=user.id)
-                        db.add(profile)
-                    profile.company_name = partner_company.strip() or display_name
-                    profile.builder_id = selected_builder_row.id if selected_builder_row else None
-                    profile.status = "Approved · demo"
-                    profile.approved_at = datetime.utcnow()
-                db.add(AuditLog(actor_id=user.id, action="demo_login", detail=json.dumps({"role": role, "city": city})))
-                try:
-                    db.commit()
-                except SQLAlchemyError as exc:
-                    db.rollback()
-                    st.error("Could not save the demo account. Refresh the app and try another email; if it continues, check the database connection.")
-                    return
-                st.session_state.user_id = user.id
-                st.session_state.city_filter = city
-                st.session_state.market_slug = selected_market_slug
-                st.session_state.demo_session = str(uuid.uuid4())
-                st.session_state.auth_mode = "demo"
-                st.rerun()
+    auth_design.render_styles()
+    with st.container(key="auth-page", horizontal=True, horizontal_alignment="center"):
+        with st.container(key="auth-shell", width=480):
+            logo_col, home_col = st.columns([3, 1], vertical_alignment="center")
+            with logo_col:
+                auth_design.render_brand()
+            with home_col:
+                if st.button("Home", icon=":material/home:", key="auth-home", type="tertiary", width="stretch"):
+                    st.session_state["show_auth"] = False
+                    st.rerun()
+            with st.container(key="auth-card", border=True):
+                _login_form(db)
+
+
+def _login_form(db):
+    if "login-mode" not in st.session_state:
+        st.session_state["login-mode"] = "Sign in"
+    mode = st.segmented_control("Account access", ["Sign in", "Create account"], key="login-mode", label_visibility="collapsed", width="stretch")
+    account_type = st.selectbox("Account type", ["Buyer", "Builder", "Channel partner"], key="login_account_type")
+    markets, has_live_market_data = available_market_labels(db)
+    if not has_live_market_data:
+        st.info("Live PropClue market data is unreachable right now. Showing demo market choices until the source database is available.")
+    if markets:
+        market_slugs = sorted(markets, key=lambda slug: markets[slug].casefold())
+        city_labels = {"Bengaluru" if slug == "bangalore" else markets[slug]: slug for slug in market_slugs}
+        city_options = list(city_labels)
+        preferred_city = "Bengaluru" if "Bengaluru" in city_labels else city_options[0]
+        city = st.selectbox("Market", city_options, index=city_options.index(preferred_city), key="login_market")
+        selected_market_slug = city_labels[city]
+    else:
+        st.warning("Live market options could not be loaded. You can still sign in to the demo.")
+        city = st.selectbox("Market", ["Bengaluru", "Delhi"], key="login_market-fallback")
+        selected_market_slug = "bangalore" if city == "Bengaluru" else "delhi"
+    builders = db.scalars(select(Builder).order_by(Builder.name)).all()
+    builder_by_name = {f"{x.name} · {x.city}": x for x in builders}
+    eligible_builders = {label: builder for label, builder in builder_by_name.items() if builder.city == city}
+    if account_type in {"Builder", "Channel partner"} and not eligible_builders:
+        st.info("This demo has no builder workspace linked to the selected live market. Choose Bengaluru or Delhi for a builder or channel-partner demo login.")
+    with st.form("demo_login_form", border=False):
+        username = st.text_input("Username or email", placeholder="you@example.com")
+        _password = st.text_input("Password", type="password", placeholder="Demo only; not validated")
+        selected_builder = None
+        if account_type in {"Builder", "Channel partner"} and eligible_builders:
+            selected_builder = st.selectbox("Builder company / requested partner affiliation", list(eligible_builders))
+        partner_company = st.text_input("Channel partner company", max_chars=120) if account_type == "Channel partner" else ""
+        record_interactions = st.checkbox("Record demo activity", value=True,
+                                          help="Hover and explore actions are stored as synthetic demo activity.")
+        action_label = "Create demo account" if mode == "Create account" else "Continue to demo"
+        submit = st.form_submit_button(action_label,
+                                       type="primary", width="stretch",
+                                       disabled=account_type in {"Builder", "Channel partner"} and not eligible_builders)
+    if submit:
+        raw_name = username.strip()
+        if not raw_name:
+            st.error("Enter a username to create or open a demo profile.")
+            st.stop()
+        if "@" in raw_name:
+            email = raw_name.lower()
+            display_name = raw_name.split("@", 1)[0]
+        else:
+            slug = re.sub(r"[^a-z0-9]+", ".", raw_name.lower()).strip(".") or "demo.user"
+            email = f"{slug}@propclue.test"
+            display_name = raw_name[:100]
+        role = account_type.lower()
+        role = {"channel partner": "channel_partner"}.get(role, role)
+        user = db.scalar(select(User).where(User.email == email))
+        if mode == "Create account" and user:
+            st.error("An account with this email already exists. Choose Sign in or use another email.")
+            st.stop()
+        if user and user.role != role:
+            st.error("That username already has a different demo role. Use another username or sign in with its saved role.")
+            st.stop()
+        selected_builder_row = builder_by_name.get(selected_builder) if selected_builder else None
+        builder_id = selected_builder_row.id if role == "builder" and selected_builder_row else None
+        if user:
+            user.name = display_name
+            user.city = city
+            user.role = role
+            user.builder_id = builder_id
+        else:
+            user = User(role=role, name=display_name, email=email, city=city,
+                        locality="Whitefield" if city == "Bengaluru" else "Dwarka", builder_id=builder_id)
+            db.add(user)
+            db.flush()
+        db.add(ConsentRecord(user_id=user.id, purpose="analytics", granted=record_interactions))
+        if role == "channel_partner":
+            profile = db.scalar(select(ChannelPartnerProfile).where(ChannelPartnerProfile.user_id == user.id))
+            if not profile:
+                profile = ChannelPartnerProfile(user_id=user.id)
+                db.add(profile)
+            profile.company_name = partner_company.strip() or display_name
+            profile.builder_id = selected_builder_row.id if selected_builder_row else None
+            profile.status = "Approved · demo"
+            profile.approved_at = datetime.utcnow()
+        db.add(AuditLog(actor_id=user.id, action="demo_login", detail=json.dumps({"role": role, "city": city})))
+        try:
+            db.commit()
+        except SQLAlchemyError as exc:
+            db.rollback()
+            st.error("Could not save the demo account. Refresh the app and try another email; if it continues, check the database connection.")
+            return
+        st.session_state.user_id = user.id
+        st.session_state.city_filter = city
+        st.session_state.market_slug = selected_market_slug
+        st.session_state.demo_session = str(uuid.uuid4())
+        st.session_state.auth_mode = "demo"
+        st.rerun()
+
 
 
 def brand_lockup(compact: bool = False):
