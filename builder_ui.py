@@ -279,3 +279,108 @@ def ensure_portfolio(db, builder: Builder, listings: pd.DataFrame, localities: p
     if added:
         db.commit()
     return added
+
+
+SUMMARY_CSS = """<style>
+.ps-head{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.ps-head h1{margin:0;font-size:1.6rem;font-weight:800;letter-spacing:-.02em;color:#0c213c}
+.ps-chip{font-size:11.5px;font-weight:700;padding:.2rem .6rem;border-radius:99px;background:#eef6f2;color:#0f7a5c}
+.ps-chip.city{background:#eef2ff;color:#4338ca}
+.ps-sub{margin:.25rem 0 0;color:#64748b;font-size:13.5px}
+.ps-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.8rem;margin:.6rem 0 .4rem}
+.ps-tile{position:relative;background:#fff;border:1px solid #e8edf1;border-radius:18px;padding:.9rem 1rem;box-shadow:0 6px 18px rgba(12,33,60,.05);
+  overflow:hidden;animation:ps-in .5s ease both}
+.ps-tile.wide{grid-column:span 2}
+.ps-tile::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--a)}
+@keyframes ps-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.ps-label{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#64748b}
+.ps-label span{font-size:10px;font-weight:700;letter-spacing:0;text-transform:none;color:#94a3b8}
+.ps-big{font-size:2rem;font-weight:800;letter-spacing:-.03em;color:#0c213c;line-height:1.1;margin-top:.25rem}
+.ps-big small{font-size:.85rem;font-weight:700;margin-left:.35rem}
+.ps-up{color:#059669}.ps-down{color:#dc2626}.ps-flat{color:#64748b}
+.ps-note{font-size:12px;color:#64748b;margin-top:.15rem}
+.ps-bars{display:flex;align-items:flex-end;gap:4px;height:64px;margin-top:.6rem}
+.ps-bars i{flex:1;border-radius:4px 4px 1px 1px;background:linear-gradient(180deg,var(--a),color-mix(in srgb,var(--a) 45%,#fff));transform-origin:bottom;animation:ps-grow .7s cubic-bezier(.2,.9,.3,1.1) both}
+@keyframes ps-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+.ps-windows{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.55rem}
+.ps-windows b{font-size:11.5px;font-weight:700;color:#334155;background:#f1f5f9;border-radius:8px;padding:.2rem .5rem}
+.ps-windows b em{font-style:normal;color:#64748b;font-weight:600;margin-right:.25rem}
+.ps-ring{display:flex;align-items:center;gap:.9rem;margin-top:.45rem}
+.ps-donut{flex-shrink:0;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;
+  background:conic-gradient(var(--a) calc(var(--p)*1%),#eef2f4 0);animation:ps-in .6s ease both}
+.ps-donut b{width:62px;height:62px;border-radius:50%;background:#fff;display:grid;place-items:center;font-size:1.05rem;font-weight:800;color:#0c213c}
+.ps-list{display:grid;gap:.3rem;font-size:12px;color:#334155;min-width:0;flex:1}
+.ps-list div{display:grid;grid-template-columns:1fr auto;gap:.4rem;align-items:center}
+.ps-list span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-mini{height:5px;border-radius:99px;background:#eef2f4;overflow:hidden;grid-column:1/-1}.ps-mini i{display:block;height:100%;background:var(--a);border-radius:99px}
+.ps-pills{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.5rem}
+.ps-pills b{font-size:11.5px;font-weight:700;padding:.18rem .5rem;border-radius:99px;background:color-mix(in srgb,var(--a) 12%,#fff);color:color-mix(in srgb,var(--a) 85%,#000)}
+.ps-alert{display:inline-block;margin-top:.35rem;font-size:11px;font-weight:800;color:#b91c1c;background:#fef2f2;border-radius:99px;padding:.12rem .5rem}
+.ps-foot{font-size:11.5px;color:#94a3b8}
+@media(max-width:900px){.ps-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ps-tile.wide{grid-column:span 2}}
+</style>"""
+
+
+def _trend(now: int, before: int) -> str:
+    if before == 0 and now == 0:
+        return "<small class='ps-flat'>no change</small>"
+    if before == 0:
+        return "<small class='ps-up'>new this month</small>"
+    if before < 10:  # A percentage on a handful of bookings overstates the swing.
+        cls = "ps-up" if now > before else "ps-down" if now < before else "ps-flat"
+        words = f"up from {before}" if now > before else f"down from {before}" if now < before else "same as"
+        return f"<small class='{cls}'>{words} the 30 days before</small>"
+    change = (now - before) / before
+    cls = "ps-up" if change > 0.02 else "ps-down" if change < -0.02 else "ps-flat"
+    arrow = "▲" if change > 0.02 else "▼" if change < -0.02 else "●"
+    return f"<small class='{cls}'>{arrow} {abs(change):.0%} vs previous 30 days</small>"
+
+
+def render_portfolio_header(builder_name: str, city: str, project_count: int) -> None:
+    st.html(SUMMARY_CSS + f"<div class='ps-head'><h1>Portfolio</h1><span class='ps-chip'>{html.escape(builder_name)}</span>"
+            f"<span class='ps-chip city'>{html.escape(city)}</span></div>"
+            f"<p class='ps-sub'>{project_count} {'project' if project_count == 1 else 'projects'} in this market. "
+            "Track progress, follow-ups and buyer interest in one place.</p>")
+
+
+def render_portfolio_summary(*, booking_dates: list[date], completion: list[tuple[str, int]], engaged: int, followups: int,
+                             inventory: int, stages: dict[str, int], requests: list, live_campaigns: int,
+                             campaign_enquiries: int) -> None:
+    today = date.today()
+    in_window = lambda days, offset=0: sum(offset <= (today - d).days < offset + days for d in booking_dates)  # noqa: E731
+    last30, prev30 = in_window(30), in_window(30, 30)
+    weeks = [in_window(7, 7 * w) for w in range(12, -1, -1)]
+    peak = max(weeks) or 1
+    bars = "".join(f"<i style='height:{max(6, n / peak * 100):.0f}%;animation-delay:{i * 0.04:.2f}s' title='{n} bookings'></i>"
+                   for i, n in enumerate(weeks))
+    windows = "".join(f"<b><em>{label}</em>{in_window(days)}</b>" for label, days in
+                      [("Today", 1), ("7 days", 7), ("60 days", 60), ("90 days", 90)])
+    average = round(sum(p for _, p in completion) / len(completion)) if completion else 0
+    rows = "".join(f"<div><span>{html.escape(name)}</span><b>{pct}%</b><div class='ps-mini'><i style='width:{pct}%'></i></div></div>"
+                   for name, pct in sorted(completion, key=lambda x: -x[1])[:3])
+    open_requests = [r for r in requests if r.status in {"New", "Requested"}]
+    upcoming = [r for r in requests if r.status == "Confirmed" and r.visit_date and r.visit_date >= today]
+    won = sum(r.status == "Booked" for r in requests)
+    stage_pills = "".join(f"<b>{html.escape(s)} · {n}</b>" for s, n in stages.items())
+    tile = lambda accent, body, cls="", delay=0.0: (  # noqa: E731
+        f"<div class='ps-tile {cls}' style='--a:{accent};animation-delay:{delay:.2f}s'>{body}</div>")
+    st.html("<div class='ps-grid'>"
+            + tile("#0d9488", f"<div class='ps-label'>Bookings, last 30 days <span>13 weeks</span></div>"
+                   f"<div class='ps-big'>{last30}{_trend(last30, prev30)}</div><div class='ps-bars'>{bars}</div>"
+                   f"<div class='ps-windows'>{windows}</div>", "wide")
+            + tile("#6366f1", f"<div class='ps-label'>Construction progress</div><div class='ps-ring'>"
+                   f"<div class='ps-donut' style='--p:{average}'><b>{average}%</b></div><div class='ps-list'>{rows}</div></div>", delay=0.05)
+            + tile("#ea580c", f"<div class='ps-label'>Buyer requests <span>from Enquiries</span></div>"
+                   f"<div class='ps-big'>{len(open_requests)}</div><div class='ps-note'>waiting for a reply</div>"
+                   f"<div class='ps-pills'><b>{len(upcoming)} {'visit' if len(upcoming) == 1 else 'visits'} coming up</b><b>{won} won</b></div>", delay=0.1)
+            + tile("#2563eb", f"<div class='ps-label'>Engaged leads <span>30 days</span></div><div class='ps-big'>{engaged}</div>"
+                   f"<div class='ps-note'>with activity this month</div>", delay=0.15)
+            + tile("#dc2626", f"<div class='ps-label'>Follow-ups due</div><div class='ps-big'>{followups}</div>"
+                   + ("<span class='ps-alert'>Needs attention</span>" if followups else "<div class='ps-note'>All caught up</div>"), delay=0.2)
+            + tile("#7c3aed", f"<div class='ps-label'>Units available <span>estimate</span></div><div class='ps-big'>{inventory:,}</div>"
+                   f"<div class='ps-pills'>{stage_pills}</div>", delay=0.25)
+            + tile("#db2777", f"<div class='ps-label'>Live campaigns <span>from Campaigns</span></div><div class='ps-big'>{live_campaigns}</div>"
+                   f"<div class='ps-note'>{campaign_enquiries:,} enquiries from campaigns so far</div>", delay=0.3)
+            + "</div>")
+    st.html("<div class='ps-foot'>Bookings, units, leads and progress are sample figures for this demo. "
+            "Buyer requests and campaigns come from your Enquiries and Campaigns pages.</div>")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+from collections import Counter
 import html
 import hmac
 import os
@@ -69,8 +70,8 @@ except AttributeError:
 import auth  # Registers the credential tables before boot_database() runs create_all.
 import map_pins  # Registers the map pin table too.
 import enquiries  # And the enquiry and notification tables.
-from builder_ui import ensure_portfolio, render_builder_enquiries
-from campaign_studio import render_campaign_studio
+from builder_ui import ensure_portfolio, render_builder_enquiries, render_portfolio_header, render_portfolio_summary
+from campaign_studio import SocialCampaign, live_numbers as campaign_live_numbers, render_campaign_studio
 import builder_demand
 from portfolio_editor import render_portfolio_editor  # Also registers the listings table.
 import auth_ui
@@ -627,21 +628,20 @@ def show_builder_portfolio(db, user: User, city: str):
                          lambda slug: "Bengaluru" if slug == "bangalore" else labels.get(slug, slug.title()))
     except Exception:
         db.rollback()  # The portfolio still shows whatever is already saved.
-    builder_workspace_banner(builder, city, "Your portfolio, at a glance", "Track project progress, prioritise follow-ups and turn buyer interest into the next conversation.")
     projects = db.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city).order_by(Project.name)).all()
+    project_labels = {f"{p.name} · {p.locality.name}": p for p in projects}
+    with st.container(horizontal=True, vertical_alignment="center", key="ps-header"):
+        render_portfolio_header(builder.name, city, len(projects))
+        st.space("stretch")
+        selected_label = st.selectbox("Portfolio project", ["All projects", *project_labels], key="builder-mis-project",
+                                      label_visibility="collapsed", width=280) if projects else "All projects"
     if not projects:
         elsewhere = sorted(set(db.scalars(select(Project.city).where(Project.builder_id == builder.id)).all()))
         st.info("You have no projects in this market." + (f" Your projects are in {', '.join(elsewhere)}. Switch the market at the top to see them." if elsewhere else ""))
         return
     booking_dates = builder_booking_history(projects)
-    project_labels = {f"{p.name} · {p.locality.name}": p for p in projects}
-    selected_label = st.selectbox("Portfolio project", ["All portfolio projects", *project_labels], key="builder-mis-project")
-    view_projects = projects if selected_label == "All portfolio projects" else [project_labels[selected_label]]
+    view_projects = projects if selected_label not in project_labels else [project_labels[selected_label]]
     selected_ids = [p.id for p in view_projects]
-    window_cols = st.columns(5)
-    for col, days, label in zip(window_cols, [1, 7, 30, 60, 90], ["Last day", "Last 7 days", "Last 30 days", "Last 60 days", "Last 90 days"]):
-        total = sum(sum((date.today() - dt).days < days for dt in booking_dates[p.id]) for p in view_projects)
-        col.metric(f"{label} · simulated bookings", f"{total:,}", help="Generated illustrative booking signals, not records from a booking or CRM system.", border=True)
     lead_records = builder_leads(db, builder.id, city)
     active_leads = [r for r in lead_records if r["Project record"].id in selected_ids and (datetime.utcnow() - r["Lead"].last_activity).days <= 30]
     followups = [r for r in lead_records if r["Project record"].id in selected_ids and lead_followup_due(r)]
@@ -650,13 +650,17 @@ def show_builder_portfolio(db, user: User, city: str):
         latest_obs = db.scalar(select(MarketObservation).where(MarketObservation.locality_id == project.locality_id).order_by(MarketObservation.month.desc()).limit(1))
         locality_project_count = max(1, db.scalar(select(func.count(Project.id)).where(Project.locality_id == project.locality_id)) or 1)
         total_inventory += int((latest_obs.available_units if latest_obs else 0) / locality_project_count)
-    avg_completion = round(sum(builder_completion(p) for p in view_projects) / len(view_projects))
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Engaged leads · 30d", len(active_leads), help="Builder-authorized demo leads with synthetic activity in the last 30 days.", border=True)
-    k2.metric("Follow-ups due", len(followups), help="Synthetic leads in New/Contact pending status or untouched for over 7 days.", border=True)
-    k3.metric("Inventory proxy", f"{total_inventory:,}", help="Locality availability divided across demo projects; this is not builder-held stock.", border=True)
-    k4.metric("Portfolio completion", f"{avg_completion}%", help="Synthetic project-status proxy; not an engineer-certified progress report.", border=True)
-    st.caption("Bookings, inventory allocation, engagement and completion are illustrative synthetic values. No actual booking register, builder inventory, construction reporting or CRM is connected.")
+    view_names = {p.name for p in view_projects}
+    requests = [r for r in enquiries.builder_requests(db, builder) if selected_label not in project_labels or r.project_name in view_names]
+    campaigns = [c for c in db.scalars(select(SocialCampaign).where(SocialCampaign.builder_id == builder.id)).all()
+                 if c.status != "Draft" and (selected_label not in project_labels or c.project_name in view_names)]
+    render_portfolio_summary(
+        booking_dates=[d for p in view_projects for d in booking_dates[p.id]],
+        completion=[(p.name, builder_completion(p)) for p in view_projects],
+        engaged=len(active_leads), followups=len(followups), inventory=total_inventory,
+        stages=dict(Counter(p.status for p in view_projects)), requests=requests,
+        live_campaigns=sum(c.status == "Live" for c in campaigns),
+        campaign_enquiries=sum(int(campaign_live_numbers(c)["Enquiries"].sum()) for c in campaigns))
     st.subheader("Project MIS")
     rows = []
     for p in view_projects:
