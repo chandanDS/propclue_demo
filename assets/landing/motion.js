@@ -3,6 +3,22 @@
   if (window.__pcLandingCleanup) window.__pcLandingCleanup();
   if (!root || !('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const frames = new Set();
+  let active = true;
+  const flip = root.querySelector('.pc-word-flip');
+  const measureWords = () => {
+    if (!active || !root.isConnected || !flip) return;
+    const buying = flip.querySelector('.pc-flip-buy');
+    const investing = flip.querySelector('.pc-flip-invest');
+    if (!buying || !investing || !buying.offsetWidth || !investing.offsetWidth) return;
+    // Measure natural layout widths after Inter loads, independent of the 3D
+    // transforms. Animate the slot too, so the shorter word leaves no dead gap.
+    flip.style.setProperty('--pc-buy-width', buying.offsetWidth + 'px');
+    flip.style.setProperty('--pc-invest-width', investing.offsetWidth + 'px');
+    flip.classList.add('pc-flip-ready');
+  };
+  if (document.fonts) document.fonts.ready.then(measureWords);
+  else measureWords();
+  window.addEventListener('resize', measureWords);
   const schedule = (fn) => {
     const id = requestAnimationFrame((time) => { frames.delete(id); fn(time); });
     frames.add(id);
@@ -30,6 +46,13 @@
     }
   }, { threshold: 0.18 });
   const cleanup = () => {
+    active = false;
+    window.removeEventListener('resize', measureWords);
+    if (flip) {
+      flip.classList.remove('pc-flip-ready');
+      flip.style.removeProperty('--pc-buy-width');
+      flip.style.removeProperty('--pc-invest-width');
+    }
     observer.disconnect();
     detached.disconnect();
     frames.forEach(cancelAnimationFrame);
