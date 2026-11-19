@@ -58,6 +58,10 @@ CSS = """<style>
 .pe-meter{display:flex;align-items:center;gap:.5rem;font-size:11.5px;font-weight:700;color:#334155}
 .pe-meter div{flex:1;height:6px;border-radius:99px;background:#eef2f4;overflow:hidden}.pe-meter i{display:block;height:100%;border-radius:99px}
 .pe-miss{font-size:11.5px;color:#b45309}
+.pe-act{display:flex;gap:.3rem;flex-wrap:wrap}
+.pe-act b{font-size:11px;font-weight:700;padding:.15rem .5rem;border-radius:99px}
+.pe-act .r{background:#fff7ed;color:#c2410c}.pe-act .v{background:#f5f3ff;color:#6d28d9}.pe-act .c{background:#fdf2f8;color:#be185d}
+.pe-act .q{background:#f1f5f9;color:#64748b}
 .pe-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.5rem;margin:.2rem 0 .6rem}
 .pe-step{border:1px solid #e8edf1;border-radius:12px;padding:.5rem .6rem;font-size:12px;color:#334155;background:#fff}
 .pe-step b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b}
@@ -239,6 +243,33 @@ def _editor(db, item_id: int | None, builder_id: int, photos_by_listing: dict) -
         st.rerun()
 
 
+def _activity(db, builder: Builder) -> dict[str, dict]:
+    """Per project: open buyer requests, visits booked and campaign enquiries so far."""
+    from campaign_studio import SocialCampaign, live_numbers
+
+    out: dict[str, dict] = {}
+    for r in enq.builder_requests(db, builder):
+        row = out.setdefault(r.project_name.casefold(), {"requests": 0, "visits": 0, "campaign": 0})
+        row["requests"] += r.status in {"New", "Requested"}
+        row["visits"] += r.status == "Confirmed"
+    for c in db.scalars(select(SocialCampaign).where(SocialCampaign.builder_id == builder.id)).all():
+        if c.status != "Draft":
+            row = out.setdefault(c.project_name.casefold(), {"requests": 0, "visits": 0, "campaign": 0})
+            row["campaign"] += int(live_numbers(c)["Enquiries"].sum())
+    return out
+
+
+def _activity_row(a: dict) -> str:
+    chips = []
+    if a.get("requests"):
+        chips.append(f"<b class='r'>{a['requests']} waiting for a reply</b>")
+    if a.get("visits"):
+        chips.append(f"<b class='v'>{a['visits']} {'visit' if a['visits'] == 1 else 'visits'} booked</b>")
+    if a.get("campaign"):
+        chips.append(f"<b class='c'>{a['campaign']} campaign enquiries</b>")
+    return "<div class='pe-act'>" + ("".join(chips) or "<b class='q'>No buyer activity yet</b>") + "</div>"
+
+
 def render_portfolio_editor(db, builder: Builder, listings: pd.DataFrame, photos_by_listing: dict) -> None:
     ensure_listings(db, builder, listings)
     st.html(CSS)
@@ -250,6 +281,7 @@ def render_portfolio_editor(db, builder: Builder, listings: pd.DataFrame, photos
         st.space("stretch")
         if st.button("Add a project", icon=":material/add:", type="primary", key="pe-add"):
             _editor(db, None, builder.id, photos_by_listing)
+    activity = _activity(db, builder)
     active = sum(i.status == "Active" for i in items)
     st.caption(f"{active} of {len(items)} projects are live for buyers.")
     if not items:
@@ -270,7 +302,8 @@ def render_portfolio_editor(db, builder: Builder, listings: pd.DataFrame, photos
                         f"<div class='pe-sub'>{html.escape(data.get('locality') or 'Area not set')} · {html.escape(data.get('stage') or '')}"
                         f" · {len(data.get('units') or [])} unit types</div>"
                         f"<div class='pe-meter'><div><i style='width:{score}%;background:{colour}'></i></div>{score}%</div>"
-                        + (f"<div class='pe-miss'>To add: {html.escape(', '.join(missing[:3]).lower())}{'…' if len(missing) > 3 else ''}</div>" if missing else ""))
+                        + (f"<div class='pe-miss'>To add: {html.escape(', '.join(missing[:3]).lower())}{'…' if len(missing) > 3 else ''}</div>" if missing else "")
+                        + _activity_row(activity.get(item.name.casefold(), {})))
                 with st.container(horizontal=True, vertical_alignment="center"):
                     live = st.toggle("Live for buyers", value=item.status == "Active", key=f"pe-live-{item.id}")
                     if live != (item.status == "Active"):

@@ -661,35 +661,6 @@ def show_builder_portfolio(db, user: User, city: str):
         stages=dict(Counter(p.status for p in view_projects)), requests=requests,
         live_campaigns=sum(c.status == "Live" for c in campaigns),
         campaign_enquiries=sum(int(campaign_live_numbers(c)["Enquiries"].sum()) for c in campaigns))
-    st.subheader("Project MIS")
-    rows = []
-    for p in view_projects:
-        latest_obs = db.scalar(select(MarketObservation).where(MarketObservation.locality_id == p.locality_id).order_by(MarketObservation.month.desc()).limit(1))
-        locality_project_count = max(1, db.scalar(select(func.count(Project.id)).where(Project.locality_id == p.locality_id)) or 1)
-        rows.append({"Project": p.name, "Locality": p.locality.name, "Stage": p.status,
-                     "Completion · demo": f"{builder_completion(p)}%", "Inventory · locality proxy": int((latest_obs.available_units if latest_obs else 0) / locality_project_count),
-                     "Bookings · 7d demo": sum((date.today() - dt).days < 7 for dt in booking_dates[p.id]),
-                     "Bookings · 30d demo": sum((date.today() - dt).days < 30 for dt in booking_dates[p.id]),
-                     "Engaged leads · 30d": sum(r["Project record"].id == p.id for r in active_leads),
-                     "Follow-up queue": sum(r["Project record"].id == p.id for r in followups),
-                     "Possession field": p.possession})
-    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True, alt="Builder portfolio management snapshot with synthetic bookings and inventory proxies")
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.markdown("#### Follow-up queue")
-        if followups:
-            st.dataframe(pd.DataFrame([{"Buyer": r["Buyer name"], "Project": r["Project"], "Status": r["Status"], "Last activity": r["Last activity"], "Next action": r["Next action"]} for r in followups[:12]]), width="stretch", hide_index=True)
-        else:
-            st.info("No follow-ups are due in this demo view.")
-    with right:
-        st.markdown("#### Launch pipeline")
-        launches = [p for p in view_projects if p.status.lower() == "new launch"]
-        if launches:
-            launch = launches[0]
-            st.write(f"**{launch.name}** · {launch.locality.name} · current project stage: {launch.status}")
-            st.caption("The model has no launch calendar. This is a current New Launch stage record, not a forecast date or committed launch plan.")
-        else:
-            st.write("Next launch: **not available**. No project is marked New Launch here, and no launch calendar or future-phase schedule is connected.")
 
 
 def pricing_guidance(db, project: Project) -> dict:
