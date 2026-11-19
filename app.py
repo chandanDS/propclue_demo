@@ -32,7 +32,7 @@ import database as database_module
 from database import (
     AIConversation, AIMessage, AuditLog, Builder, Campaign, ConsentRecord, DataSource,
     ChannelPartnerProfile, Event, Lead, LeadActivity, Locality, MarketObservation,
-    Project, ProjectComparison, ProjectEvidence, ProjectInventory, SavedProperty,
+    Project, ProjectComparison, ProjectEvidence, ProjectInventory, SavedProperty, ListingFavourite, SavedArea, AreaComparison,
     SessionLocal, User, init_db, reset_demo_data, score_from_events,
 )
 
@@ -58,6 +58,8 @@ except AttributeError:
         database_module.DB_URL = fallback_url
         return str(fallback_path)
 
+from buyer_features import set_listing_favourite
+from buyer_workspace import render_dashboard, render_area_comparison
 from builder_workflow import campaign_audience
 from source_data import load_area_dna, load_catalog
 try:
@@ -789,40 +791,72 @@ def safe_connection_error(exc: Exception) -> str:
     return message[:400] or type(exc).__name__
 
 
+def open_public_route(route: str, query: str = "") -> None:
+    st.session_state["post_login_route"] = route
+    if query:
+        st.session_state["landing_locality_query"] = query.strip()
+    st.session_state["show_auth"] = True
+    st.session_state["login-mode"] = "Sign in"
+    st.rerun()
+
+
 def render_public_hero() -> None:
-    st.markdown("""
+    st.html("""
     <style>
-    .pc-home-hero{position:relative;overflow:hidden;min-height:390px;padding:2.2rem 2rem;border:1px solid #dce8ed;border-radius:28px;background:radial-gradient(ellipse at 77% 25%,rgba(28,183,155,.18),transparent 34%),linear-gradient(120deg,#071c2b 0%,#0b2639 56%,#123a49 100%);box-shadow:0 22px 54px rgba(7,30,48,.15);color:#f4f9fc}
-    .pc-home-hero:after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(180,220,229,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(180,220,229,.055) 1px,transparent 1px);background-size:36px 36px;mask-image:linear-gradient(90deg,transparent 26%,#000 100%);pointer-events:none}
-    .pc-home-copy{position:relative;z-index:2;max-width:610px}.pc-home-kicker{display:inline-flex;align-items:center;gap:.5rem;border:1px solid rgba(95,227,179,.3);border-radius:99px;padding:.42rem .72rem;color:#9ce8d1;background:rgba(12,93,83,.24);font-size:.69rem;font-weight:800;letter-spacing:.13em;text-transform:uppercase}
-    .pc-home-title{margin:1.2rem 0 .8rem;color:#f6fbfd;font-size:clamp(2.1rem,4vw,3.45rem);line-height:1.04;letter-spacing:-.055em;font-weight:780}.pc-home-title span{color:#61dfc4}.pc-home-subtitle{max-width:530px;color:#b6cbd5;font-size:1.04rem;line-height:1.65}
-    .pc-home-signals{display:flex;flex-wrap:wrap;gap:.55rem;margin-top:1.4rem}.pc-home-signal{padding:.48rem .68rem;border:1px solid rgba(194,222,231,.15);border-radius:12px;background:rgba(255,255,255,.055);color:#d6e4e9;font-size:.78rem}
-    .pc-home-map{position:absolute;right:2.2rem;top:2.2rem;width:37%;height:78%;min-width:255px;border:1px solid rgba(172,224,225,.22);border-radius:22px;background:linear-gradient(145deg,rgba(12,44,58,.78),rgba(9,34,47,.9));box-shadow:0 20px 40px rgba(0,0,0,.18);transform:rotate(1.2deg);z-index:1;overflow:hidden}
-    .pc-home-street{position:absolute;height:1px;background:rgba(202,225,222,.22);transform-origin:left}.pc-home-heat{position:absolute;border-radius:50%;filter:blur(16px);opacity:.78}.pc-home-pin{position:absolute;width:12px;height:12px;border:3px solid #f4fffc;border-radius:50%;background:#17b89b;box-shadow:0 0 0 7px rgba(23,184,155,.19),0 0 25px rgba(23,184,155,.7)}
-    .pc-home-map-label{position:absolute;left:1rem;top:1rem;padding:.58rem .7rem;border:1px solid rgba(206,230,230,.16);border-radius:12px;background:rgba(5,24,36,.72);backdrop-filter:blur(12px)}.pc-home-map-label small{display:block;color:#81a7b5;font-size:.61rem;letter-spacing:.12em;font-weight:800}.pc-home-map-label strong{display:block;color:#eef8f6;font-size:.87rem;margin-top:.2rem}.pc-home-map-score{position:absolute;right:.8rem;bottom:.8rem;padding:.68rem .78rem;border:1px solid rgba(197,226,223,.18);border-radius:14px;background:rgba(5,24,36,.77);backdrop-filter:blur(12px)}.pc-home-map-score small{display:block;color:#92b2bc;font-size:.6rem;letter-spacing:.1em}.pc-home-map-score strong{color:#fff;font-size:1.3rem}.pc-home-map-score span{color:#72e2c4;font-size:.7rem}
-    .pc-home-step{color:#315168;font-size:.83rem}.pc-home-step strong{display:block;color:#102a43;font-size:.96rem;margin-bottom:.24rem}
-    @media(max-width:800px){.pc-home-hero{padding:1.4rem;min-height:565px}.pc-home-copy{max-width:100%}.pc-home-map{top:auto;right:1.1rem;bottom:1rem;width:calc(100% - 2.2rem);height:205px;min-width:0;transform:none}.pc-home-title{font-size:2.2rem}}
+    .st-key-landing-hero{padding:3rem 2.3rem 2.2rem;border-radius:28px;border:1px solid #193b47;background:radial-gradient(ellipse at 50% 0,#0b363b,#0a1827 70%);color:#fff;box-shadow:0 14px 45px #0c213c12;margin:1rem 0 1.8rem}
+    .pc-landing-copy{text-align:center;max-width:950px;margin:auto}.pc-landing-eyebrow{display:inline-block;padding:.55rem .9rem;border:1px solid #19a58e80;border-radius:99px;color:#55ceba;font-size:.7rem;letter-spacing:.12em;font-weight:750}
+    .pc-landing-copy h1{font-size:clamp(2.1rem,4vw,3.8rem);line-height:1.08;letter-spacing:-.045em;color:#fff;margin:1.8rem 0 1rem;padding:0;font-weight:780}.pc-landing-copy h1 span{color:#1ab69c}
+    .pc-landing-copy p{font-size:1.02rem;color:#cbd9df;line-height:1.7;max-width:700px;margin:0 auto 1.7rem}
+    .st-key-landing-hero input{color:#102b43}.st-key-landing-hero button[kind="primary"]{background:#12a58f;border-color:#12a58f;border-radius:99px}
+    .st-key-landing-hero button[kind="secondary"]{color:#b6ded6;background:#ffffff08;border:1px solid #35636a;border-radius:99px}
+    .st-key-landing-hero p{color:#d7e7e9}
+    .pc-landing-section{text-align:center;margin:1.3rem 0 1rem}.pc-landing-section small{color:#0f8f7f;letter-spacing:.12em;font-weight:750}.pc-landing-section h2{font-size:1.9rem;letter-spacing:-.04em;color:#102b43}
+    .pc-dashboard-title span{color:#0d9488;font-size:.68rem;letter-spacing:.12em;font-weight:750}.pc-dashboard-title h1{font-size:2rem;letter-spacing:-.04em;margin:.4rem 0;padding:0;color:#0c213c}.pc-dashboard-title p{color:#6d8090;margin:0 0 1.5rem}
+    .pc-profile-avatar{display:flex;align-items:center;justify-content:center;margin:.6rem auto 1rem;width:58px;height:58px;border-radius:50%;background:#e5f5f0;color:#0f8f7f;font-weight:750;font-size:1.2rem}
+    .st-key-dashboard-profile{background:white;border-radius:20px}.st-key-dashboard-profile [role="radiogroup"]{gap:.8rem}
+    @media(max-width:640px){.st-key-landing-hero{padding:2rem 1rem}.pc-landing-copy h1{font-size:2.2rem}}
     </style>
-    <section class="pc-home-hero">
-      <div class="pc-home-copy">
-        <div class="pc-home-kicker">⌖ Real estate intelligence · Buyer workspace</div>
-        <h1 class="pc-home-title">Find the right <span>locality</span><br>before the right property.</h1>
-        <div class="pc-home-subtitle">Explore market signals, compare live project records and understand the area around a property before you shortlist.</div>
-        <div class="pc-home-signals"><span class="pc-home-signal">Locality intelligence</span><span class="pc-home-signal">Project search</span><span class="pc-home-signal">Radius exploration</span><span class="pc-home-signal">Evidence-aware Q&amp;A</span></div>
-      </div>
-      <div class="pc-home-map" aria-label="Illustrative market heatmap visual">
-        <div class="pc-home-street" style="left:-10%;top:36%;width:125%;transform:rotate(24deg)"></div><div class="pc-home-street" style="left:-5%;top:70%;width:120%;transform:rotate(-22deg)"></div><div class="pc-home-street" style="left:48%;top:-5%;width:115%;transform:rotate(72deg)"></div><div class="pc-home-street" style="left:19%;top:3%;width:110%;transform:rotate(103deg)"></div>
-        <div class="pc-home-heat" style="left:17%;top:30%;width:105px;height:105px;background:#0ea58d"></div><div class="pc-home-heat" style="left:45%;top:46%;width:120px;height:120px;background:#f0a63b"></div><div class="pc-home-heat" style="left:66%;top:20%;width:90px;height:90px;background:#31a7a0"></div><div class="pc-home-heat" style="left:22%;top:68%;width:85px;height:85px;background:#d77355"></div>
-        <div class="pc-home-pin" style="left:53%;top:48%"></div><div class="pc-home-map-label"><small>ILLUSTRATIVE HEATMAP</small><strong>Locality signals</strong></div><div class="pc-home-map-score"><small>SPATIAL PREVIEW</small><strong>Explore</strong><span>conceptual · live view after sign-in</span></div>
-      </div>
-    </section>
-    """, unsafe_allow_html=True)
+    """)
+    with st.container(key="landing-hero"):
+        st.html("<div class='pc-landing-copy'><div class='pc-landing-eyebrow'>LOCALITY INTELLIGENCE · PROPCLUE</div><h1>Find the <span>Best Locality</span><br>Before Buying a Property.</h1><p>Explore locality signals, compare areas and keep your favourite homes together. Start with the neighbourhood. Build your shortlist with context.</p></div>")
+        with st.form("landing-locality-search", border=False):
+            query_col, action_col = st.columns([4, 1], vertical_alignment="bottom")
+            query = query_col.text_input("Search city or locality", placeholder="Search a locality, e.g. Whitefield or JP Nagar", label_visibility="collapsed", key="landing-locality-query")
+            if action_col.form_submit_button("Analyse", type="primary", width="stretch"):
+                open_public_route("map-explorer", query)
+        with st.container(horizontal=True, horizontal_alignment="center", gap="small"):
+            for locality in ["Whitefield", "HSR Layout", "JP Nagar", "Electronic City"]:
+                if st.button(locality, key=f"landing-quick-{locality}"):
+                    open_public_route("map-explorer", locality)
+        st.caption("Connected source records and clearly labelled demo insights. Prices, legal status, travel times and returns require independent verification.")
+
+
+def render_landing_steps() -> None:
+    st.html("<div class='pc-landing-section'><small>THE INTELLIGENCE ADVANTAGE</small><h2>Make your next move with context.</h2></div>")
+    left, right = st.columns(2, gap="large")
+    with left.container(border=True):
+        st.markdown("#### A listing alone leaves questions")
+        st.write("How does the neighbourhood fit your day? What information is missing? Which homes deserve a closer look?")
+    with right.container(border=True):
+        st.markdown("#### Bring your research together")
+        st.write("Explore area scores, check source details, compare localities and save favourite properties before planning your next step.")
+    st.html("<div class='pc-landing-section'><small>HOW PROPCLUE WORKS</small><h2>Five steps. One clearer decision.</h2></div>")
+    with st.container(horizontal=True):
+        for number, title, body in [("01", "Choose a market", "Start where you want to live."), ("02", "Explore the map", "Understand the neighbourhood."), ("03", "Compare areas", "See the trade-offs side by side."), ("04", "Save favourites", "Keep your preferred homes close."), ("05", "Take the next step", "Review details and your requests.")]:
+            with st.container(border=True, width=210):
+                st.caption(number)
+                st.markdown(f"**{title}**")
+                st.caption(body)
 
 
 def public_landing(db) -> None:
     brand_col, spacer, login_col, signup_col = st.columns([1.2, 4.1, 1, 1.35], vertical_alignment="center")
     with brand_col:
         brand_lockup(compact=False)
+    with spacer, st.container(horizontal=True, horizontal_alignment="center"):
+        for label, route in [("Search Property", "market-overview"), ("Map Intelligence", "map-explorer"), ("Dashboard", "dashboard")]:
+            if st.button(label, key=f"public-nav-{route}", type="tertiary"):
+                open_public_route(route)
     with login_col:
         if st.button("Log in", key="public-login", width="stretch"):
             st.session_state["show_auth"] = True
@@ -834,6 +868,7 @@ def public_landing(db) -> None:
             st.session_state["login-mode"] = "Create account"
             st.rerun()
     render_public_hero()
+    render_landing_steps()
     st.markdown("### Property research, from locality to project")
     st.caption("A live catalogue snapshot. Counts describe source records; they are not verified sales or confirmed available inventory.")
     try:
@@ -872,7 +907,7 @@ def public_landing(db) -> None:
     features = [
         ("Explore the market", "See locality signals and catalogue coverage.", "market-overview", "Search Property"),
         ("Focus the map", "Search by locality or project and inspect the radius.", "map-explorer", "Map Intelligence"),
-        ("Review with context", "Compare project details, source notes and buyer guidance.", "compare-save", "Compare & Save"),
+        ("Your research dashboard", "See favourites, saved areas and comparison history.", "dashboard", "Dashboard"),
     ]
     feature_cols = st.columns(3, gap="medium")
     for col, (title, body, route, button_label) in zip(feature_cols, features):
@@ -1036,6 +1071,10 @@ def get_city_filter(db, user: User) -> str:
             preferred = next((slug for slug in markets if slug == "bangalore"), None)
         if preferred is None:
             preferred = "bangalore" if "bangalore" in markets else markets[0]
+    requested_market = st.session_state.pop("pending_buyer_market", None)
+    if requested_market in markets:
+        preferred = requested_market
+        st.session_state["live-market-selector"] = requested_market
     selected_slug = st.selectbox(
         "Market", markets, index=markets.index(preferred),
         format_func=lambda slug: market_labels[slug], key="live-market-selector",
@@ -1781,6 +1820,12 @@ def show_map(db, user: User, city: str, show_header: bool = True):
         </style>
         <div class="pc-map-intro"><div><h3>PropClue Spatial Intelligence</h3><p>Search a market, lock a locality, then explore projects and amenity signals around it.</p></div><div class="pc-map-badges"><span class="pc-map-badge live">● Live project catalogue</span><span class="pc-map-badge demo">● Approximate map points</span><span class="pc-map-badge demo">● Demo radius places</span></div></div>
         """, unsafe_allow_html=True)
+    map_modes = ["Locality map", "Compare areas", "GIS intelligence"]
+    map_mode = st.segmented_control("Map workspace", map_modes, default=map_modes[0], required=True, key="map-layer-mode-v4")
+    if map_mode == "GIS intelligence":
+        from gis_intelligence import render_gis_intelligence
+        render_gis_intelligence()
+        return
     market_slug = st.session_state.get("market_slug", "")
     try:
         all_localities, all_listings = load_catalog()
@@ -1788,8 +1833,12 @@ def show_map(db, user: User, city: str, show_header: bool = True):
         st.error("Could not load live PropClue map data from PostgreSQL.", icon=":material/error:")
         st.caption(f"Connection error type: {type(exc).__name__}.")
         return
-    localities = all_localities[all_localities["city_slug"] == market_slug].dropna(subset=["latitude", "longitude"]).copy()
+    localities = all_localities[all_localities["city_slug"] == market_slug].copy()
     listings = all_listings[all_listings["city_slug"] == market_slug].copy()
+    if map_mode == "Compare areas":
+        render_area_comparison(db, user, localities, listings, market_slug)
+        return
+    localities = localities.dropna(subset=["latitude", "longitude"])
     if localities.empty:
         st.info("The selected market has no mapped locality centroids in PostgreSQL.")
         return
@@ -1803,16 +1852,18 @@ def show_map(db, user: User, city: str, show_header: bool = True):
     localities["active_listings"] = localities["slug"].map(listing_counts_all).fillna(0).astype(int)
     locality_slugs = localities["slug"].astype(str).tolist()
     hsr_slug = "bangalore-hsr-layout"
-    map_modes = ["Live locality map"]
-    if market_slug == "bangalore" and hsr_slug in locality_slugs:
-        map_modes.append("GIS intelligence · parcel explorer")
-    map_mode = st.segmented_control("Map layer", map_modes, default=map_modes[0], key="map-layer-mode-v3")
-    if map_mode == "GIS intelligence · parcel explorer":
-        from gis_intelligence import render_gis_intelligence
-
-        render_gis_intelligence()
-        return
-    zoomedin_demo_mode = map_mode == "HSR building demo · zoomedin_demo"
+    zoomedin_demo_mode = False
+    requested_area = st.session_state.pop("map_open_area", None)
+    requested_query = st.session_state.pop("landing_locality_query", "")
+    if requested_query:
+        matches = localities[localities["name"].fillna("").str.casefold().str.contains(requested_query.casefold(), regex=False)]
+        if not matches.empty:
+            requested_area = str(matches.iloc[0]["slug"])
+        else:
+            st.info(f"No locality matched '{requested_query}' in this market. Choose a market or locality below.")
+    if requested_area in locality_slugs:
+        st.session_state["live-map-center-v3"] = requested_area
+        st.session_state.pop("locked_area_slug", None)
     locked_slug = st.session_state.get("locked_area_slug")
     if locked_slug in set(locality_slugs):
         # Keep the selected locality, map center, radius layer and assistant context in sync.
@@ -2915,9 +2966,29 @@ def show_admin(db, user: User):
         st.rerun()
 
 
+def show_buyer_dashboard(db, user: User, city: str):
+    render_dashboard(db, user, city, load_catalog, show_buyer_requests)
+
+
 def show_market_workspace(db, user: User, city: str):
     top_header("Search Property", "Search the live project catalogue and open a focused Area / Project Brief.")
     show_source_catalog(db, st.session_state.get("market_slug"), city, user=user)
+    previous = db.scalars(select(SavedProperty).where(SavedProperty.user_id == user.id)).all()
+    if previous:
+        with st.expander("Previously saved demo properties · synthetic"):
+            projects = {row.project_id: db.get(Project, row.project_id) for row in previous}
+            projects = {pid: project for pid, project in projects.items() if project is not None}
+            if projects:
+                st.dataframe(project_frame(list(projects.values())).drop(columns=["Project ID"]), hide_index=True, width="stretch", alt="Previously saved synthetic demo properties")
+                remove_id = st.selectbox("Demo favourite to manage", list(projects), format_func=lambda pid: projects[pid].name, key="legacy-favourite-choice")
+                if st.button("Remove demo favourite", key="remove-legacy-favourite"):
+                    for row in previous:
+                        if row.project_id == remove_id:
+                            db.delete(row)
+                    db.commit()
+                    st.rerun()
+    with st.expander("My enquiries and visits"):
+        show_buyer_requests(db, user)
 
 
 def show_market(db, city: str, show_header: bool = True, user_role: str = "buyer"):
@@ -3305,6 +3376,21 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
         metric_cols[0].metric("Demo projects", f"{len(demo_projects):,}", border=True)
         metric_cols[1].metric("Demo localities", f"{len(demo_localities):,}", border=True)
         metric_cols[2].metric("Live source", "Unavailable", border=True)
+        if user is not None and user.role == "buyer":
+            demo_saved_ids = set(db.scalars(select(SavedProperty.project_id).where(SavedProperty.user_id == user.id)).all())
+            demo_labels = {project.id: project for project in demo_projects}
+            chosen_demo = st.selectbox("Property to favourite", list(demo_labels), format_func=lambda pid: demo_labels[pid].name, key=f"demo-favourite-choice-{demo_city}")
+            exists = chosen_demo in demo_saved_ids
+            if st.button("Remove demo favourite" if exists else "Add demo favourite", key="toggle-demo-favourite", icon=":material/favorite:"):
+                if exists:
+                    for saved_row in db.scalars(select(SavedProperty).where(SavedProperty.user_id == user.id, SavedProperty.project_id == chosen_demo)).all():
+                        db.delete(saved_row)
+                else:
+                    db.add(SavedProperty(user_id=user.id, project_id=chosen_demo))
+                db.commit()
+                st.rerun()
+            if st.toggle("Show favourite demo properties only", key="catalog-favourites-only"):
+                demo_projects = [project for project in demo_projects if project.id in demo_saved_ids]
         demo_rows = [{
             "Project": project.name,
             "Builder": project.builder.name if project.builder else "Not provided",
@@ -3336,6 +3422,11 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     city_listings = listings[listings["city_slug"] == chosen_city_slug].copy()
     city_localities = localities[localities["city_slug"] == chosen_city_slug].copy()
     locality_names = dict(zip(city_localities["slug"], city_localities["name"]))
+    favourite_ids = set()
+    favourites_only = False
+    if user is not None and user.role == "buyer":
+        favourite_ids = {row.listing_id for row in db.scalars(select(ListingFavourite).where(ListingFavourite.user_id == user.id, ListingFavourite.city_slug == chosen_city_slug)).all()}
+        favourites_only = st.toggle(f"Show favourites only · {len(favourite_ids)} saved in this market", key="catalog-favourites-only")
     st.caption(f"Selected market: **{city_label}** · {chosen_city_slug}")
     if city_listings.empty:
         st.info("This market has published locality records but no active project listings in the connected PostgreSQL catalogue.")
@@ -3397,6 +3488,8 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
         city_listings = city_listings.sort_values(sort_field, ascending=sort_order != "Recently updated", na_position="last", kind="stable")
     else:
         city_listings = city_listings.assign(_sort_price=low).sort_values("_sort_price", ascending=sort_order == "Price: low to high", na_position="last", kind="stable")
+    if favourites_only:
+        city_listings = city_listings[city_listings["id"].isin(favourite_ids)]
     display_listings = city_listings.copy()
     display_listings["Price range"] = display_listings.apply(
         lambda row: "–".join(money(v, True) for v in [row["price_min"], row["price_max"]] if pd.notna(v)) or "Not listed",
@@ -3413,6 +3506,8 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     display_listings["Bank approval"] = "Not verified"
     listing_columns = ["project_name", "Locality", "Price range", "Construction status"]
     listing_display = display_listings[listing_columns].rename(columns={"project_name": "Project"})
+    if user is not None and user.role == "buyer":
+        listing_display.insert(0, "Favourite", display_listings["id"].map(lambda pid: "♥" if int(pid) in favourite_ids else "♡"))
     results_pane, details_pane = st.columns([1.15, 1], gap="large")
     listing_key_hash = hashlib.sha1("|".join(display_listings["id"].astype(str)).encode("utf-8")).hexdigest()[:10]
     listing_event = None
@@ -3439,6 +3534,11 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
             with st.container(border=True, key="catalog-property-detail"):
                 st.markdown(f"#### {listing['project_name']}")
                 st.caption(f"{listing['builder_name'] or 'Builder not provided'} · {listing['Type']} · {listing['Locality']}")
+                if user is not None and user.role == "buyer":
+                    is_favourite = selected_id in favourite_ids
+                    if st.button("Remove from favourites" if is_favourite else "Add to favourites", icon=":material/favorite:" if is_favourite else ":material/favorite_border:", key=f"favourite-listing-{chosen_city_slug}-{selected_id}", width="stretch"):
+                        set_listing_favourite(db, user.id, selected_id, chosen_city_slug, str(listing["project_name"]), not is_favourite)
+                        st.rerun()
                 details = st.columns(2)
                 details[0].metric("Stored price range", listing["Price range"], border=True)
                 details[1].metric("Units stated", str(int(listing["units"])) if pd.notna(listing["units"]) else "Not provided", border=True)
@@ -3509,6 +3609,10 @@ def main():
         st.markdown("""
         <style>
         section[data-testid="stSidebar"],button[data-testid="stSidebarCollapsedControl"]{display:none!important}
+        .pc-dashboard-title span{color:#0d9488;font-size:.68rem;letter-spacing:.12em;font-weight:750}.pc-dashboard-title h1{font-size:2rem;letter-spacing:-.04em;margin:.4rem 0;padding:0;color:#0c213c}.pc-dashboard-title p{color:#6d8090;margin:0 0 1.5rem}
+        .pc-profile-avatar{display:flex;align-items:center;justify-content:center;margin:.6rem auto 1rem;width:58px;height:58px;border-radius:50%;background:#e5f5f0;color:#0f8f7f;font-weight:750;font-size:1.2rem}
+        .st-key-dashboard-profile{background:white;border-radius:20px}.st-key-dashboard-profile [role="radiogroup"]{gap:.8rem}
+        .st-key-dashboard-favourites-panel,.st-key-dashboard-saved-areas-panel,.st-key-dashboard-comparisons-panel,.st-key-dashboard-activity-panel,.st-key-dashboard-profile-details,.st-key-dashboard-stat-0,.st-key-dashboard-stat-1,.st-key-dashboard-stat-2,.st-key-dashboard-stat-3{background:white;border-radius:20px;box-shadow:0 3px 16px #0c213c03}
         .pc-builder-hero {padding:1.8rem 2rem;border:1px solid #dce8ed;border-radius:22px;background:linear-gradient(115deg,#0c213c,#164b59);box-shadow:0 8px 24px #0c213c12;color:#fff;margin:1rem 0}
         .pc-builder-kicker {font-size:.68rem;font-weight:750;letter-spacing:.13em;color:#8de1cc}
         .pc-builder-hero h1 {font-size:clamp(1.6rem,3vw,2.3rem);font-weight:750;letter-spacing:-.04em;color:#fff;margin:.65rem 0;padding:0;line-height:1.15}
@@ -3537,9 +3641,9 @@ def main():
         city = st.session_state.get("city_filter", user.city)
         page_groups = {
             "buyer": [
+                st.Page(lambda: show_buyer_dashboard(db, user, city), title="Dashboard", url_path="dashboard", icon=":material/space_dashboard:"),
                 st.Page(lambda: show_market_workspace(db, user, city), title="Search Property", url_path="market-overview", icon=":material/monitoring:"),
                 st.Page(lambda: show_map(db, user, city), title="Map Intelligence", url_path="map-explorer", icon=":material/map:"),
-                st.Page(lambda: show_compare_workspace(db, user), title="Compare & save", url_path="compare-save", icon=":material/bookmark:"),
             ],
             "builder": [
                 st.Page(lambda: show_builder_portfolio(db, user, city), title="Portfolio MIS", url_path="portfolio-overview", icon=":material/monitoring:"),
@@ -3558,7 +3662,7 @@ def main():
         role_pages = page_groups.get(user.role, page_groups["buyer"])
         navigation = st.navigation({user.role.title(): role_pages}, position="hidden")
         pending_route = st.session_state.pop("post_login_route", None)
-        buyer_targets = {"market-overview": role_pages[0], "map-explorer": role_pages[1], "compare-save": role_pages[2]} if user.role == "buyer" else {}
+        buyer_targets = {"dashboard": role_pages[0], "market-overview": role_pages[1], "map-explorer": role_pages[2]} if user.role == "buyer" else {}
         if pending_route in buyer_targets:
             st.switch_page(buyer_targets[pending_route])
 
@@ -3568,7 +3672,7 @@ def main():
         with header_center, st.container(key="primary-navigation"):
             module_cols = st.columns(len(role_pages), gap="small")
             labels_by_role = {
-                "buyer": ["Search Property", "Map Intelligence", "Compare & save"],
+                "buyer": ["Dashboard", "Search Property", "Map Intelligence"],
                 "builder": ["Portfolio overview", "Buyer demand & campaigns"],
                 "channel_partner": ["Partner workspace"],
                 "admin": ["Platform", "Data coverage", "Map Intelligence", "Markets"],
@@ -3576,7 +3680,7 @@ def main():
             nav_labels = labels_by_role.get(user.role, labels_by_role["buyer"])
             for col, page, label in zip(module_cols, role_pages, nav_labels):
                 with col:
-                    nav_icon = {"Search Property": ":material/search:", "Map Intelligence": ":material/map:", "Compare & save": ":material/bookmarks:", "Portfolio overview": ":material/space_dashboard:", "Buyer demand & campaigns": ":material/groups:"}.get(label, ":material/dashboard:")
+                    nav_icon = {"Dashboard": ":material/space_dashboard:", "Search Property": ":material/search:", "Map Intelligence": ":material/map:", "Compare & save": ":material/bookmarks:", "Portfolio overview": ":material/space_dashboard:", "Buyer demand & campaigns": ":material/groups:"}.get(label, ":material/dashboard:")
                     st.page_link(page, label=label, icon=nav_icon, width="stretch")
         with market_header:
             city = get_city_filter(db, user)

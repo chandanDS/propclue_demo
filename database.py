@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
-    Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text,
+    Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
     create_engine, select, func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
@@ -209,6 +209,38 @@ class SavedProperty(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
     saved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ListingFavourite(Base):
+    """User favourites for external catalogue listings, separate from demo projects."""
+    __tablename__ = "listing_favourites"
+    __table_args__ = (UniqueConstraint("user_id", "city_slug", "listing_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    listing_id: Mapped[int] = mapped_column(Integer)
+    city_slug: Mapped[str] = mapped_column(String(100))
+    project_name: Mapped[str] = mapped_column(String(300))
+    saved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SavedArea(Base):
+    __tablename__ = "saved_areas"
+    __table_args__ = (UniqueConstraint("user_id", "city_slug", "area_slug"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    city_slug: Mapped[str] = mapped_column(String(100))
+    area_slug: Mapped[str] = mapped_column(String(180))
+    area_name: Mapped[str] = mapped_column(String(180))
+    saved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AreaComparison(Base):
+    __tablename__ = "area_comparisons"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    city_slug: Mapped[str] = mapped_column(String(100))
+    area_slugs_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class ProjectComparison(Base):
