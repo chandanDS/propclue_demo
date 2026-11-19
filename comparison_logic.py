@@ -47,7 +47,7 @@ def assess_property(listing, area, work, criteria, evidence, transit=None):
         cap = budget * 10_000_000
         over_budget = lo > cap
         price_points = 0 if over_budget else (100 if hi <= cap else 60)
-    add('Budget', f'{lo/10_000_000:.2f}–{hi/10_000_000:.2f} Cr' if lo is not None else 'Not provided', 20,
+    add('Budget', f'{lo/10_000_000:.2f} to {hi/10_000_000:.2f} Cr' if lo is not None else 'Not provided', 20,
         price_points, .8, 'Published asking range; unit price and total charges unverified')
     commute = number(evidence.get('commute'))
     commute_source, commute_quality = 'Buyer-entered distance; unverified', .7

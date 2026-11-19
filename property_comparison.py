@@ -1,5 +1,8 @@
 """Native Streamlit property shortlist, saved evidence and decision brief."""
 import json
+from datetime import date
+
+from fpdf import FPDF, FontFace
 import pandas as pd
 import streamlit as st
 from sqlalchemy import select
@@ -34,7 +37,7 @@ def render_snapshot(snapshot):
         with col.container(border=True):
             st.markdown(f"**{result['name']}**")
             st.metric('Final shortlist score', f"{result['final']}/100")
-            st.caption(f"Preference fit: {result['fit'] if result['fit'] is not None else '—'}/100 · Decision confidence: {result['confidence']}%")
+            st.caption(f"Preference fit: {result['fit'] if result['fit'] is not None else 'not scored'}/100 · Decision confidence: {result['confidence']}%")
             st.progress(result['confidence'], text='Evidence confidence')
             st.write(result['verdict'])
             st.caption('Fits: ' + (', '.join(result['strengths']) or 'No confirmed fit yet'))
@@ -52,6 +55,71 @@ def render_snapshot(snapshot):
             st.markdown(f"**{result['name']}**")
             st.dataframe(pd.DataFrame([{'Factor': f['factor'], 'Weight': f['weight'], 'Fit / 100': f['points'], 'Evidence quality %': round(f['quality']*100), 'Source / limitation': f['source']} for f in result['factors']]), hide_index=True, alt='Factor weights, evidence quality and scoring explanation')
         st.caption('No synthetic map POIs feed this score. A directory flag does not establish builder reputation. Confirm actual unit price, school admission, hospital facilities, peak-hour routes, approvals and legal documents before a purchase decision.')
+
+
+def _latin(text) -> str:
+    """The built-in PDF fonts cover Latin-1 only, so swap the few symbols that fall outside it."""
+    text = str(text).replace('₹', 'Rs ').replace('—', '-').replace('–', '-').replace('·', '|').replace('→', '>')
+    return text.encode('latin-1', 'replace').decode('latin-1')
+
+
+def snapshot_pdf(snapshot) -> bytes:
+    """Return the decision insight as a PDF the buyer can keep or share."""
+    results = snapshot.get('results', [])
+    criteria = snapshot.get('criteria', {})
+    pdf = FPDF(format='A4')
+    pdf.set_auto_page_break(True, margin=15)
+    pdf.add_page()
+    width = pdf.w - pdf.l_margin - pdf.r_margin
+
+    def line(text, size=10, style='', colour=(17, 24, 39), gap=1.5):
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font('Helvetica', style, size)
+        pdf.set_text_color(*colour)
+        pdf.multi_cell(width, size * 0.5, _latin(text))
+        pdf.ln(gap)
+
+    line('PropClue', 11, 'B', (29, 158, 117), 0)
+    line('Property comparison against your family\'s needs', 17, 'B', gap=1)
+    line(f"{date.today():%d %b %Y} | {snapshot.get('city_slug', '').title()} | {len(results)} properties", 9, colour=(107, 114, 128), gap=5)
+
+    line('What you asked for', 12, 'B')
+    wants = [f"Budget up to Rs {criteria.get('budget_cr', '')} Cr",
+             f"Commute up to {criteria.get('commute_km', '')} km" + ('' if criteria.get('work_slug') else ' (no workplace chosen)'),
+             f"School within {criteria.get('school_km')} km" if criteria.get('children') else 'Schools not needed',
+             f"Hospital within {criteria.get('hospital_km')} km", f"Transit within {criteria.get('transit_km')} km",
+             f"Mall within {criteria.get('mall_km')} km",
+             'Prefers a directory-listed builder' if criteria.get('reputed_builder') else 'Any builder']
+    line(' | '.join(wants), 9, colour=(55, 65, 81), gap=5)
+
+    ranked = sorted(results, key=lambda r: (not r['over_budget'], r['final'], r['confidence']), reverse=True)
+    for result in ranked:
+        line(result['name'], 13, 'B', gap=0.5)
+        line(f"Final shortlist score {result['final']}/100 | Preference fit "
+             f"{result['fit'] if result['fit'] is not None else 'not scored'}/100 | Decision confidence {result['confidence']}%",
+             9, 'B', (15, 122, 92))
+        line(result['verdict'], 9.5)
+        line('Fits: ' + (', '.join(result['strengths']) or 'No confirmed fit yet'), 9, colour=(55, 65, 81), gap=0.5)
+        line('Trade-offs: ' + (', '.join(result['tradeoffs']) or 'None in the available fields'), 9, colour=(55, 65, 81), gap=0.5)
+        line('Missing: ' + (', '.join(result['missing']) or 'No missing scored fields'), 9, colour=(55, 65, 81), gap=2)
+        pdf.set_font('Helvetica', '', 8)
+        pdf.set_text_color(55, 65, 81)
+        with pdf.table(col_widths=(32, 28, 13, 10, 17, 60), text_align='LEFT', line_height=4.2, headings_style=FontFace(emphasis='BOLD', fill_color=(240, 250, 246)),
+                       first_row_as_headings=True) as table:
+            table.row([_latin(c) for c in ('Factor', 'Value', 'Weight', 'Fit', 'Evidence', 'Source or limitation')])
+            for factor in result['factors']:
+                table.row([_latin(factor['factor']), _latin(factor['value']), _latin(factor['weight']), _latin(factor['points']),
+                           f"{round(factor['quality'] * 100)}%", _latin(factor['source'])])
+        pdf.ln(6)
+
+    line('How the scores work', 11, 'B')
+    line('Preference fit averages the scored factors that have evidence. Decision confidence is the weighted quality of '
+         'the evidence across every factor you asked for, and missing factors count as zero. The final shortlist score is '
+         'preference fit times decision confidence, divided by 100, so it stays low until the evidence is filled in.', 8.5, colour=(75, 85, 99))
+    line('These scores come from a rules model. They are research aids, not a recommendation to buy. Confirm unit prices, '
+         'approvals, legal documents and peak-hour commutes with the builder and RERA before you decide. Some values in this '
+         'demo are sample data.', 8.5, colour=(75, 85, 99))
+    return bytes(pdf.output())
 
 
 def render_property_comparison(db, user, city_slug, listings, localities, load_area_dna):
@@ -73,7 +141,7 @@ def render_property_comparison(db, user, city_slug, listings, localities, load_a
         st.session_state[key] = [pid for pid in current if pid in options][:4]
     with st.container(border=True, key='property-comparison-panel'):
         st.markdown('### Your property comparison')
-        st.caption('Choose 2–4 properties, tell us what matters, then save the comparison and its decision insight to your dashboard. Your tray stays selected when search filters change.')
+        st.caption('Choose 2 to 4 properties, tell us what matters, then save the comparison and its decision insight to your dashboard. Your tray stays selected when search filters change.')
         chosen = st.multiselect('Properties to compare', options, max_selections=4,
             format_func=lambda pid: f'{names[pid]} · #{pid}', key=key, placeholder='Select properties, or use Compare on a project card')
         if len(chosen) < 2:
@@ -119,6 +187,8 @@ def render_property_comparison(db, user, city_slug, listings, localities, load_a
             facts[pid] = {k: str(v) if pd.notna(v) and str(v).strip() else 'Not provided' for k,v in dict(builder=record.get('builder_name'), locality=area.get('name'), construction=record.get('construction_status'), rera=record.get('rera_number')).items()}
         snapshot = dict(version=1, city_slug=city_slug, listing_ids=chosen, criteria=criteria, evidence=evidence, results=results, facts=facts)
         render_snapshot(snapshot)
+        st.download_button('Download as PDF', snapshot_pdf(snapshot), file_name=f'propclue-comparison-{date.today():%Y-%m-%d}.pdf',
+                           mime='application/pdf', icon=':material/download:', key='download-property-comparison', on_click='ignore')
         if st.button('Save property comparison & insight', type='primary', icon=':material/bookmark:', key='save-property-comparison'):
             try:
                 row = save_comparison(db, user.id, city_slug, snapshot)

@@ -60,6 +60,7 @@ class Row:
     better: str | None = None  # "high", "low" or None when neither direction is better
     rank: Callable[[Any], float | None] = _number
     hint: str = ""
+    tag: str = "Best"  # the word on the highlighted cell, such as "Lowest" or "Soonest"
 
 
 def _score(value: Any) -> str:
@@ -118,7 +119,7 @@ SECTIONS: list[tuple[str, list[Row]]] = [
     ]),
     ("Prices and rent", [
         Row("Apartment price per sq ft", lambda a: _get(a["doc"], "real_estate.avg_sale_psf_apartment"), _money, "low",
-            hint="Lower is better value"),
+            hint="Lower costs less"),
         Row("Price change, last 6 months", lambda a: _get(a["doc"], "real_estate.price_trend_pct_6m"),
             lambda v: _pct(v, signed=True), "high"),
         Row("Rental yield", lambda a: _get(a["doc"], "real_estate.rental_yield"), _pct, "high"),
@@ -162,7 +163,8 @@ SECTIONS: list[tuple[str, list[Row]]] = [
 ]
 
 
-def compare_rows(areas: list[dict], sections_spec: list[tuple[str, list[Row]]] | None = None) -> list[tuple[str, list[dict]]]:
+def compare_rows(areas: list[dict], sections_spec: list[tuple[str, list[Row]]] | None = None,
+                 mark_worst: bool = True) -> list[tuple[str, list[dict]]]:
     """Return each section's rows as {label, hint, cells: [{text, mark}]}, mark in best/worst/None."""
     sections = []
     for title, rows in sections_spec or SECTIONS:
@@ -178,8 +180,8 @@ def compare_rows(areas: list[dict], sections_spec: list[tuple[str, list[Row]]] |
             if row.better and len(known) >= 2 and max(known) != min(known):
                 best = max(known) if row.better == "high" else min(known)
                 worst = min(known) if row.better == "high" else max(known)
-                marks = ["best" if rank == best else "worst" if rank == worst else None for rank in ranks]
-            built.append({"label": row.label, "hint": row.hint,
+                marks = ["best" if rank == best else "worst" if rank == worst and mark_worst else None for rank in ranks]
+            built.append({"label": row.label, "hint": row.hint, "tag": row.tag,
                           "cells": [{"text": text or "Not available", "mark": mark, "missing": not text}
                                     for text, mark in zip(texts, marks)]})
         if built:
@@ -218,7 +220,7 @@ COMPARE_CSS = """
 .pc-cell{display:inline-flex;align-items:center;gap:.35rem;padding:.3rem .6rem;border-radius:10px;font-size:.92rem;font-weight:800;color:#111827}
 .pc-cell.best{background:#e7f7f0;color:#0f7a5c}.pc-cell.worst{background:#fdf1ef;color:#b4413c}
 .pc-cell.missing{font-size:.75rem;font-weight:600;color:#c4c9d0}
-.pc-cell.best::after{content:"Best";font-size:9px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;
+.pc-tag{font-size:9px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;
   background:#1D9E75;color:#fff;border-radius:6px;padding:.1rem .3rem}
 .pc-compare-legend{display:flex;flex-wrap:wrap;gap:1rem;font-size:.78rem;color:#6b7280;margin:.75rem .25rem 0}
 .pc-compare-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:.35rem;vertical-align:-1px}
@@ -230,7 +232,7 @@ COMPARE_CSS = """
   .pc-area-name{font-size:.78rem;letter-spacing:-.01em}.pc-compare thead th{padding:.8rem .25rem}
   .pc-compare thead th:first-child span{font-size:8px;letter-spacing:.1em}
   .pc-row-label{font-size:.72rem}.pc-cell{font-size:.76rem;padding:.2rem .35rem;gap:.2rem}
-  .pc-cell.best::after{content:"";width:6px;height:6px;padding:0;border-radius:50%}
+  .pc-tag{font-size:0;width:6px;height:6px;padding:0;border-radius:50%}
   .pc-cell.missing{font-size:.62rem}
   .pc-compare tr.pc-section td{padding:.5rem .6rem}
 }
@@ -239,7 +241,8 @@ COMPARE_CSS = """
 
 
 def compare_table_html(areas: list[dict], sections_spec: list[tuple[str, list[Row]]] | None = None, slots: int = MAX_AREAS,
-                       subtitle: Callable[[dict], str] | None = None, icon: str = "📍", noun: str = "area") -> str:
+                       subtitle: Callable[[dict], str] | None = None, icon: str = "📍", noun: str = "area",
+                       legend: str | None = None) -> str:
     subtitle = subtitle or (lambda area: source_label(area["doc"]))
     slots = max(slots, len(areas))
     head = ["<th><span>Comparison matrix</span></th>"]
@@ -252,21 +255,25 @@ def compare_table_html(areas: list[dict], sections_spec: list[tuple[str, list[Ro
             head.append(f"<th class='pc-area-empty'><div class='pc-area-pin'>+</div><div class='pc-area-name'>Add {noun}</div></th>")
     body = []
     columns = slots + 1
-    for title, rows in compare_rows(areas, sections_spec):
+    for title, rows in compare_rows(areas, sections_spec, mark_worst=legend is None):
         body.append(f"<tr class='pc-section'><td colspan='{columns}'>{html.escape(title)}</td></tr>")
         for row in rows:
             hint = f"<span class='pc-row-hint'>{html.escape(row['hint'])}</span>" if row["hint"] else ""
             cells = [f"<td><span class='pc-row-label'>{html.escape(row['label'])}</span>{hint}</td>"]
             for cell in row["cells"]:
                 classes = " ".join(filter(None, ["pc-cell", cell["mark"], "missing" if cell["missing"] else None]))
-                cells.append(f"<td><span class='{classes}'>{html.escape(cell['text'])}</span></td>")
+                tag = f"<span class='pc-tag'>{html.escape(row['tag'])}</span>" if cell["mark"] == "best" else ""
+                cells.append(f"<td><span class='{classes}'>{html.escape(cell['text'])}{tag}</span></td>")
             cells += ["<td></td>"] * (slots - len(row["cells"]))
             body.append("<tr>" + "".join(cells) + "</tr>")
+    if legend is None:
+        legend = ("<span><i style='background:#e7f7f0;border:1px solid #1D9E75'></i>Stronger figure in the row, such as a higher score or a lower price</span>"
+                  "<span><i style='background:#fdf1ef;border:1px solid #e8a49c'></i>Weaker figure in the row</span>")
+    else:
+        legend = f"<span><i style='background:#e7f7f0;border:1px solid #1D9E75'></i>{html.escape(legend)}</span>"
     return (COMPARE_CSS + "<div class='pc-compare-wrap'><table class='pc-compare'><thead><tr>" + "".join(head)
             + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>"
-            + "<div class='pc-compare-legend'><span><i style='background:#e7f7f0;border:1px solid #1D9E75'></i>Better for a buyer</span>"
-            + f"<span><i style='background:#fdf1ef;border:1px solid #e8a49c'></i>Weakest of the {noun}s</span>"
-            + "<span>Grey means the value isn't available.</span></div>")
+            + "<div class='pc-compare-legend'>" + legend + "<span>Grey means the value isn't available.</span></div>")
 
 
 def render_compare(localities: pd.DataFrame, listings: pd.DataFrame, load_doc: Callable[[str, str], dict | None],
@@ -359,36 +366,35 @@ def _first_number(value: Any) -> float | None:
 
 PROJECT_SECTIONS: list[tuple[str, list[Row]]] = [
     ("Price", [
-        Row("Starting price", lambda p: p.get("price_min"), _rupees, "low", hint="Lower is better value"),
+        Row("Starting price", lambda p: p.get("price_min"), _rupees, "low", tag="Lowest"),
         Row("Top price", lambda p: p.get("price_max"), _rupees),
-        Row("Price per sq ft", lambda p: _detail(p, "price_per_sqft"), _text, "low", rank=_first_number),
+        Row("Price per sq ft", lambda p: _detail(p, "price_per_sqft"), _text, "low", rank=_first_number, tag="Lowest"),
     ]),
     ("The project", [
         Row("Builder", lambda p: p.get("builder"), _text),
         Row("Stage", lambda p: p.get("status"), _text),
-        Row("Possession", lambda p: p.get("possession"), _text, "low", rank=_possession_rank, hint="Sooner is better"),
+        Row("Possession", lambda p: p.get("possession"), _text, "low", rank=_possession_rank, tag="Soonest"),
         Row("Configurations", lambda p: _detail(p, "configurations"), _text),
         Row("Carpet area (sq ft)", lambda p: _detail(p, "carpet_area_sqft") or _detail(p, "plot_sizes_sqft"), _text),
         Row("Units", lambda p: p.get("units"), _count),
         Row("Towers", lambda p: _detail(p, "towers"), _count),
         Row("Floors", lambda p: _detail(p, "floors"), _text),
-        Row("Land (acres)", lambda p: _detail(p, "total_land_acres"), lambda v: f"{_number(v):.1f}" if _number(v) is not None else "", "high"),
-        Row("Open space", lambda p: _detail(p, "open_space"), _text, "high", rank=_first_number),
+        Row("Land (acres)", lambda p: _detail(p, "total_land_acres"), lambda v: f"{_number(v):.1f}" if _number(v) is not None else ""),
+        Row("Open space", lambda p: _detail(p, "open_space"), _text, "high", rank=_first_number, tag="Most"),
     ]),
     ("Living costs and loans", [
-        Row("Maintenance per sq ft", lambda p: _detail(p, "maintenance_per_sqft"), _text, "low", rank=_first_number),
-        Row("Banks offering loans", lambda p: len(_detail(p, "approved_banks") or []) or None, _count, "high"),
-        Row("Amenities", lambda p: len(_detail(p, "amenities") or []) or None, _count, "high"),
+        Row("Maintenance per sq ft", lambda p: _detail(p, "maintenance_per_sqft"), _text, "low", rank=_first_number, tag="Lowest"),
+        Row("Banks offering loans", lambda p: len(_detail(p, "approved_banks") or []) or None, _count),
+        Row("Amenities", lambda p: len(_detail(p, "amenities") or []) or None, _count),
     ]),
     ("Checks", [
-        Row("RERA registration", lambda p: p.get("rera_state"), _text, "high",
-            rank=lambda v: {"Registered": 2.0, "Sample number": 1.0, "Not provided": 0.0}.get(v)),
+        Row("RERA registration", lambda p: p.get("rera_state"), _text),
     ]),
     ("The area", [
-        Row("Area score, out of 10", lambda p: p.get("area_overall"), _score, "high"),
-        Row("Lifestyle", lambda p: p.get("area_lifestyle"), _score, "high"),
-        Row("Connectivity", lambda p: p.get("area_connectivity"), _score, "high"),
-        Row("Safety", lambda p: p.get("area_safety"), _score, "high"),
+        Row("Area score, out of 10", lambda p: p.get("area_overall"), _score, "high", tag="Highest"),
+        Row("Lifestyle", lambda p: p.get("area_lifestyle"), _score, "high", tag="Highest"),
+        Row("Connectivity", lambda p: p.get("area_connectivity"), _score, "high", tag="Highest"),
+        Row("Safety", lambda p: p.get("area_safety"), _score, "high", tag="Highest"),
     ]),
 ]
 
@@ -463,6 +469,7 @@ def render_project_compare(listings: pd.DataFrame, localities: pd.DataFrame, hig
         highlights = {}
     projects = [project_record(r, area_names, highlights) for r in rows]
     st.html(compare_table_html(projects, PROJECT_SECTIONS, slots=max(2, len(projects)),
-                               subtitle=lambda p: p["area"] or "Area not linked", icon="🏢", noun="project"))
+                               subtitle=lambda p: p["area"] or "Area not linked", icon="🏢", noun="project",
+                               legend="Lowest price or upkeep, soonest possession, most open space or highest area score in that row"))
     if any(p["has_sample"] for p in projects):
         st.caption("Some values are sample data for this demo, marked in each project's details. Check figures with the builder and RERA.")

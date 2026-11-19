@@ -2544,20 +2544,13 @@ def show_compare(db, user: User, city: str):
                                                            "Areas": ":material/location_on: Areas"}[m],
                                     label_visibility="collapsed")
     if mode == "Projects":
-        st.caption("Pick up to four projects. Green marks the better value for a buyer on each row.")
+        st.caption("Pick up to four projects. The highlight in each row shows a fact, like the lowest price. Which one suits you depends on what you need.")
         render_project_compare(listings, localities, load_area_highlights, tray_key)
         if user.role == "buyer" and len(st.session_state.get(tray_key, [])) >= 2:
-            needs_key = "compare-needs-open"
-            if st.button("Score these against my family's needs", icon=":material/family_restroom:",
-                         type="primary" if not st.session_state.get(needs_key) else "secondary", key="compare-needs-btn"):
-                st.session_state[needs_key] = not st.session_state.get(needs_key, False)
-                st.rerun()
-            if st.session_state.get(needs_key):
-                widget_key = f"property-compare-{market_slug}"
-                st.session_state[widget_key] = list(st.session_state.get(tray_key, []))
-                with st.spinner("Scoring the projects…"):
-                    render_property_comparison(db, user, market_slug, listings.copy(), localities, load_area_dna)
-                st.session_state[tray_key] = list(st.session_state.get(widget_key, st.session_state.get(tray_key, [])))
+            if st.button("Score these against my family's needs", icon=":material/family_restroom:", type="primary",
+                         key="compare-needs-btn"):
+                st.session_state["compare-dialog-opened"] = True
+                compare_dialog(db, user, market_slug, listings.copy(), localities)
         return
 
     st.caption("Pick up to three areas to see them side by side.")
@@ -2947,7 +2940,7 @@ def show_builder_score_panel(city_listings: pd.DataFrame, listing: pd.Series, ci
         st.caption("Google Maps · rating and rating count fetched live for this view. Data is not stored. Verify the profile match before use.")
 
 
-@st.dialog("Compare projects", width="large", icon=":material/compare_arrows:")
+@st.dialog("Score against your family's needs", width="large", icon=":material/family_restroom:")
 def compare_dialog(db, user: User, city_slug: str, listings: pd.DataFrame, localities: pd.DataFrame) -> None:
     widget_key, tray_key = f"property-compare-{city_slug}", f"catalog-tray-{city_slug}"
     if st.session_state.pop("compare-dialog-opened", False) or widget_key not in st.session_state:
