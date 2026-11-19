@@ -1,8 +1,9 @@
 """Artwork and text for the Search page's project cards.
 
-The catalogue's project photos were in PropClue's old Supabase storage, which no longer
-resolves. Until real photos are back, each card gets a generated skyline thumbnail. Its
-colours and building shapes come from the project id, so a project always looks the same.
+Each card shows the project's cover photo when it loads. The photos sit in PropClue's
+Supabase storage, which some networks block, so behind every photo is a generated skyline
+in muted, photo-like tones. Its shade and building shapes come from the project id, so a
+project always looks the same.
 """
 from __future__ import annotations
 
@@ -11,17 +12,13 @@ import hashlib
 import html
 import json
 
-PALETTES = [  # (sky top, sky bottom, building, building shade, accent)
-    ("#0f766e", "#5eead4", "#ffffff", "#ccfbf1", "#0d9488"),
-    ("#4338ca", "#a5b4fc", "#ffffff", "#e0e7ff", "#4f46e5"),
-    ("#b45309", "#fcd34d", "#fffbeb", "#fde68a", "#d97706"),
-    ("#be123c", "#fda4af", "#fff1f2", "#fecdd3", "#e11d48"),
-    ("#0369a1", "#7dd3fc", "#f0f9ff", "#bae6fd", "#0284c7"),
-    ("#6d28d9", "#c4b5fd", "#f5f3ff", "#ddd6fe", "#7c3aed"),
-    ("#15803d", "#86efac", "#f0fdf4", "#bbf7d0", "#16a34a"),
+PALETTES = [  # (sky top, sky bottom, building, building shade, window): muted, similar brightness
+    ("#5b7083", "#c9d6df", "#f4f6f8", "#dde4ea", "#5b7083"),   # slate
+    ("#6b7f73", "#d3ddd5", "#f5f7f5", "#e0e7e1", "#6b7f73"),   # sage
+    ("#8a7a66", "#e3dacd", "#faf7f2", "#ece4d8", "#8a7a66"),   # sand
+    ("#6e6a78", "#d8d5df", "#f6f5f8", "#e4e2ea", "#6e6a78"),   # dusk
+    ("#55707a", "#cddbe0", "#f3f7f8", "#dbe6e9", "#55707a"),   # harbour
 ]
-STATUS_COLOURS = {"New launch": ("#ecfdf5", "#047857"), "Under construction": ("#eff6ff", "#1d4ed8"),
-                  "Ready to move": ("#fefce8", "#a16207"), "Completed": ("#f5f3ff", "#6d28d9")}
 
 
 def _seed(listing_id: int, salt: str) -> float:
@@ -33,36 +30,33 @@ def palette(listing_id: int) -> tuple[str, ...]:
 
 
 def skyline_svg(listing_id: int, kind: str) -> str:
-    top, bottom, building, shade, _ = palette(listing_id)
+    top, bottom, building, shade, window = palette(listing_id)
     shapes = []
     if kind == "plot":
-        for i in range(5):  # rows of plots with small trees
-            y = 70 + i * 9
-            shapes.append(f"<rect x='{20 + i * 6}' y='{y}' width='{260 - i * 12}' height='6' rx='2' fill='{shade}' opacity='{0.9 - i * 0.12:.2f}'/>")
+        for i in range(5):
+            y = 72 + i * 9
+            shapes.append(f"<rect x='{20 + i * 6}' y='{y}' width='{260 - i * 12}' height='6' rx='2' fill='{shade}' opacity='{0.95 - i * 0.12:.2f}'/>")
         for i in range(7):
             x = 30 + i * 36 + _seed(listing_id, f"tree{i}") * 10
-            shapes.append(f"<circle cx='{x:.0f}' cy='62' r='7' fill='{building}' opacity='.85'/><rect x='{x - 1:.0f}' y='66' width='2' height='8' fill='{building}'/>")
+            shapes.append(f"<circle cx='{x:.0f}' cy='64' r='7' fill='{building}' opacity='.9'/><rect x='{x - 1:.0f}' y='68' width='2' height='8' fill='{building}'/>")
     else:
-        x = 18
-        count = 5 if kind != "commercial" else 4
-        for i in range(count):
-            w = 34 + _seed(listing_id, f"w{i}") * 22
-            h = 38 + _seed(listing_id, f"h{i}") * (62 if kind == "commercial" else 50)
-            y = 118 - h
-            fill = building if i % 2 == 0 else shade
-            shapes.append(f"<rect x='{x:.0f}' y='{y:.0f}' width='{w:.0f}' height='{h:.0f}' rx='3' fill='{fill}'/>")
-            for row in range(int(h // 13) - 1):  # windows
-                for col in range(int(w // 11)):
-                    lit = _seed(listing_id, f"win{i}-{row}-{col}") > 0.55
-                    shapes.append(f"<rect x='{x + 5 + col * 11:.0f}' y='{y + 7 + row * 13:.0f}' width='5' height='6' rx='1' "
-                                  f"fill='{top}' opacity='{0.55 if lit else 0.18}'/>")
-            x += w + 6
-    return (f"<svg viewBox='0 0 300 120' preserveAspectRatio='xMidYMax slice' xmlns='http://www.w3.org/2000/svg' aria-hidden='true'>"
+        x = 14
+        for i in range(6 if kind != "commercial" else 4):
+            w = 30 + _seed(listing_id, f"w{i}") * 20
+            h = 36 + _seed(listing_id, f"h{i}") * (64 if kind == "commercial" else 52)
+            y = 120 - h
+            shapes.append(f"<rect x='{x:.0f}' y='{y:.0f}' width='{w:.0f}' height='{h:.0f}' rx='2' fill='{building if i % 2 == 0 else shade}'/>")
+            for row in range(int(h // 12) - 1):
+                for col in range(int(w // 10)):
+                    lit = _seed(listing_id, f"win{i}-{row}-{col}") > 0.6
+                    shapes.append(f"<rect x='{x + 4 + col * 10:.0f}' y='{y + 6 + row * 12:.0f}' width='5' height='6' rx='.8' "
+                                  f"fill='{window}' opacity='{0.42 if lit else 0.14}'/>")
+            x += w + 5
+    return (f"<svg viewBox='0 0 300 120' preserveAspectRatio='xMidYMax slice' xmlns='http://www.w3.org/2000/svg'>"
             f"<defs><linearGradient id='g{listing_id}' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='{top}'/>"
             f"<stop offset='1' stop-color='{bottom}'/></linearGradient></defs>"
-            f"<rect width='300' height='120' fill='url(#g{listing_id})'/>"
-            f"<circle cx='{150 + _seed(listing_id, 'sun') * 40:.0f}' cy='24' r='12' fill='#fff' opacity='.35'/>"
-            + "".join(shapes) + "<rect y='116' width='300' height='4' fill='#000' opacity='.08'/></svg>")
+            f"<rect width='300' height='120' fill='url(#g{listing_id})'/>" + "".join(shapes)
+            + "<rect y='117' width='300' height='3' fill='#000' opacity='.06'/></svg>")
 
 
 def _img(svg: str, cls: str, size: str = "") -> str:
@@ -71,84 +65,79 @@ def _img(svg: str, cls: str, size: str = "") -> str:
     return f"<img class='{cls}' src='data:image/svg+xml;base64,{data}' alt=''{size}>"
 
 
-def _configurations(record: dict) -> str | None:
+def _details(record: dict) -> dict:
     details = record.get("demo_details")
     if isinstance(details, str):
         try:
             details = json.loads(details)
         except ValueError:
             details = None
-    configs = details.get("configurations") if isinstance(details, dict) else None
-    if configs:
-        numbers = [c.split()[0] for c in configs]
-        return f"{', '.join(numbers)} BHK"
-    return None
+    return details if isinstance(details, dict) else {}
 
 
 def card_html(record: dict, photo_url: str | None = None) -> str:
     listing_id = int(record["id"])
     kind = str(record.get("project_type") or "apartment").casefold()
-    accent = palette(listing_id)[4]
+    details = _details(record)
     status = record["Construction status"]
-    status_chip = ""
-    if status != "Not provided":
-        bg, fg = STATUS_COLOURS.get(status, ("#f1f5f9", "#334155"))
-        status_chip = f"<span class='pc-c-status' style='background:{bg};color:{fg}'>{html.escape(status)}</span>"
-    price = record["Price range"]
-    possession = record.get("possession_date")
-    possession = str(possession) if possession and str(possession).strip() and str(possession) != "nan" else None
-    chips = []
-    configs = _configurations(record)
+    status_tag = f"<span class='pc-c-status'>{html.escape(status)}</span>" if status != "Not provided" else ""
+    rera = record["RERA"] != "Not provided" and "rera_number" not in (record.get("demo_fields") or [])
+    rera_tag = "<span class='pc-c-rera'>RERA</span>" if rera else ""
+
+    specs = []
+    configs = details.get("configurations")
     if configs:
-        chips.append(("pc-chip-config", configs))
-    chips.append(("pc-chip-type", record["Type"]))
-    if possession:
-        chips.append(("pc-chip-date", "Ready now" if possession == "Delivered" else f"Possession {possession}"))
-    if record["RERA"] != "Not provided" and "rera_number" not in (record.get("demo_fields") or []):
-        chips.append(("pc-chip-rera", "✓ RERA listed"))
-    chip_html = "".join(f"<span class='pc-chip {cls}'>{html.escape(text)}</span>" for cls, text in chips)
-    pin = _img("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='#e11d48' d='M12 2a7 7 0 0 0-7 7c0 "
-               "5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z'/></svg>", "pc-c-pin", " width='13' height='13'")
-    # The real photo sits over the illustration. If it can't load, the illustration shows through.
+        specs.append(f"{', '.join(c.split()[0] for c in configs)} BHK")
+    elif record["Type"] != "Not provided":
+        specs.append(record["Type"])
+    area = details.get("carpet_area_sqft") or details.get("plot_sizes_sqft") or details.get("office_sizes_sqft")
+    if area:
+        specs.append(f"{area} sq ft")
+    possession = record.get("possession_date")
+    if possession and str(possession).strip() and str(possession) != "nan":
+        specs.append("Ready to move" if possession == "Delivered" else f"Possession {possession}")
+    spec_html = "<span class='pc-dot'>·</span>".join(f"<span>{html.escape(s)}</span>" for s in specs)
+
     art = _img(skyline_svg(listing_id, kind), "pc-c-art")
     art_url = art.split("src='", 1)[1].split("'", 1)[0]
     photo = (f"<img class='pc-c-photo' src='{html.escape(photo_url, quote=True)}' alt='' loading='lazy' referrerpolicy='no-referrer'>"
              if photo_url and photo_url.startswith("https://") else "")
-    return (f"<div class='pc-c-media' style=\"--pc-art:url('{art_url}')\">{art}{photo}{status_chip}</div>"
-            f"<div class='pc-c-body'><div class='pc-c-name'>{html.escape(str(record['project_name']))}</div>"
-            f"<div class='pc-c-meta'>{pin}<span>{html.escape(str(record['Locality']))}</span><em>·</em>"
-            f"<span>{html.escape(str(record['builder_name'] or 'Builder not provided'))}</span></div>"
-            f"<div class='pc-c-price{' muted' if price == 'Price on request' else ''}' style='--accent:{accent}'>{html.escape(price)}</div>"
-            f"<div class='pc-c-chips'>{chip_html}</div></div>")
+    price = record["Price range"]
+    return (f"<div class='pc-c-media' style=\"--pc-art:url('{art_url}')\">{art}{photo}{status_tag}</div>"
+            f"<div class='pc-c-body'>"
+            f"<div class='pc-c-price{' muted' if price == 'Price on request' else ''}'>{html.escape(price)}</div>"
+            f"<div class='pc-c-name'>{html.escape(str(record['project_name']))}{rera_tag}</div>"
+            f"<div class='pc-c-meta'>{html.escape(str(record['builder_name'] or 'Builder not provided'))}"
+            f" · {html.escape(str(record['Locality']))}</div>"
+            f"<div class='pc-c-specs'>{spec_html}</div></div>")
 
 
 CARD_CSS = """
-[class*="st-key-catalog-card-"]{position:relative;background:#fff;border:1px solid #edf1f4!important;border-radius:20px;overflow:hidden;
-  box-shadow:0 6px 22px rgba(12,33,60,.06);transition:transform .18s ease,box-shadow .18s ease;gap:.4rem!important;padding:0 0 .85rem!important;height:100%}
-[class*="st-key-catalog-card-"]:hover{transform:translateY(-3px);box-shadow:0 16px 36px rgba(12,33,60,.13)}
-.pc-c-media{position:relative;height:150px;overflow:hidden;margin:0}
+[class*="st-key-catalog-card-"]{position:relative;background:#fff;border:1px solid #e6eaee!important;border-radius:14px;overflow:hidden;
+  box-shadow:0 1px 3px rgba(12,33,60,.05);transition:box-shadow .18s ease,border-color .18s ease;gap:.35rem!important;padding:0 0 .85rem!important;height:100%}
+[class*="st-key-catalog-card-"]:hover{border-color:#cfd8df!important;box-shadow:0 10px 28px rgba(12,33,60,.10)}
+.pc-c-media{position:relative;height:150px;overflow:hidden;margin:0;background:#e9eef2}
 .pc-c-media .pc-c-art{display:block;width:100%;height:100%;object-fit:cover}
 .pc-c-media .pc-c-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;color:transparent;font-size:0}
 /* Chrome draws ::before only on an image that failed to load; cover its broken-image icon. */
 .pc-c-media .pc-c-photo::before{content:"";position:absolute;inset:0;background:var(--pc-art) center/cover no-repeat}
-.pc-c-media .pc-c-photo:not([src]){display:none}
-.pc-c-status{position:absolute;left:12px;top:12px;font-size:11px;font-weight:800;letter-spacing:.02em;padding:.25rem .6rem;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
-.pc-c-body{padding:.35rem 1rem 0}
-.pc-c-name{font-size:1rem;font-weight:800;letter-spacing:-.015em;color:#0c213c;line-height:1.3}
-.pc-c-meta{display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;font-size:12px;color:#64748b;margin-top:.2rem}
-.pc-c-meta .pc-c-pin{flex-shrink:0}.pc-c-meta em{font-style:normal;color:#cbd5e1}
-.pc-c-price{font-size:1.15rem;font-weight:900;letter-spacing:-.02em;color:var(--accent);margin:.45rem 0 .1rem}
-.pc-c-price.muted{font-size:.92rem;font-weight:700;color:#94a3b8}
-.pc-c-chips{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.35rem}
-.pc-chip{font-size:11.5px;font-weight:700;padding:.22rem .55rem;border-radius:8px}
-.pc-chip-config{background:#eef2ff;color:#4338ca}.pc-chip-type{background:#f1f5f9;color:#334155}
-.pc-chip-date{background:#fff7ed;color:#c2410c}.pc-chip-rera{background:#ecfdf5;color:#047857}
+.pc-c-status{position:absolute;left:10px;bottom:10px;font-size:11px;font-weight:600;color:#1f2937;background:rgba(255,255,255,.94);
+  padding:.2rem .55rem;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.pc-c-body{padding:.6rem 1rem 0}
+.pc-c-price{font-size:1.15rem;font-weight:800;letter-spacing:-.015em;color:#0c213c}
+.pc-c-price.muted{font-size:.95rem;font-weight:600;color:#6b7280}
+.pc-c-name{display:flex;align-items:center;gap:.45rem;font-size:.95rem;font-weight:600;color:#1f2937;margin-top:.15rem;line-height:1.35}
+.pc-c-rera{flex-shrink:0;font-size:9.5px;font-weight:700;letter-spacing:.06em;color:#0f7a5c;border:1px solid #9fd8c6;border-radius:4px;padding:0 .3rem;line-height:1.5}
+.pc-c-meta{font-size:12.5px;color:#6b7280;margin-top:.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-c-specs{display:flex;flex-wrap:wrap;align-items:center;gap:.1rem .4rem;font-size:12.5px;color:#374151;margin-top:.55rem;padding-top:.55rem;border-top:1px solid #f0f2f4}
+.pc-dot{color:#c4cad0}
 [class*="st-key-catalog-card-"] [class*="st-key-fav-"]{position:absolute;top:10px;right:10px;z-index:3}
-[class*="st-key-catalog-card-"] [class*="st-key-fav-"] button{width:34px;height:34px;min-height:34px;padding:0;border-radius:50%;
-  background:rgba(255,255,255,.95)!important;border:0;box-shadow:0 3px 10px rgba(12,33,60,.18)}
-[class*="st-key-catalog-card-"] [class*="st-key-fav-"] button p{font-size:19px;line-height:1;color:#e11d48}
-[class*="st-key-fav-off-"] button p{color:#64748b!important}
+[class*="st-key-catalog-card-"] [class*="st-key-fav-"] button{width:32px;height:32px;min-height:32px;padding:0;border-radius:50%;
+  background:rgba(255,255,255,.95)!important;border:0;box-shadow:0 1px 6px rgba(12,33,60,.16)}
+[class*="st-key-catalog-card-"] [class*="st-key-fav-"] button p{font-size:17px;line-height:1;color:#e11d48}
+[class*="st-key-fav-off-"] button p{color:#4b5563!important}
 [class*="st-key-catalog-card-"] [class*="st-key-card-actions"]{padding:0 1rem}
-[class*="st-key-catalog-card-"] [class*="st-key-card-actions"] button[kind="secondary"]{border-radius:12px;font-weight:700;border-color:#e2e8f0}
-[class*="st-key-catalog-card-"] [class*="st-key-card-actions"] button[kind="secondary"]:hover{border-color:#1D9E75;color:#0f7a5c}
+[class*="st-key-catalog-card-"] [class*="st-key-card-actions"] button[kind="secondary"]{border-radius:8px;font-weight:600;border-color:#1D9E75;color:#0f7a5c}
+[class*="st-key-catalog-card-"] [class*="st-key-card-actions"] button[kind="secondary"]:hover{background:#f0faf6}
+[class*="st-key-catalog-card-"] [class*="st-key-card-actions"] button[kind="tertiary"] p{color:#4b5563;font-weight:600}
 """
