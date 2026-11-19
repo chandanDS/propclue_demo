@@ -7,6 +7,7 @@ template changes with the level. The panel floats over the map so the map stays 
 """
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -14,11 +15,16 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+import map_assistant
 import workarea as wa
+from map_pins import distance_km
 
 CHOROPLETH = ["#e9efe6", "#c9ddc4", "#9ec59a", "#6aa572", "#3f7d53"]
+# Price gets its own blues, so a higher price never reads as "better" the way green does.
+PRICE_RAMP = ["#eef3fb", "#cddbf2", "#9db7e3", "#6a8fcf", "#3b62ad"]
 NO_DATA = "#fdeedf"
-COLOUR_BY = {"Overall score": "overall", "Apartment price": "price_psf", "Projects listed": "projects"}
+METRICS = map_assistant.METRICS
+DEFAULT_METRIC = "livability"
 
 
 @st.cache_resource(show_spinner=False)
@@ -209,8 +215,23 @@ def _set_path(path: list[str]) -> None:
     st.session_state["wa-path"] = path
 
 
+def _legend_end(value: float | None, metric: str) -> str:
+    if value is None:
+        return ""
+    return f"₹{value:,.0f}" if metric == "price" else f"{value:.1f}"
+
+
+def _pin_rows(lat: float | None, lon: float | None, pins: list[dict]) -> list[tuple[str, Any]]:
+    if lat is None or lon is None:
+        return []
+    return [(f"From {p['label']}", f"{distance_km(p['lat'], p['lon'], lat, lon):.1f} km, straight line") for p in pins[:4]]
+
+
 def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_slug: str,
-                    highlights_loader: Callable, project_points: Callable, money: Callable) -> None:
+                    highlights_loader: Callable, project_points: Callable, money: Callable,
+                    pins: list[dict] | None = None, on_pin_add: Callable | None = None,
+                    on_pin_remove: Callable | None = None) -> None:
+    pins = list(pins or [])
     project_types = sorted(listings["project_type"].dropna().astype(str).unique().tolist())
     price_low = listings["price_min"].fillna(listings["price_max"])
     price_high = listings["price_max"].fillna(listings["price_min"])
@@ -249,8 +270,9 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         filtered = filtered[keep]
     types = side.multiselect("Property type", project_types, default=project_types, key="wa-types")
     filtered = filtered[filtered["project_type"].isin(types)] if types else filtered.iloc[0:0]
-    with side.expander("Map options", icon=":material/tune:"):
-        colour_label = st.selectbox("Colour shapes by", list(COLOUR_BY), key="wa-colour")
+    metric = st.session_state.get("wa-metric", DEFAULT_METRIC)
+    if metric not in METRICS:
+        metric = DEFAULT_METRIC
 
     model = Model(localities, filtered, highlights_loader)
     active = path[-1]
@@ -276,8 +298,8 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
     elif level == "area":
         slug = active[5:]
         area_listings = filtered[filtered["locality_match_slug"].astype(str) == slug]
-        pins = project_points(area_listings, localities)
-        for pin in (pins.to_dict("records") if not pins.empty else []):
+        project_pins = project_points(area_listings, localities)
+        for pin in (project_pins.to_dict("records") if not project_pins.empty else []):
             row = area_listings.loc[area_listings["id"] == pin["listing_id"]].iloc[0].to_dict()
             children.append({"id": f"project:{pin['listing_id']}", "name": pin["name"], "lat": pin["latitude"], "lon": pin["longitude"], "row": row})
 
@@ -306,15 +328,18 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         children = [c for c in children if st.session_state[keys[c["id"]]]]
 
     # ---- Panels and colours ----
-    metric = COLOUR_BY[colour_label]
+    field = METRICS[metric]["field"]
+    ramp = PRICE_RAMP if metric == "price" else CHOROPLETH
+    values: list[float | None] = []
     if level in ("country", "state", "district"):
         if level == "district":
-            values = [wa._number(c["area"].get(metric)) for c in children]
+            values = [wa._number(c["area"].get(field)) for c in children]
         else:
-            values = [c["stats"].get(metric) if metric != "projects" else c["stats"]["projects"] or None for c in children]
-        colours = _colours(values)
+            values = [c["stats"].get(field) for c in children]
+        colours = [ramp[CHOROPLETH.index(c)] if c in CHOROPLETH else c for c in _colours(values)]
     else:
         colours = ["#2563eb"] * len(children)
+    known = [v for v in values if v is not None]
 
     payload_children = []
     active_area = _active_geometry(model, active, level).area or 1.0
@@ -323,7 +348,12 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
             area = child["area"]
             sources = area.get("data_sources") or []
             source = "AI-generated estimate" if "ai_generated" in sources else "PropClue research data"
-            panel = _panel("area", child["name"], f"Approximate boundary · {source}", wa.area_template(area))
+            point = model.points.get(area["slug"])
+            sections = wa.area_template(area)
+            pin_rows = _pin_rows(point[1] if point else None, point[2] if point else None, pins)
+            if pin_rows:
+                sections = [("Your pins", pin_rows)] + sections
+            panel = _panel("area", child["name"], f"Approximate boundary · {source}", sections)
         elif "stats" in child:
             child_level = model.level(child["id"])
             panel = _panel(child_level, child["name"], "Averages of the PropClue areas inside",
@@ -358,7 +388,12 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         hint = f"Hover {_article(child_label)} {child_label} to preview it. Click to zoom in."
     elif level == "area":
         area = model.areas[active[5:]]
-        active_panel = _panel("area", area["name"], "Approximate boundary · AI-generated estimate", wa.area_template(area))
+        point = model.points.get(area["slug"])
+        sections = wa.area_template(area)
+        pin_rows = _pin_rows(point[1] if point else None, point[2] if point else None, pins)
+        if pin_rows:
+            sections = [("Your pins", pin_rows)] + sections
+        active_panel = _panel("area", area["name"], "Approximate boundary · AI-generated estimate", sections)
         hint = "Hover a project pin to preview it. Click to open it." if children else "No projects match your filters in this area."
     else:
         row = filtered.loc[filtered["id"].astype(str) == active[8:]]
@@ -372,16 +407,42 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
                               wa.project_template(project))
         hint = "Use the breadcrumb to go back to the area."
 
+    # ---- Areas the assistant can talk about: the active district (or the one around an area) ----
+    scope_node = active if level in ("country", "state", "district") else model.parent(active if level == "area" else model.parent(active) or active)
+    scope_node = scope_node if scope_node and model.valid(scope_node) else active
+    scope_areas = []
+    for a in model.areas_under(scope_node):
+        point = model.points.get(a["slug"])
+        scope_areas.append({**a, "lat": point[1] if point else None, "lon": point[2] if point else None})
+    answer = st.session_state.get("wa-answer")
+    ranked_marks = []
+    if answer:
+        by_slug = {a["slug"]: a for a in scope_areas}
+        for rank, slug in enumerate(answer.get("ranked", []), start=1):
+            a = by_slug.get(slug) or model.areas.get(slug)
+            point = model.points.get(slug)
+            if a and point:
+                ranked_marks.append({"rank": rank, "name": a["name"], "lat": point[1], "lon": point[2], "id": f"area:{slug}"})
+
     payload = {
-        "context_id": "/".join(path) + f"|{colour_label}|{len(payload_children)}",
+        "context_id": "/".join(path) + f"|{len(payload_children)}",
         "level": level, "level_label": wa.LEVEL_LABELS[level], "child_label": child_label or "",
         "crumbs": [{"id": node, "name": model.name(node), "level": wa.LEVEL_LABELS[model.level(node)]} for node in path],
         "active": {"id": active, "geometry": wa.geojson(geometry), "bounds": _bounds(geometry)},
         "focus_point": None,
         "children": payload_children if level != "project" else [],
         "panel": active_panel, "hint": hint,
-        "legend": {"title": colour_label if level in ("country", "state", "district") else "",
-                   "colours": CHOROPLETH, "no_data": NO_DATA},
+        "legend": {"title": METRICS[metric]["title"] if level in ("country", "state", "district") else "",
+                   "colours": ramp, "no_data": NO_DATA,
+                   "low": _legend_end(min(known) if known else None, metric),
+                   "high": _legend_end(max(known) if known else None, metric)},
+        "metrics": [{"id": k, "label": v["label"]} for k, v in METRICS.items()],
+        "metric": metric, "show_pills": level in ("country", "state", "district"),
+        # Sent as JSON text: Streamlit can turn a list of records into a table object on the way.
+        "pins": json.dumps(pins) if on_pin_add else None,
+        "answer": ({"text": answer["text"], "speech": answer.get("speech", answer["text"]), "nonce": answer["nonce"],
+                    "speak": bool(answer.get("speak"))} if answer else None),
+        "ranked": json.dumps(ranked_marks),
         "attribution": wa.ATTRIBUTION,
     }
     if level == "project":
@@ -400,10 +461,34 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
             and action.get("from") == active:
         st.session_state["wa-last-nonce"] = action.get("nonce")
         target = action.get("id")
-        if action.get("type") == "up" and len(path) > 1:
+        kind = action.get("type")
+        if kind == "metric" and target in METRICS:
+            st.session_state["wa-metric"] = target
+            st.rerun()
+        elif kind == "ask":
+            scope_name = model.name(scope_node)
+            reply = map_assistant.answer(str(action.get("text") or "")[:300], scope_areas, pins, metric, scope_name)
+            if reply.get("metric"):
+                st.session_state["wa-metric"] = reply["metric"]
+            if reply.get("focus") and model.valid(f"area:{reply['focus']}"):
+                _set_path(model.path_to(f"area:{reply['focus']}"))
+            st.session_state["wa-answer"] = {**reply, "nonce": action.get("nonce"), "speak": bool(action.get("voice"))}
+            st.rerun()
+        elif kind == "clear":
+            st.session_state.pop("wa-answer", None)
+            st.rerun()
+        elif kind == "pin_add" and on_pin_add:
+            problem = on_pin_add(action.get("kind"), action.get("label"), action.get("lat"), action.get("lon"))
+            if problem:
+                st.session_state["wa-answer"] = {"text": problem, "nonce": action.get("nonce"), "ranked": []}
+            st.rerun()
+        elif kind == "pin_remove" and on_pin_remove and target is not None:
+            on_pin_remove(target)
+            st.rerun()
+        elif kind == "up" and len(path) > 1:
             _set_path(path[:-1])
             st.rerun()
-        elif action.get("type") in ("drill", "go") and target and model.valid(target):
+        elif kind in ("drill", "go") and target and model.valid(target):
             _set_path(model.path_to(target))
             st.rerun()
     st.caption("Area shapes are approximate: each district is divided by nearest area centre. "
@@ -413,7 +498,24 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
 _HTML = """
 <section class="wa-shell">
   <div class="wa-map" role="application" aria-label="PropClue map"></div>
-  <div class="wa-zoom" aria-live="polite"><small>ZOOM LEVEL</small><nav class="wa-crumbs" aria-label="Where you are"></nav><span class="wa-zoom-num"></span></div>
+  <div class="wa-top">
+    <div class="wa-zoom" aria-live="polite"><small>ZOOM LEVEL</small><nav class="wa-crumbs" aria-label="Where you are"></nav><span class="wa-zoom-num"></span></div>
+    <form class="wa-ask" role="search" autocomplete="off">
+      <span class="wa-ask-spark" aria-hidden="true">✦</span>
+      <input class="wa-ask-input" type="text" maxlength="300" aria-label="Ask PropClue about areas on the map"
+             placeholder="Ask PropClue, like &quot;cheapest areas near my office&quot;">
+      <button class="wa-mic" type="button" aria-label="Ask by voice" title="Ask by voice"></button>
+      <button class="wa-ask-go" type="submit" aria-label="Ask">Ask</button>
+    </form>
+    <div class="wa-tools">
+      <div class="wa-pills" role="radiogroup" aria-label="Colour the map by"></div>
+      <span class="wa-tools-sep" aria-hidden="true"></span>
+      <button class="wa-pinbtn" type="button" data-kind="home" title="Drop a home pin"></button>
+      <button class="wa-pinbtn" type="button" data-kind="work" title="Drop a work pin"></button>
+    </div>
+    <div class="wa-note" hidden></div>
+    <div class="wa-answer" hidden aria-live="polite"></div>
+  </div>
   <div class="wa-legend"></div>
   <aside class="wa-panel" aria-live="polite">
     <button class="wa-panel-toggle" type="button" aria-label="Show or hide details"></button>
@@ -426,7 +528,9 @@ _HTML = """
 _CSS = """
 .wa-shell{position:relative;width:100%;height:calc(100dvh - 132px);min-height:460px;border:1px solid #dce7ed;border-radius:18px;overflow:hidden;background:#e9eef1;font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#18232b}
 .wa-map{position:absolute!important;top:0;left:0;right:0;bottom:0;height:auto}
-.wa-zoom{position:absolute;top:12px;left:56px;right:384px;width:max-content;max-width:calc(100% - 450px);z-index:900;display:flex;align-items:center;gap:.6rem;padding:.4rem .75rem;background:rgba(255,255,255,.95);border:1px solid #e1e8ec;border-radius:12px;box-shadow:0 4px 14px rgba(12,33,60,.1);font-size:12px}
+.wa-top{position:absolute;top:12px;left:56px;z-index:960;display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:min(560px,calc(100% - 450px));pointer-events:none}
+.wa-top>*{pointer-events:auto}
+.wa-zoom{width:max-content;max-width:100%;z-index:900;display:flex;align-items:center;gap:.6rem;padding:.4rem .75rem;background:rgba(255,255,255,.95);border:1px solid #e1e8ec;border-radius:12px;box-shadow:0 4px 14px rgba(12,33,60,.1);font-size:12px}
 .wa-zoom small{font-size:9px;font-weight:800;letter-spacing:.12em;color:#1D9E75}
 .wa-zoom b{font-size:13px}.wa-zoom-num{color:#8a949b;font-size:11px}
 .wa-legend{position:absolute;left:12px;bottom:28px;z-index:900;background:rgba(255,255,255,.95);border:1px solid #e1e8ec;border-radius:10px;padding:.45rem .6rem;font-size:11px;display:grid;gap:.3rem}
@@ -457,6 +561,53 @@ _CSS = """
 .wa-crumbs span{color:#b0b8be}
 .wa-label{background:transparent;border:0;box-shadow:none;font-size:11px;font-weight:700;color:#18232b;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
 .wa-label::before{display:none}
+
+.wa-ask{display:flex;align-items:center;gap:.35rem;width:min(460px,100%);padding:.3rem .35rem .3rem .75rem;background:#fff;border:1px solid #d5e3dc;border-radius:999px;box-shadow:0 6px 18px rgba(12,33,60,.12)}
+.wa-ask:focus-within{border-color:#1D9E75;box-shadow:0 0 0 3px rgba(29,158,117,.15),0 6px 18px rgba(12,33,60,.12)}
+.wa-ask-spark{color:#1D9E75;font-size:13px}
+.wa-ask-input{flex:1;min-width:0;border:0;outline:0;font:inherit;font-size:13px;background:transparent;color:#18232b;padding:.35rem 0}
+.wa-mic,.wa-ask-go{flex-shrink:0;border:0;cursor:pointer;font:inherit}
+.wa-mic{width:32px;height:32px;border-radius:50%;background:#eef6f2;display:grid;place-items:center;color:#0f7a5c}
+.wa-mic svg{width:17px;height:17px}
+.wa-mic.on{background:#dc2626;color:#fff;animation:wa-pulse 1.2s ease-in-out infinite}
+@keyframes wa-pulse{0%,100%{box-shadow:0 0 0 0 rgba(220,38,38,.45)}50%{box-shadow:0 0 0 7px rgba(220,38,38,0)}}
+.wa-ask-go{height:32px;padding:0 .9rem;border-radius:999px;background:#1D9E75;color:#fff;font-size:12.5px;font-weight:700}
+.wa-ask-go:hover{background:#178a66}
+.wa-tools{display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;padding:.25rem;background:rgba(255,255,255,.96);border:1px solid #e1e8ec;border-radius:999px;box-shadow:0 4px 14px rgba(12,33,60,.1)}
+.wa-pills{display:flex;gap:.25rem}
+.wa-pills:empty,.wa-pills:empty+.wa-tools-sep{display:none}
+.wa-pill,.wa-pinbtn{border:0;cursor:pointer;font:inherit;font-size:12px;font-weight:700;padding:.32rem .75rem;border-radius:999px;background:transparent;color:#4b5a63;display:inline-flex;align-items:center;gap:.3rem;white-space:nowrap}
+.wa-pill:hover,.wa-pinbtn:hover{background:#f1f5f4}
+.wa-pill[aria-checked="true"]{background:#0c213c;color:#fff}
+.wa-pill i{width:8px;height:8px;border-radius:50%}
+.wa-tools-sep{width:1px;height:18px;background:#dfe6ea;margin:0 .1rem}
+.wa-pinbtn svg{width:14px;height:14px}
+.wa-pinbtn[data-kind="home"]{color:#b45309}.wa-pinbtn[data-kind="work"]{color:#4338ca}
+.wa-pinbtn.on{background:#0c213c;color:#fff}
+.wa-note,.wa-answer{width:min(460px,100%);background:#fff;border:1px solid #e1e8ec;border-radius:14px;box-shadow:0 10px 26px rgba(12,33,60,.14);font-size:13px;line-height:1.45;color:#18232b}
+.wa-note{padding:.55rem .75rem}
+.wa-note form{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-top:.45rem}
+.wa-note input{flex:1;min-width:140px;border:1px solid #d5dde2;border-radius:8px;padding:.35rem .5rem;font:inherit;font-size:13px}
+.wa-note button{border:0;border-radius:8px;padding:.38rem .7rem;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;background:#eef2f4;color:#334155}
+.wa-note button.primary{background:#1D9E75;color:#fff}
+.wa-answer{padding:.65rem .8rem .55rem;max-height:220px;overflow-y:auto}
+.wa-answer .lbl{font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#1D9E75;margin-bottom:.2rem}
+.wa-answer .acts{display:flex;gap:.4rem;margin-top:.45rem}
+.wa-answer .acts button{border:0;background:#f1f5f4;border-radius:8px;padding:.28rem .6rem;font:inherit;font-size:12px;font-weight:700;color:#334155;cursor:pointer;display:inline-flex;align-items:center;gap:.3rem}
+.wa-answer .acts svg{width:13px;height:13px}
+.wa-answer.thinking{color:#5b6872}
+.wa-shell.placing .leaflet-container,.wa-shell.placing .leaflet-interactive{cursor:crosshair!important}
+.wa-mypin{background:none;border:0}
+.wa-mypin div{display:flex;align-items:center;gap:.3rem;transform:translate(-14px,-30px);white-space:nowrap}
+.wa-mypin b{width:28px;height:28px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);display:grid;place-items:center;border:2px solid #fff;box-shadow:0 3px 8px rgba(0,0,0,.3)}
+.wa-mypin b svg{transform:rotate(45deg);width:14px;height:14px;color:#fff}
+.wa-mypin.home b{background:#d97706}.wa-mypin.work b{background:#4f46e5}
+.wa-mypin span{font-size:11px;font-weight:800;color:#18232b;background:rgba(255,255,255,.95);padding:.1rem .4rem;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.wa-rank{background:none;border:0}
+.wa-rank div{width:26px;height:26px;transform:translate(-13px,-13px);border-radius:50%;background:#0c213c;color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.wa-pinpop{font:12.5px/1.4 Inter,ui-sans-serif,system-ui,sans-serif;min-width:150px}
+.wa-pinpop small{display:block;color:#8a949b;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+.wa-pinpop button{margin-top:.4rem;border:0;background:#fdf1ef;color:#b4413c;border-radius:7px;padding:.25rem .55rem;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
 @media(max-width:850px){
   .wa-shell{height:calc(100dvh - 150px);min-height:420px}
   .wa-panel{top:auto;bottom:58px;left:10px;right:10px;width:auto;max-height:44%}
@@ -465,7 +616,11 @@ _CSS = """
   .wa-panel-toggle{display:block;position:absolute;top:6px;left:50%;transform:translateX(-50%);width:44px;height:5px;border-radius:99px;border:0;background:#cbd5db;cursor:pointer;padding:0}
   .wa-panel.collapsed .wa-fields,.wa-panel.collapsed .wa-hint{display:none}
   .wa-legend{display:none}
-  .wa-zoom{left:10px;right:10px;top:10px;max-width:none;width:auto;flex-wrap:wrap;gap:.2rem .5rem}
+  .wa-top{left:10px;right:10px;top:10px;max-width:none;gap:6px}
+  .wa-zoom{width:auto;max-width:100%;flex-wrap:wrap;gap:.2rem .5rem}
+  .wa-ask,.wa-answer,.wa-note{width:100%}
+  .wa-tools{max-width:100%;overflow-x:auto;flex-wrap:nowrap}
+  .wa-answer{max-height:150px}
 }
 """
 
@@ -477,7 +632,7 @@ export default function(component){
   const panelEl=parentElement.querySelector('.wa-panel');
   if(!shell||!mapEl||!data)return;
   const active=data.active.id;
-  const send=(type,id)=>setTriggerValue('action',{type,id,from:active,nonce:Date.now()+':'+Math.random()});
+  const send=(type,id,extra)=>setTriggerValue('action',{...(extra||{}),type,id,from:active,nonce:Date.now()+':'+Math.random()});
   parentElement.__waSend=send;
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -510,7 +665,89 @@ export default function(component){
   });
   const legend=parentElement.querySelector('.wa-legend');
   legend.innerHTML=data.legend.title?('<b>'+esc(data.legend.title)+'</b><div class="ramp">'+data.legend.colours.map(c=>'<i style="background:'+c+'"></i>').join('')+
-    '</div><div class="ends"><span>Lower</span><span>Higher</span></div><div class="row"><i class="sw"></i>Not available</div>'):'';
+    '</div><div class="ends"><span>'+esc(data.legend.low||'Lower')+'</span><span>'+esc(data.legend.high||'Higher')+'</span></div><div class="row"><i class="sw"></i>Not available</div>'):'';
+
+  // ---- Floating tools: colour pills, pin buttons, the Ask box ----
+  const ICON={
+    home:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 2 11h3v9h6v-6h2v6h6v-9h3z"/></svg>',
+    work:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 4h6a2 2 0 0 1 2 2v1h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3V6a2 2 0 0 1 2-2zm0 3h6V6H9z"/></svg>',
+    mic:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg>',
+    speaker:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>'};
+  const pillsEl=parentElement.querySelector('.wa-pills');
+  pillsEl.innerHTML='';
+  if(data.show_pills){
+    data.metrics.forEach(m=>{const b=document.createElement('button');b.type='button';b.className='wa-pill';b.setAttribute('role','radio');
+      b.setAttribute('aria-checked',m.id===data.metric?'true':'false');
+      b.innerHTML='<i style="background:'+(m.id==='price'?'#3b62ad':m.id==='livability'?'#3f7d53':'#0f7a5c')+'"></i>'+esc(m.label);
+      b.onclick=()=>{if(m.id!==data.metric)send('metric',m.id);};pillsEl.appendChild(b);});
+  }
+  const noteEl=parentElement.querySelector('.wa-note');
+  const shellEl=shell;
+  const pinBtns=[...parentElement.querySelectorAll('.wa-pinbtn')];
+  const parseList=v=>{if(Array.isArray(v))return v;if(typeof v==='string'){try{const x=JSON.parse(v);return Array.isArray(x)?x:[];}catch(e){return [];}}return [];};
+  const pinList=data.pins==null?null:parseList(data.pins);
+  const rankedList=parseList(data.ranked);
+  const pinsOn=pinList!==null;
+  pinBtns.forEach(b=>{const k=b.dataset.kind;b.hidden=!pinsOn;b.innerHTML=ICON[k]+(k==='home'?'Home pin':'Work pin');
+    b.classList.toggle('on',parentElement.__waPinMode===k);
+    b.onclick=()=>{parentElement.__waPinMode=parentElement.__waPinMode===k?null:k;showPinMode();};});
+  const showPinMode=()=>{
+    const mode=parentElement.__waPinMode;
+    pinBtns.forEach(b=>b.classList.toggle('on',b.dataset.kind===mode));
+    shellEl.classList.toggle('placing',!!mode);
+    if(!mode){noteEl.hidden=true;noteEl.innerHTML='';return;}
+    noteEl.hidden=false;
+    noteEl.innerHTML='Click the map where your '+mode+' is. <button type="button" class="cancel">Cancel</button>';
+    noteEl.querySelector('.cancel').onclick=()=>{parentElement.__waPinMode=null;showPinMode();};
+  };
+  parentElement.__waDrop=(latlng)=>{
+    const mode=parentElement.__waPinMode;if(!mode)return;
+    noteEl.hidden=false;
+    noteEl.innerHTML='<b>Name this '+mode+' pin</b><form><input maxlength="60" value="'+(mode==='home'?'Home':'Work')+'" aria-label="Pin name">'+
+      '<button type="submit" class="primary">Save pin</button><button type="button" class="cancel">Cancel</button></form>';
+    const f=noteEl.querySelector('form'),inp=f.querySelector('input');inp.focus();inp.select();
+    f.onsubmit=e=>{e.preventDefault();parentElement.__waPinMode=null;shellEl.classList.remove('placing');
+      noteEl.innerHTML='Saving your pin…';parentElement.__waSend('pin_add',null,{kind:mode,label:inp.value,lat:latlng.lat,lon:latlng.lng});};
+    f.querySelector('.cancel').onclick=()=>{parentElement.__waPinMode=null;showPinMode();};
+  };
+  if(!parentElement.__waKeys){parentElement.__waKeys=true;
+    parentElement.addEventListener('keydown',e=>{if(e.key==='Escape'&&parentElement.__waPinMode){parentElement.__waPinMode=null;parentElement.__waShowPinMode&&parentElement.__waShowPinMode();}});}
+  parentElement.__waShowPinMode=showPinMode;
+  if(!parentElement.__waPinMode&&noteEl.textContent.startsWith('Saving'))showPinMode();
+
+  const askForm=parentElement.querySelector('.wa-ask'),askInput=parentElement.querySelector('.wa-ask-input');
+  const answerEl=parentElement.querySelector('.wa-answer');
+  const speak=(text)=>{try{if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1;speechSynthesis.speak(u);}catch(e){}};
+  const ask=(voice)=>{const q=askInput.value.trim();if(!q)return;try{speechSynthesis.cancel();}catch(e){}
+    answerEl.hidden=false;answerEl.className='wa-answer thinking';answerEl.textContent='Looking at the areas on the map…';
+    send('ask',null,{text:q,voice:!!voice});};
+  askForm.onsubmit=e=>{e.preventDefault();ask(false);};
+  const mic=parentElement.querySelector('.wa-mic');
+  mic.innerHTML=ICON.mic;
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  mic.hidden=!SR;
+  mic.onclick=()=>{
+    if(parentElement.__waRec){try{parentElement.__waRec.stop();}catch(e){}return;}
+    const rec=new SR();rec.lang='en-IN';rec.interimResults=true;rec.maxAlternatives=1;
+    parentElement.__waRec=rec;mic.classList.add('on');mic.setAttribute('aria-label','Stop listening');
+    askInput.value='';askInput.placeholder='Listening… ask about areas, prices or your pins';
+    let finalText='';
+    rec.onresult=e=>{let t='';for(const r of e.results){t+=r[0].transcript;if(r.isFinal)finalText=t;}askInput.value=t;};
+    rec.onerror=e=>{answerEl.hidden=false;answerEl.className='wa-answer';
+      answerEl.textContent=e.error==='not-allowed'||e.error==='service-not-allowed'?'Your browser blocked the microphone. Allow it for this site, or type your question.':'I didn\'t catch that. Try again, or type your question.';};
+    rec.onend=()=>{parentElement.__waRec=null;mic.classList.remove('on');mic.setAttribute('aria-label','Ask by voice');
+      askInput.placeholder='Ask PropClue, like "cheapest areas near my office"';
+      if((finalText||askInput.value).trim()){askInput.value=(finalText||askInput.value).trim();ask(true);}};
+    try{rec.start();}catch(e){parentElement.__waRec=null;mic.classList.remove('on');}
+  };
+  if(data.answer){
+    answerEl.hidden=false;answerEl.className='wa-answer';
+    answerEl.innerHTML='<div class="lbl">PropClue</div><div class="txt"></div><div class="acts"><button type="button" class="listen">'+ICON.speaker+'Listen</button><button type="button" class="close">Clear</button></div>';
+    answerEl.querySelector('.txt').textContent=data.answer.text;
+    answerEl.querySelector('.listen').onclick=()=>{if(window.speechSynthesis&&speechSynthesis.speaking){speechSynthesis.cancel();}else{speak(data.answer.speech);}};
+    answerEl.querySelector('.close').onclick=()=>{try{speechSynthesis.cancel();}catch(e){}answerEl.hidden=true;send('clear');};
+    if(data.answer.speak&&parentElement.__waSpoken!==data.answer.nonce){parentElement.__waSpoken=data.answer.nonce;speak(data.answer.speech);}
+  }else if(!answerEl.classList.contains('thinking')){answerEl.hidden=true;answerEl.innerHTML='';}
 
   const ensureLeaflet=(done)=>{
     const root=mapEl.getRootNode();const host=root.nodeType===9?root.head:root;
@@ -535,12 +772,12 @@ export default function(component){
       parentElement.__waMap=map;
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,noWrap:true,attribution:'&copy; OpenStreetMap'}).addTo(map);
       map.attributionControl.addAttribution(data.attribution);
-      map.on('click',()=>{});
+      map.on('click',e=>{if(parentElement.__waPinMode&&parentElement.__waDrop)parentElement.__waDrop(e.latlng);});
       map.on('zoomend',()=>{
         const z=map.getZoom();parentElement.querySelector('.wa-zoom-num').textContent='z '+z.toFixed(1);
         const st=parentElement.__waState;
         if(!st||st.programmatic||st.level==='country')return;
-        if(z<st.fitZoom-1.25){st.programmatic=true;parentElement.__waSend('up');}
+        if(z<st.fitZoom-1.25&&!parentElement.__waPinMode){st.programmatic=true;parentElement.__waSend('up');}
       });
       new ResizeObserver(()=>{map.invalidateSize({pan:false});const pending=parentElement.__waNeedsFit;if(pending)pending();}).observe(mapEl);
     }
@@ -565,7 +802,7 @@ export default function(component){
         const shape=L.geoJSON(item.geometry,{style:base});
         shape.on('mouseover',e=>{shape.setStyle({color:'#1155cc',weight:3.2,fillOpacity:.78});shape.bringToFront();preview(item,true);});
         shape.on('mouseout',()=>{shape.setStyle(base);preview(item,false);});
-        shape.on('click',e=>{L.DomEvent.stopPropagation(e);if(touch&&parentElement.__waTapped!==item.id){parentElement.__waTapped=item.id;layer.eachLayer(l=>l.__waReset&&l.__waReset());shape.setStyle({color:'#1155cc',weight:3.2,fillOpacity:.78});shape.bringToFront();renderPanel(item.panel,'Tap again to open this '+(data.child_label||'place')+'.',true);return;}parentElement.__waState&&(parentElement.__waState.programmatic=true);send('drill',item.id);});
+        shape.on('click',e=>{L.DomEvent.stopPropagation(e);if(parentElement.__waPinMode){parentElement.__waDrop(e.latlng);return;}if(touch&&parentElement.__waTapped!==item.id){parentElement.__waTapped=item.id;layer.eachLayer(l=>l.__waReset&&l.__waReset());shape.setStyle({color:'#1155cc',weight:3.2,fillOpacity:.78});shape.bringToFront();renderPanel(item.panel,'Tap again to open this '+(data.child_label||'place')+'.',true);return;}parentElement.__waState&&(parentElement.__waState.programmatic=true);send('drill',item.id);});
         shape.__waReset=()=>shape.setStyle(base);
         if(labels&&item.label)shape.bindTooltip(item.name,{permanent:true,direction:'center',className:'wa-label',interactive:false});
         else shape.bindTooltip(item.name,{direction:'top',sticky:true});
@@ -575,9 +812,24 @@ export default function(component){
         pin.bindTooltip(item.name,{direction:'top'});
         pin.on('mouseover',()=>{pin.setStyle({radius:11,color:'#1155cc'});preview(item,true);});
         pin.on('mouseout',()=>{pin.setStyle({radius:8,color:'#fff'});preview(item,false);});
-        pin.on('click',e=>{L.DomEvent.stopPropagation(e);if(touch&&parentElement.__waTapped!==item.id){parentElement.__waTapped=item.id;renderPanel(item.panel,'Tap again to open this project.',true);return;}send('drill',item.id);});
+        pin.on('click',e=>{L.DomEvent.stopPropagation(e);if(parentElement.__waPinMode){parentElement.__waDrop(e.latlng);return;}if(touch&&parentElement.__waTapped!==item.id){parentElement.__waTapped=item.id;renderPanel(item.panel,'Tap again to open this project.',true);return;}send('drill',item.id);});
         pin.addTo(layer);
       }
+    });
+    rankedList.forEach(r=>{
+      const m=L.marker([r.lat,r.lon],{icon:L.divIcon({className:'wa-rank',html:'<div>'+r.rank+'</div>',iconSize:[0,0]}),zIndexOffset:900,keyboard:false});
+      m.bindTooltip(r.rank+'. '+r.name,{direction:'top',offset:[0,-14]});
+      m.on('click',e=>{L.DomEvent.stopPropagation(e);if(parentElement.__waPinMode){parentElement.__waDrop(e.latlng);return;}if(r.id!==active)send('drill',r.id);});
+      m.addTo(layer);
+    });
+    (pinList||[]).forEach(p=>{
+      const m=L.marker([p.lat,p.lon],{icon:L.divIcon({className:'wa-mypin '+p.kind,html:'<div><b>'+ICON[p.kind]+'</b><span>'+esc(p.label)+'</span></div>',iconSize:[0,0]}),zIndexOffset:1000,title:p.label});
+      const pop=document.createElement('div');pop.className='wa-pinpop';
+      pop.innerHTML='<small>'+(p.kind==='home'?'Home pin':'Work pin')+'</small><b></b><br>';
+      pop.querySelector('b').textContent=p.label;
+      const rm=document.createElement('button');rm.type='button';rm.textContent='Remove pin';rm.onclick=()=>{map.closePopup();send('pin_remove',p.id);};
+      pop.appendChild(rm);m.bindPopup(pop,{offset:[0,-26]});
+      m.addTo(layer);
     });
     if(data.focus_point){L.circleMarker([data.focus_point.lat,data.focus_point.lon],{radius:11,weight:3,color:'#1155cc',fillColor:'#2563eb',fillOpacity:1}).addTo(layer);}
     showActive();
@@ -602,4 +854,4 @@ export default function(component){
 }
 """
 
-_COMPONENT = st.components.v2.component("propclue_workarea_map_v1", html=_HTML, css=_CSS, js=_JS)
+_COMPONENT = st.components.v2.component("propclue_workarea_map_v2", html=_HTML, css=_CSS, js=_JS)

@@ -111,6 +111,8 @@ def aggregate(areas: list[dict]) -> dict[str, Any]:
         "areas_with_data": sum(1 for a in areas if _number(a.get("overall")) is not None),
         "projects": sum(int(a.get("projects") or 0) for a in areas),
         "overall": _average([a.get("overall") for a in areas]),
+        "lifestyle": _average([a.get("lifestyle") for a in areas]),
+        "connectivity": _average([a.get("connectivity") for a in areas]),
         "price_psf": _average([a.get("price_psf") for a in areas]),
         "trend_6m": _average([a.get("trend_6m") for a in areas]),
         "rental_yield": _average([a.get("rental_yield") for a in areas]),

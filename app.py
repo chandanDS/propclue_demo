@@ -67,6 +67,7 @@ except AttributeError:
         return str(fallback_path)
 
 import auth  # Registers the credential tables before boot_database() runs create_all.
+import map_pins  # Registers the map pin table too.
 import auth_ui
 from search_history import recent_searches, record_search
 from shell import apply_base_css, page_title, render_header
@@ -1735,8 +1736,22 @@ def show_map(db, user: User, city: str, show_header: bool = True):
         return
     st.html("<style>@media(min-width:721px){.stMainBlockContainer,.block-container{padding-left:1.25rem!important;"
             "padding-right:1.25rem!important;padding-top:76px!important;padding-bottom:0!important;max-width:none}}</style>")
+    def add_pin(kind, label, lat, lon):
+        try:
+            return map_pins.add_pin(db, user.id, kind, label, lat, lon)
+        except SQLAlchemyError:
+            db.rollback()
+            return "Your pin couldn't be saved just now. Try again in a moment."
+
+    def remove_pin(pin_id):
+        try:
+            map_pins.remove_pin(db, user.id, int(pin_id))
+        except (SQLAlchemyError, ValueError):
+            db.rollback()
+
     render_map_page(localities=localities, listings=listings, market_slug=st.session_state.get("market_slug", ""),
-                    highlights_loader=load_area_highlights, project_points=property_map_points, money=money)
+                    highlights_loader=load_area_highlights, project_points=property_map_points, money=money,
+                    pins=map_pins.list_pins(db, user.id), on_pin_add=add_pin, on_pin_remove=remove_pin)
     gis_prototype_toggle()
 
 
