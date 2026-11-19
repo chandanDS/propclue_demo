@@ -64,9 +64,9 @@ def render_property_comparison(db, user, city_slug, listings, localities, load_a
         st.session_state[key] = [pid for pid in pending['listing_ids'] if pid in options]
         for name, value in pending['criteria'].items():
             st.session_state[prefix + name] = value
-        for pid, evidence in pending.get('evidence', {}).items():
-            for name, value in evidence.items():
-                st.session_state[f'{prefix}{pid}-{name}'] = value
+        # Keep the provenance of previously saved buyer-entered measurements
+        # without exposing a manual distance-entry section in the comparison.
+        st.session_state[f'property-distance-evidence-{city_slug}'] = pending.get('evidence', {})
         st.session_state['property-comparison-open'] = True
     current = st.session_state.get(key, [])
     if any(pid not in options for pid in current):
@@ -97,7 +97,7 @@ def render_property_comparison(db, user, city_slug, listings, localities, load_a
             criteria = dict(budget_cr=budget, work_slug=work_slug, commute_km=commute_limit, children=children, reputed_builder=builder)
             for col, name, label, default in zip(limits, ['school','hospital','transit','mall'], ['School within (km)','Hospital within (km)','Transit within (km)','Mall within (km)'], [3.,5.,2.,5.]):
                 criteria[name+'_km'] = col.number_input(label, min_value=.1, value=default, step=.5, key=prefix+name+'_km', disabled=name=='school' and not children)
-        st.caption('Commute uses a rough locality-centroid straight-line estimate when a workplace is selected. Enter property-level distances below to replace that estimate. Blank fields stay unknown; they are never fabricated.')
+        st.caption('Commute uses a rough locality-centroid straight-line estimate when a workplace is selected. Available source distances feed the comparison automatically; missing distances remain unknown and reduce confidence. Previously saved buyer-supplied measurements retain their source labels.')
         work_rows = localities[localities['slug'] == work_slug]
         work = work_rows.iloc[0].to_dict() if not work_rows.empty else {}
         evidence, results, facts = {}, [], {}
@@ -114,12 +114,7 @@ def render_property_comparison(db, user, city_slug, listings, localities, load_a
                     docs[slug] = {}
             connectivity = docs.get(slug, {}).get('connectivity', {})
             transit = connectivity.get('nearest_metro_distance_km') if isinstance(connectivity, dict) else None
-            evidence[pid] = {}
-            with st.expander(f"Property distances · {record['project_name']}"):
-                st.caption('Enter distances you have checked. These remain buyer-supplied and unverified by PropClue. Use road distance for commute; keep amenity measurements consistent across properties.')
-                fields = st.columns(5)
-                for col, name, label in zip(fields, ['commute','school','hospital','transit','mall'], ['Commute km','School km','Hospital km','Transit km','Mall km']):
-                    evidence[pid][name] = col.number_input(label, min_value=0., value=None, step=.1, key=f'{prefix}{pid}-{name}', disabled=name=='school' and not children)
+            evidence[pid] = st.session_state.get(f'property-distance-evidence-{city_slug}', {}).get(pid, {})
             results.append(assess_property(record, area, work, criteria, evidence[pid], transit))
             facts[pid] = {k: str(v) if pd.notna(v) and str(v).strip() else 'Not provided' for k,v in dict(builder=record.get('builder_name'), locality=area.get('name'), construction=record.get('construction_status'), rera=record.get('rera_number')).items()}
         snapshot = dict(version=1, city_slug=city_slug, listing_ids=chosen, criteria=criteria, evidence=evidence, results=results, facts=facts)

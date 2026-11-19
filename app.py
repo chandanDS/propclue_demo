@@ -2972,8 +2972,6 @@ def show_market_workspace(db, user: User, city: str):
                             db.delete(row)
                     db.commit()
                     st.rerun()
-    with st.expander("My enquiries and visits"):
-        show_buyer_requests(db, user)
 
 
 def show_market(db, city: str, show_header: bool = True, user_role: str = "buyer"):
