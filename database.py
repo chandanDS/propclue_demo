@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
-    create_engine, select, func,
+    create_engine, select, func, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -440,12 +440,24 @@ LOCALITIES: list[tuple[str, str, str, float, float, float, int, float, int]] = [
 ]
 
 
+# Any fixed number works: it names the lock that keeps two first visits from seeding at once.
+SEED_LOCK = 84270001
+
+
 def init_db() -> None:
-    Base.metadata.create_all(engine)
+    on_postgres = engine.dialect.name == "postgresql"
+    with engine.begin() as connection:
+        if on_postgres:
+            connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SEED_LOCK})
+        Base.metadata.create_all(connection)
     with SessionLocal() as session:
+        if on_postgres:
+            # Held until the seed commits, so a second session waits and then sees the users.
+            session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SEED_LOCK})
         if session.scalar(select(func.count(User.id))) == 0:
             seed_demo(session)
         seed_workflow_reference_data(session)
+        session.commit()
 
 
 def reset_demo_data(session: Any | None = None) -> None:

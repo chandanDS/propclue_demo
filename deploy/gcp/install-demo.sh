@@ -83,7 +83,7 @@ Group=propclue-demo
 WorkingDirectory=$APP
 EnvironmentFile=$CONF/app.env
 StateDirectory=propclue-demo
-ExecStart=$APP/venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port $PORT --server.headless true --server.fileWatcherType none --browser.gatherUsageStats false --server.runOnSave false
+ExecStart=$APP/venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port $PORT --server.headless true --server.fileWatcherType none --browser.gatherUsageStats false --server.runOnSave false --client.showErrorDetails none --client.toolbarMode minimal
 Restart=always
 RestartSec=5
 # The same sandbox as the PropClue API.
