@@ -18,6 +18,14 @@ BASE_CSS = """
 <style>
 header[data-testid="stHeader"]{background:transparent;height:0;min-height:0}
 header[data-testid="stHeader"] [data-testid="stToolbar"]{background:transparent;min-height:0;height:0;padding:0}
+/* Loader: Streamlit shows its status widget while a rerun is running. Turn that into a visible
+   progress bar under the header and a small pill, since the toolbar itself is hidden. */
+[data-testid="stStatusWidget"]{position:fixed!important;top:72px;right:16px;z-index:100001;background:#fff;border:1px solid #e1e8ec;
+  border-radius:999px;padding:.15rem .7rem;box-shadow:0 6px 18px rgba(12,33,60,.14)}
+[data-testid="stStatusWidget"] *{font-size:12px!important}
+.stApp:has([data-testid="stStatusWidget"])::before{content:"";position:fixed;top:0;left:0;height:3px;width:35%;z-index:100002;
+  background:linear-gradient(90deg,transparent,#1D9E75,transparent);animation:pc-loading 1s ease-in-out infinite}
+@keyframes pc-loading{0%{left:-35%}100%{left:100%}}
 .stMainBlockContainer,.block-container{padding-top:1rem!important;padding-bottom:3rem}
 /* Landing page: let each section's background run edge to edge. The content inside keeps its own max widths. */
 .stMainBlockContainer:has(.st-key-public-landing){max-width:none!important;padding-left:0!important;padding-right:0!important}
@@ -75,15 +83,18 @@ header[data-testid="stHeader"]{overflow:visible}
 .st-key-catalog-quick-filters label p{font-size:12px;font-weight:600;color:#5b6872}
 .st-key-catalog-more{flex:0 0 auto!important;min-width:0!important}
 .st-key-catalog-result-bar{margin:.25rem 0 .1rem}
-[class*="st-key-catalog-card-"]{background:#fff;border-radius:16px;box-shadow:0 2px 10px #0c213c08;transition:box-shadow .15s,border-color .15s;height:100%}
-[class*="st-key-catalog-card-"]:hover{box-shadow:0 8px 24px #0c213c14;border-color:#bfe3d6}
 [class*="st-key-catalog-card-"] button[kind="tertiary"]{min-height:28px;padding:0 .2rem}
-[class*="st-key-catalog-card-"] button[kind="tertiary"] [data-testid="stIconMaterial"]{color:#e11d48}
 [class*="st-key-catalog-card-"] [class*="st-key-compare-card"] button [data-testid="stIconMaterial"]{color:inherit}
+.st-key-pd-tabs-row{margin:.25rem 0 .5rem}
+.st-key-pd-tabs-row [data-testid="stButtonGroup"] button{border-radius:10px!important;font-weight:600}
+.st-key-pd-tabs-row [data-testid="stButtonGroup"] button[aria-checked="true"],
+.st-key-pd-tabs-row [data-testid="stButtonGroup"] button[kind*="Active"]{background:#1D9E75!important;border-color:#1D9E75!important;color:#fff!important}
+.st-key-pd-tabs-row [data-testid="stButtonGroup"] button[aria-checked="true"] *,
+.st-key-pd-tabs-row [data-testid="stButtonGroup"] button[kind*="Active"] *{color:#fff!important}
 .pc-card-price{font-size:1.05rem;font-weight:800;color:#0c213c;letter-spacing:-.01em}.pc-card-price.muted{font-size:.9rem;font-weight:600;color:#8a949b}
 .pc-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.1rem 1.5rem;margin:.5rem 0 1rem}
 .pc-fact{display:flex;justify-content:space-between;gap:1rem;padding:.55rem 0;border-bottom:1px solid #eef1f3;font-size:.9rem}
-.pc-fact span{color:#5b6872}.pc-fact b{text-align:right;overflow-wrap:anywhere}.pc-fact b.muted{color:#9aa4ab;font-weight:500}
+.pc-fact span{color:#5b6872}.pc-fact b i{font-style:normal;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#b45309;background:#fef3c7;border-radius:5px;padding:.05rem .3rem;margin-left:.4rem}.pc-fact b{text-align:right;overflow-wrap:anywhere}.pc-fact b.muted{color:#9aa4ab;font-weight:500}
 @media(max-width:720px){.pc-facts{grid-template-columns:1fr}}
 .pc-page-title{margin:0 0 .6rem}.pc-page-title h1{font-size:1.6rem;font-weight:800;letter-spacing:-.03em;color:#0c213c;margin:0;padding:0}
 .pc-page-title p{margin:.25rem 0 0;color:#6b7280;font-size:.92rem}

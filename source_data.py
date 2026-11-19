@@ -69,12 +69,18 @@ def _load_catalog_rows(schema_version: str) -> tuple[pd.DataFrame, pd.DataFrame]
             WHERE l.is_published = true
             ORDER BY c.name, l.name
         """), connection)
+        # Sample-data columns exist only where deploy/scripts/fill_demo_listings.py has run.
+        demo_columns = connection.execute(text("""
+            SELECT count(*) = 2 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'listings' AND column_name IN ('demo_fields', 'demo_details')
+        """)).scalar()
+        demo_select = ", demo_fields, demo_details" if demo_columns else ", NULL AS demo_fields, NULL AS demo_details"
         listings = pd.read_sql(text("""
             SELECT id, slug, source, builder_name, project_name, project_type,
                    project_url, rera_number, price_min, price_max, units,
                    construction_status, possession_date, address, locality_slug,
                    city_slug, brochure_url, floor_plan_url, data_confidence,
-                   listing_status, tier, created_at, updated_at, is_top_builder
+                   listing_status, tier, created_at, updated_at, is_top_builder""" + demo_select + """
             FROM public.listings
             WHERE listing_status = 'active'
             ORDER BY city_slug, locality_slug, project_name
@@ -124,7 +130,7 @@ def _with_locality_matches(localities: pd.DataFrame, listings: pd.DataFrame) -> 
 def load_catalog() -> tuple[pd.DataFrame, pd.DataFrame]:
     # Bump this key if the cached row shape changes again. The wrapper also
     # repairs a legacy cache that predates `locality_match_slug`.
-    localities, listings = _load_catalog_rows("catalog-v4")
+    localities, listings = _load_catalog_rows("catalog-v5")
     return _with_locality_matches(localities, listings)
 
 
@@ -161,6 +167,28 @@ def _area_dna_from_postgres(slug: str, mongodb_id: str) -> tuple[bool, dict[str,
             row = connection.execute(text("SELECT doc FROM public.area_dna_documents WHERE slug = :slug LIMIT 1"),
                                      {"slug": slug}).first()
         return True, (dict(row[0]) if row else None)
+
+
+LEGACY_MEDIA_BASE = "https://ggzfneotvssigzdycuhf.supabase.co"
+
+
+@st.cache_data(ttl=300)
+def load_cover_images() -> dict[int, str]:
+    """One photo per listing: the cover if marked, else the first. Empty if the table is missing.
+
+    The URLs point at PropClue's Supabase storage. Set PROPCLUE_MEDIA_BASE_URL to serve the
+    same paths from somewhere else, for example after moving the files to your own bucket.
+    """
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        if not connection.execute(text("SELECT to_regclass('public.listing_images') IS NOT NULL")).scalar():
+            return {}
+        rows = connection.execute(text("""
+            SELECT DISTINCT ON (listing_id) listing_id, image_url FROM public.listing_images
+            WHERE coalesce(image_url, '') <> '' ORDER BY listing_id, is_cover DESC, sort_order, id
+        """)).all()
+    base = _secret_or_env("PROPCLUE_MEDIA_BASE_URL", "").rstrip("/")
+    return {int(r.listing_id): (r.image_url.replace(LEGACY_MEDIA_BASE, base) if base else r.image_url) for r in rows}
 
 
 @st.cache_data(ttl=300)

@@ -6,7 +6,7 @@ PropClue is a Streamlit product demo for Indian real-estate discovery and buyer 
 
 ## Buyer shortlist and property comparisons
 
-In **Search Property**, each catalogue row has a working **Save favourite** button. Use row selection and **Add selected rows to comparison**, the details pane's **Add to comparison**, or the comparison selector below the results to choose 2–4 properties. The comparison tray survives changes to search filters.
+In **Search**, each project card has a heart to save it as a favourite and a **Compare** toggle. Once you add projects, **Compare N projects** above the results opens the comparison. **View details** opens the project, including a sample 3D floor plan you can walk through. The comparison tray survives changes to search filters.
 
 Set budget, workplace locality, commute limit, family needs, and school/hospital/transit/mall distance limits. Available source distances feed the comparison automatically; absent distances remain unknown. Commute can use locality-centroid straight-line distance, explicitly labelled as an approximation. Stored locality metro distance is used only when present. Manual distance-entry dropdowns have been removed; buyer-supplied measurements in older saved comparisons retain their provenance. Synthetic map POIs never feed the comparison score.
 
@@ -14,16 +14,87 @@ The generated decision brief is an explainable rules model, not a hosted LLM or 
 
 ## Run locally
 
-Use Python 3.11 or newer.
+You need Python 3.11 or newer and PostgreSQL 17. MongoDB is not needed: the area profiles are
+in PostgreSQL too.
+
+### 1. Load the catalogue database
+
+`seed/propclue_catalogue.sql.gz` holds the PropClue catalogue: 13 cities, 1,782 areas,
+56 projects, 59 top builders and 1,077 area profiles. It has no user accounts or other
+personal data. Empty project fields are filled with sample values for demos, and the app
+marks them as sample data (see "Sample project data" below).
+
+On macOS:
+
+```sh
+brew install postgresql@17
+# Run it on port 5433, the app's default, so it doesn't clash with another PostgreSQL.
+sed -i '' 's/^#\{0,1\}port = .*/port = 5433/' /opt/homebrew/var/postgresql@17/postgresql.conf
+brew services start postgresql@17
+export PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH"
+psql -p 5433 -d postgres -c "CREATE ROLE postgres LOGIN SUPERUSER PASSWORD 'postgres'"
+deploy/scripts/load_local_seed.sh
+```
+
+On Windows, install PostgreSQL 17 from postgresql.org and choose port 5433 during setup (or
+set `PROPCLUE_SOURCE_DATABASE_URL` to your port). Then, in PowerShell:
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+createdb -U postgres -p 5433 propcluev1
+# Use 7-Zip or Git Bash to unzip the seed, then load it:
+psql -U postgres -p 5433 -d propcluev1 -f seed\propclue_catalogue.sql
+```
+
+### 2. Run the app
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate            # Windows: .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Open <http://localhost:8501>. On first run, the app creates `data/propclue_demo.db` and seeds synthetic buyer-builder workflow records. The **Live database** views connect read-only to local PropClue PostgreSQL (`localhost:5433/propcluev1`) and MongoDB (`localhost:27017/propcluev1`). Override these with `PROPCLUE_SOURCE_DATABASE_URL` and `PROPCLUE_SOURCE_MONGODB_URI` when needed. The demo workflow seed may take a little while on first startup.
+Open <http://localhost:8501>. On first run, the app creates `data/propclue_demo.db` and seeds
+the synthetic buyer, builder and campaign records; this can take a minute. The app reads the
+catalogue from `postgresql+psycopg://postgres:postgres@localhost:5433/propcluev1`. Set
+`PROPCLUE_SOURCE_DATABASE_URL` to use another address.
+
+To sign in with the seeded demo accounts (`demo.buyer@propclue.test`,
+`demo.builder@propclue.test`, `demo.admin@propclue.test`), set a password for them in
+`.streamlit/secrets.toml`, which Git ignores:
+
+```toml
+PROPCLUE_DEMO_PASSWORD = "choose-a-local-password"
+PROPCLUE_SHOW_RESET_LINKS = "1"   # show password reset links on screen, since email isn't connected
+```
+
+Or create your own account from the sign-up screen.
+
+### Sample project data
+
+`deploy/scripts/fill_demo_listings.py` fills empty project fields with plausible sample
+values: prices from the area's price per sq ft, units, construction status, possession,
+address and a `DEMO-` RERA number. It also adds sample details the catalogue has no columns
+for (configurations, carpet area, towers, floors, amenities, approved banks and more). Real
+values are never changed, and the fields it filled are listed in `listings.demo_fields`.
+It leaves project, brochure and floor plan links empty, because invented links would lead
+nowhere. The seed already includes this; run the script only against a fresh catalogue.
+
+### Project photos
+
+Project cards show each project's cover photo from `listing_images`. Those files are in
+PropClue's Supabase storage, which some Indian internet providers block, and the app
+falls back to a generated skyline illustration when a photo can't load. To serve the photos
+from somewhere else, copy the `listing-assets` files to your own storage and set
+`PROPCLUE_MEDIA_BASE_URL` to its base address; the app swaps the Supabase host for it.
+
+### Rebuilding the seed
+
+The seed is a copy of the local catalogue with personal data removed: user accounts,
+profiles, events, chat sessions, match runs, saved areas, waitlist sign-ups and LLM logs are
+emptied, and `listings.builder_id` is cleared. The empty embeddings table and the pgvector
+extension are dropped, so plain PostgreSQL can load it. Repeat those steps before
+committing a new seed.
 
 For Streamlit Cloud, add reachable database endpoints as app secrets. A database on your laptop is not reachable from Streamlit Cloud, so use a secured hosted endpoint or keep the live data view local.
 
