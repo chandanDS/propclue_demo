@@ -811,7 +811,7 @@ def open_public_route(route: str, query: str = "") -> None:
 
 def render_public_hero() -> None:
     with st.container(key="landing-hero"):
-        st.html("<div class='pc-landing-copy'><div class='pc-landing-eyebrow'><span class='pc-pulse-dot'></span>LOCALITY INTELLIGENCE</div><h1>Find the <span>Best Locality</span><br>Before <span class='pc-word-sr'>Buying or Investing</span><span class='pc-word-flip' aria-hidden='true'><span class='pc-flip-buy' aria-hidden='true'>Buying</span><span class='pc-flip-invest' aria-hidden='true'>Investing</span></span> a Property.</h1><p>Explore the neighbourhood. Compare what matters. Find a home that fits your life with property research that brings the bigger picture together.</p></div>")
+        st.html("<div class='pc-landing-copy'><div class='pc-landing-eyebrow'><span class='pc-pulse-dot'></span>LOCALITY INTELLIGENCE</div><h1>Find the <span>Best Locality</span><br>Before <span class='pc-word-sr'>Buying or Investing in</span><span class='pc-word-flip' aria-hidden='true'><span class='pc-flip-buy' aria-hidden='true'>Buying</span><span class='pc-flip-invest' aria-hidden='true'>Investing in</span></span> a Property.</h1><p>Explore the neighbourhood. Compare what matters. Find a home that fits your life with property research that brings the bigger picture together.</p></div>")
         with st.container(key="landing-searchbar"):
             with st.form("landing-locality-search", border=False):
                 query_col, action_col = st.columns([4, 1], vertical_alignment="bottom")
