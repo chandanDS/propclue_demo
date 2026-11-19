@@ -74,7 +74,16 @@ class Step:
     buyer_body: str
 
 
-# The stages each kind of request moves through. The first status is where it starts.
+# The stages each kind of request moves through. The first status is where it starts. An enquiry
+# joins the visit path once the builder books a site visit for it.
+_VISIT_PATH = [
+    Step("Visit done", "Mark visit as done", "Thanks for visiting {project}",
+         "{builder} has noted your visit. Tell them what you thought, or ask for a price quote."),
+    Step("Negotiation", "Send a price quote", "Price quote for {project}",
+         "{builder} sent you a quote for your preferred unit. It's valid for 7 days."),
+    Step("Booked", "Mark as booked", "Booking recorded for {project}",
+         "{builder} has recorded your booking. Check every figure against the agreement and RERA before you pay."),
+]
 FLOWS: dict[str, list[Step]] = {
     "enquiry": [
         Step("New", "", "", ""),
@@ -82,21 +91,19 @@ FLOWS: dict[str, list[Step]] = {
              "They've contacted you about {project}. Expect a call or message on {phone}."),
         Step("Details shared", "Share brochure and price sheet", "Brochure and prices for {project}",
              "{builder} shared the brochure, floor plans and the latest price sheet."),
-        Step("Visit offered", "Invite for a site visit", "You're invited to visit {project}",
-             "{builder} would like to show you the project. Pick a time from the project page."),
+        Step("Confirmed", "Book a site visit", "Site visit booked",
+             "{builder} booked a visit to {project} for you on {when}. A relationship manager will meet you at the site office."),
+        *_VISIT_PATH,
     ],
     "visit": [
         Step("Requested", "", "", ""),
         Step("Confirmed", "Confirm the visit", "Site visit confirmed",
              "Your visit to {project} is confirmed for {when}. A relationship manager will meet you at the site office."),
-        Step("Visit done", "Mark visit as done", "Thanks for visiting {project}",
-             "{builder} has noted your visit. Tell them what you thought, or ask for a price quote."),
-        Step("Negotiation", "Send a price quote", "Price quote for {project}",
-             "{builder} sent you a quote for your preferred unit. It's valid for 7 days."),
-        Step("Booked", "Mark as booked", "Booking recorded for {project}",
-             "{builder} has recorded your booking. Check every figure against the agreement and RERA before you pay."),
+        *_VISIT_PATH,
     ],
 }
+# Statuses from an earlier version of the flow, read as the step they now correspond to.
+_LEGACY = {"Visit offered": "Details shared"}
 ACTIVE_LABEL = {"enquiry": "Enquiry", "visit": "Site visit"}
 
 
@@ -111,9 +118,10 @@ def builder_key(name: str | None) -> str:
 def next_step(enquiry: CatalogEnquiry) -> Step | None:
     flow = FLOWS[enquiry.kind]
     statuses = [s.status for s in flow]
-    if enquiry.status not in statuses:
+    status = _LEGACY.get(enquiry.status, enquiry.status)
+    if status not in statuses:
         return None
-    index = statuses.index(enquiry.status)
+    index = statuses.index(status)
     return flow[index + 1] if index + 1 < len(flow) else None
 
 
@@ -208,10 +216,16 @@ def events(db, enquiry_id: int) -> list[EnquiryEvent]:
                       .order_by(EnquiryEvent.created_at, EnquiryEvent.id)).all()
 
 
-def advance(db, enquiry: CatalogEnquiry, note: str = "") -> Step | None:
+def advance(db, enquiry: CatalogEnquiry, note: str = "", visit_date: date | None = None, visit_slot: str = "") -> Step | None:
     step = next_step(enquiry)
     if step is None:
         return None
+    if step.status == "Confirmed":
+        if visit_date:
+            enquiry.visit_date, enquiry.visit_slot = visit_date, visit_slot or SLOTS[0]
+        elif not enquiry.visit_date:
+            enquiry.visit_date, enquiry.visit_slot = earliest_visit_date() + timedelta(days=1), SLOTS[0]
+        note = note or f"Site visit booked for {when_text(enquiry)}"
     enquiry.status = step.status
     enquiry.updated_at = datetime.utcnow()
     db.add(EnquiryEvent(enquiry_id=enquiry.id, actor="builder", status_after=step.status, note=note or step.action))

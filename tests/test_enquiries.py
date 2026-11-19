@@ -56,6 +56,21 @@ class EnquiryTests(unittest.TestCase):
             enq.mark_all_read(db, buyer.id)
             self.assertEqual(enq.notifications(db, buyer.id)[0], 0)
 
+    def test_an_enquiry_can_become_a_visit_and_a_booking(self):
+        with Session(self.engine) as db:
+            buyer = db.get(User, 1)
+            item = enq.submit(db, buyer, LISTING, "enquiry", name="Asha", phone="9876543210", email="a@b.in", message="Price?")
+            enq.advance(db, item)
+            enq.advance(db, item)
+            step = enq.advance(db, item, visit_date=date(2026, 11, 25), visit_slot=enq.SLOTS[1])
+            self.assertEqual(step.status, "Confirmed")
+            self.assertEqual(enq.when_text(item), "Wed 25 Nov, afternoon")
+            while enq.advance(db, item):
+                pass
+            self.assertEqual(item.status, "Booked")
+            item.status = "Visit offered"  # a request saved by the earlier flow
+            self.assertEqual(enq.next_step(item).status, "Confirmed")
+
     def test_closing_tells_the_buyer_why(self):
         with Session(self.engine) as db:
             buyer = db.get(User, 1)

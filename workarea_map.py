@@ -22,6 +22,8 @@ from map_pins import distance_km
 CHOROPLETH = ["#e9efe6", "#c9ddc4", "#9ec59a", "#6aa572", "#3f7d53"]
 # Price gets its own blues, so a higher price never reads as "better" the way green does.
 PRICE_RAMP = ["#eef3fb", "#cddbf2", "#9db7e3", "#6a8fcf", "#3b62ad"]
+HEAT_RAMP = ["#fff4e5", "#fdd49e", "#fc8d59", "#e34a33", "#a5281b"]
+RAMPS = {"green": CHOROPLETH, "blue": PRICE_RAMP, "heat": HEAT_RAMP}
 NO_DATA = "#fdeedf"
 METRICS = map_assistant.METRICS
 DEFAULT_METRIC = "livability"
@@ -215,10 +217,24 @@ def _set_path(path: list[str]) -> None:
     st.session_state["wa-path"] = path
 
 
-def _legend_end(value: float | None, metric: str) -> str:
+def _legend_end(value: float | None, spec: dict) -> str:
     if value is None:
         return ""
-    return f"₹{value:,.0f}" if metric == "price" else f"{value:.1f}"
+    fmt = spec.get("fmt") or ("rupees" if spec.get("field") == "price_psf" else "score")
+    if fmt == "rupees":
+        return f"₹{value:,.0f}"
+    if fmt == "crore":
+        return f"₹{value / 1e7:.2f} Cr"
+    if fmt == "count":
+        return f"{value:,.0f}"
+    return f"{value:.1f}"
+
+
+def _combine(values: list, how: str) -> float | None:
+    numbers = [n for n in (wa._number(v) for v in values) if n is not None]
+    if not numbers:
+        return None
+    return float(sum(numbers)) if how == "sum" else sum(numbers) / len(numbers)
 
 
 def _pin_rows(lat: float | None, lon: float | None, pins: list[dict]) -> list[tuple[str, Any]]:
@@ -230,8 +246,16 @@ def _pin_rows(lat: float | None, lon: float | None, pins: list[dict]) -> list[tu
 def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_slug: str,
                     highlights_loader: Callable, project_points: Callable, money: Callable,
                     pins: list[dict] | None = None, on_pin_add: Callable | None = None,
-                    on_pin_remove: Callable | None = None) -> None:
+                    on_pin_remove: Callable | None = None, metrics: dict | None = None,
+                    default_metric: str | None = None, metric_key: str = "wa-metric",
+                    area_sections: Callable | None = None, region_sections: Callable | None = None,
+                    region_subtitle: str = "Averages of the PropClue areas inside", sidebar: Callable | None = None,
+                    assistant: bool = True, note: str | None = None) -> None:
+    """The drill-down map. Analyse uses the defaults; other pages pass their own measures, panels and filters."""
     pins = list(pins or [])
+    metric_specs = metrics or METRICS
+    default_metric = default_metric or (DEFAULT_METRIC if DEFAULT_METRIC in metric_specs else next(iter(metric_specs)))
+    area_sections = area_sections or wa.area_template
     project_types = sorted(listings["project_type"].dropna().astype(str).unique().tolist())
     price_low = listings["price_min"].fillna(listings["price_max"])
     price_high = listings["price_max"].fillna(listings["price_min"])
@@ -259,6 +283,9 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
     side.html("<div class='pc-side-title'>Filters</div>")
     prices = pd.concat([price_low, price_high]).dropna().astype(float)
     filtered = listings.copy()
+    if sidebar is not None:
+        sidebar(side)
+        prices = prices.iloc[0:0]
     if not prices.empty:
         lo = max(0.0, round(float(prices.min()) / 1e7, 1))
         hi = max(lo + 0.1, round(float(prices.max()) / 1e7, 1))
@@ -268,11 +295,13 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         if include_unpriced:
             keep |= price_low.isna() & price_high.isna()
         filtered = filtered[keep]
-    types = side.multiselect("Property type", project_types, default=project_types, key="wa-types")
-    filtered = filtered[filtered["project_type"].isin(types)] if types else filtered.iloc[0:0]
-    metric = st.session_state.get("wa-metric", DEFAULT_METRIC)
-    if metric not in METRICS:
-        metric = DEFAULT_METRIC
+    if sidebar is None:
+        types = side.multiselect("Property type", project_types, default=project_types, key="wa-types")
+        filtered = filtered[filtered["project_type"].isin(types)] if types else filtered.iloc[0:0]
+    metric = st.session_state.get(metric_key, default_metric)
+    if metric not in metric_specs:
+        metric = default_metric
+    spec = metric_specs[metric]
 
     model = Model(localities, filtered, highlights_loader)
     active = path[-1]
@@ -328,14 +357,14 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         children = [c for c in children if st.session_state[keys[c["id"]]]]
 
     # ---- Panels and colours ----
-    field = METRICS[metric]["field"]
-    ramp = PRICE_RAMP if metric == "price" else CHOROPLETH
+    field = spec["field"]
+    ramp = RAMPS.get(spec.get("ramp") or ("blue" if field == "price_psf" else "green"), CHOROPLETH)
     values: list[float | None] = []
     if level in ("country", "state", "district"):
         if level == "district":
             values = [wa._number(c["area"].get(field)) for c in children]
         else:
-            values = [c["stats"].get(field) for c in children]
+            values = [_combine([a.get(field) for a in model.areas_under(c["id"])], spec.get("agg", "mean")) for c in children]
         colours = [ramp[CHOROPLETH.index(c)] if c in CHOROPLETH else c for c in _colours(values)]
     else:
         colours = ["#2563eb"] * len(children)
@@ -349,15 +378,16 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
             sources = area.get("data_sources") or []
             source = "AI-generated estimate" if "ai_generated" in sources else "PropClue research data"
             point = model.points.get(area["slug"])
-            sections = wa.area_template(area)
+            sections = area_sections(area)
             pin_rows = _pin_rows(point[1] if point else None, point[2] if point else None, pins)
             if pin_rows:
                 sections = [("Your pins", pin_rows)] + sections
             panel = _panel("area", child["name"], f"Approximate boundary · {source}", sections)
         elif "stats" in child:
             child_level = model.level(child["id"])
-            panel = _panel(child_level, child["name"], "Averages of the PropClue areas inside",
-                           wa.region_template(child["stats"], wa.CHILD_LABELS[child_level]))
+            inside = (region_sections(model.areas_under(child["id"]), wa.CHILD_LABELS[child_level]) if region_sections
+                      else wa.region_template(child["stats"], wa.CHILD_LABELS[child_level]))
+            panel = _panel(child_level, child["name"], region_subtitle, inside)
         else:
             row = child["row"]
             project = {"builder": row.get("builder_name"), "type": str(row.get("project_type") or "").replace("_", " ").capitalize() or None,
@@ -383,13 +413,16 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
             visible_areas = [a for a in visible_areas if f"area:{a['slug']}" in shown_ids]
         else:
             visible_areas = [a for a in visible_areas if (a["district_id"] if level == "state" else model.b.districts[a["district_id"]]["state_id"]) in shown_ids]
-        active_panel = _panel(level, model.name(active), f"Averages of the {child_label}s shown on the map",
-                              wa.region_template(wa.aggregate(visible_areas), child_label))
+        active_panel = _panel(level, model.name(active),
+                              f"Averages of the {child_label}s shown on the map" if region_sections is None
+                              else f"Across the {child_label}s shown on the map",
+                              region_sections(visible_areas, child_label) if region_sections
+                              else wa.region_template(wa.aggregate(visible_areas), child_label))
         hint = f"Hover {_article(child_label)} {child_label} to preview it. Click to zoom in."
     elif level == "area":
         area = model.areas[active[5:]]
         point = model.points.get(area["slug"])
-        sections = wa.area_template(area)
+        sections = area_sections(area)
         pin_rows = _pin_rows(point[1] if point else None, point[2] if point else None, pins)
         if pin_rows:
             sections = [("Your pins", pin_rows)] + sections
@@ -432,11 +465,13 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         "focus_point": None,
         "children": payload_children if level != "project" else [],
         "panel": active_panel, "hint": hint,
-        "legend": {"title": METRICS[metric]["title"] if level in ("country", "state", "district") else "",
+        "legend": {"title": spec["title"] if level in ("country", "state", "district") else "",
                    "colours": ramp, "no_data": NO_DATA,
-                   "low": _legend_end(min(known) if known else None, metric),
-                   "high": _legend_end(max(known) if known else None, metric)},
-        "metrics": [{"id": k, "label": v["label"]} for k, v in METRICS.items()],
+                   "low": _legend_end(min(known) if known else None, spec),
+                   "high": _legend_end(max(known) if known else None, spec)},
+        "metrics": [{"id": k, "label": v["label"], "dot": RAMPS.get(v.get("ramp") or ("blue" if v["field"] == "price_psf" else "green"))[3]}
+                    for k, v in metric_specs.items()],
+        "assistant": assistant,
         "metric": metric, "show_pills": level in ("country", "state", "district"),
         # Sent as JSON text: Streamlit can turn a list of records into a table object on the way.
         "pins": json.dumps(pins) if on_pin_add else None,
@@ -462,10 +497,10 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         st.session_state["wa-last-nonce"] = action.get("nonce")
         target = action.get("id")
         kind = action.get("type")
-        if kind == "metric" and target in METRICS:
-            st.session_state["wa-metric"] = target
+        if kind == "metric" and target in metric_specs:
+            st.session_state[metric_key] = target
             st.rerun()
-        elif kind == "ask":
+        elif kind == "ask" and assistant:
             scope_name = model.name(scope_node)
             reply = map_assistant.answer(str(action.get("text") or "")[:300], scope_areas, pins, metric, scope_name)
             if reply.get("metric"):
@@ -491,8 +526,8 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
         elif kind in ("drill", "go") and target and model.valid(target):
             _set_path(model.path_to(target))
             st.rerun()
-    st.caption("Area shapes are approximate: each district is divided by nearest area centre. "
-               "Most area figures are AI-generated estimates. Project pins are approximate.")
+    st.caption(note or ("Area shapes are approximate: each district is divided by nearest area centre. "
+                        "Most area figures are AI-generated estimates. Project pins are approximate."))
 
 
 _HTML = """
@@ -678,7 +713,7 @@ export default function(component){
   if(data.show_pills){
     data.metrics.forEach(m=>{const b=document.createElement('button');b.type='button';b.className='wa-pill';b.setAttribute('role','radio');
       b.setAttribute('aria-checked',m.id===data.metric?'true':'false');
-      b.innerHTML='<i style="background:'+(m.id==='price'?'#3b62ad':m.id==='livability'?'#3f7d53':'#0f7a5c')+'"></i>'+esc(m.label);
+      b.innerHTML='<i style="background:'+esc(m.dot||'#3f7d53')+'"></i>'+esc(m.label);
       b.onclick=()=>{if(m.id!==data.metric)send('metric',m.id);};pillsEl.appendChild(b);});
   }
   const noteEl=parentElement.querySelector('.wa-note');
@@ -688,7 +723,8 @@ export default function(component){
   const pinList=data.pins==null?null:parseList(data.pins);
   const rankedList=parseList(data.ranked);
   const pinsOn=pinList!==null;
-  pinBtns.forEach(b=>{const k=b.dataset.kind;b.hidden=!pinsOn;b.innerHTML=ICON[k]+(k==='home'?'Home pin':'Work pin');
+  parentElement.querySelector('.wa-tools-sep').style.display=pinsOn?'':'none';
+  pinBtns.forEach(b=>{const k=b.dataset.kind;b.style.display=pinsOn?'':'none';b.innerHTML=ICON[k]+(k==='home'?'Home pin':'Work pin');
     b.classList.toggle('on',parentElement.__waPinMode===k);
     b.onclick=()=>{parentElement.__waPinMode=parentElement.__waPinMode===k?null:k;showPinMode();};});
   const showPinMode=()=>{
@@ -716,6 +752,7 @@ export default function(component){
   if(!parentElement.__waPinMode&&noteEl.textContent.startsWith('Saving'))showPinMode();
 
   const askForm=parentElement.querySelector('.wa-ask'),askInput=parentElement.querySelector('.wa-ask-input');
+  askForm.style.display=data.assistant===false?'none':'';
   const answerEl=parentElement.querySelector('.wa-answer');
   const speak=(text)=>{try{if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1;speechSynthesis.speak(u);}catch(e){}};
   const ask=(voice)=>{const q=askInput.value.trim();if(!q)return;try{speechSynthesis.cancel();}catch(e){}

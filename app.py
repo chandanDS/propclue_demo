@@ -69,8 +69,9 @@ except AttributeError:
 import auth  # Registers the credential tables before boot_database() runs create_all.
 import map_pins  # Registers the map pin table too.
 import enquiries  # And the enquiry and notification tables.
-from builder_ui import render_builder_enquiries
+from builder_ui import ensure_portfolio, render_builder_enquiries
 from campaign_studio import render_campaign_studio
+import builder_demand
 import auth_ui
 from search_history import recent_searches, record_search
 from shell import apply_base_css, page_title, render_header
@@ -618,10 +619,18 @@ def show_builder_portfolio(db, user: User, city: str):
     if not builder:
         st.error("This builder login is not linked to a demo builder account.")
         return
+    try:
+        catalog_localities, catalog_listings = load_catalog()
+        labels, _ = available_market_labels(db)
+        ensure_portfolio(db, builder, catalog_listings, catalog_localities,
+                         lambda slug: "Bengaluru" if slug == "bangalore" else labels.get(slug, slug.title()))
+    except Exception:
+        db.rollback()  # The portfolio still shows whatever is already saved.
     builder_workspace_banner(builder, city, "Your portfolio, at a glance", "Track project progress, prioritise follow-ups and turn buyer interest into the next conversation.")
     projects = db.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city).order_by(Project.name)).all()
     if not projects:
-        st.info("No demo projects are assigned to this builder in the selected market.")
+        elsewhere = sorted(set(db.scalars(select(Project.city).where(Project.builder_id == builder.id)).all()))
+        st.info("You have no projects in this market." + (f" Your projects are in {', '.join(elsewhere)}. Switch the market at the top to see them." if elsewhere else ""))
         return
     booking_dates = builder_booking_history(projects)
     project_labels = {f"{p.name} · {p.locality.name}": p for p in projects}
@@ -3063,6 +3072,37 @@ def render_my_requests(db, user: User) -> None:
             st.progress(reached / len(flow), text=f"{r.builder_name} · updated {enquiries.age_text(r.updated_at)}")
 
 
+def show_builder_demand(db, user: User) -> None:
+    """Where buyer demand comes from, on the same map as Analyse."""
+    try:
+        localities, listings = load_catalog()
+    except Exception as exc:
+        st.error("Map data isn't available right now. Try again in a minute.", icon=":material/cloud_off:")
+        st.caption(f"Connection detail: {type(exc).__name__}.")
+        return
+    st.html("<style>@media(min-width:721px){.stMainBlockContainer,.block-container{padding-left:1.25rem!important;"
+            "padding-right:1.25rem!important;padding-top:76px!important;padding-bottom:0!important;max-width:none}}</style>")
+    real = builder_demand.real_demand(db, listings)
+
+    def demand_loader(slugs: tuple[str, ...]) -> dict:
+        base = load_area_highlights(slugs) or {}
+        num = lambda v: float(v) if v not in (None, "") else None  # noqa: E731
+        sample = builder_demand.sample_demand(tuple((s, num(base.get(s, {}).get("price_psf")), num(base.get(s, {}).get("lifestyle")),
+                                                     num(base.get(s, {}).get("connectivity"))) for s in slugs))
+        records = builder_demand.filtered(pd.concat([sample, real], ignore_index=True) if not real.empty else sample)
+        demand = builder_demand.figures(records)
+        return {s: {**base.get(s, {}), **demand.get(s, {})} for s in slugs}
+
+    render_map_page(localities=localities, listings=listings, market_slug=st.session_state.get("market_slug", ""),
+                    highlights_loader=demand_loader, project_points=property_map_points, money=money,
+                    metrics=builder_demand.METRICS, default_metric="interest", metric_key="dm-metric",
+                    area_sections=builder_demand.area_sections, region_sections=builder_demand.region_sections,
+                    region_subtitle="Buyer demand across the areas inside", sidebar=builder_demand.sidebar_filters,
+                    assistant=False,
+                    note="Demand combines real enquiries and site visits made on PropClue with a sample of buyer interest "
+                         "(searches, saves, enquiries and visits) for this demo. Buyer details are shown only as totals.")
+
+
 def show_builder_enquiries(db, user: User) -> None:
     try:
         _, listings = load_catalog()
@@ -3526,8 +3566,8 @@ def main():
             nav_pages = [
                 (page(lambda: show_builder_enquiries(db, user), "Enquiries", "builder-enquiries", ":material/inbox:"), "Enquiries"),
                 (page(lambda: show_builder_campaigns(db, user), "Campaigns", "builder-campaigns", ":material/campaign:"), "Campaigns"),
+                (page(lambda: show_builder_demand(db, user), "Buyer demand", "buyer-demand", ":material/travel_explore:"), "Buyer demand"),
                 (page(lambda: show_builder_portfolio(db, user, city), "Portfolio", "portfolio-overview", ":material/monitoring:"), "Portfolio"),
-                (page(lambda: show_leads(db, user, city), "Buyer demand", "buyer-demand-leads", ":material/group:"), "Buyer demand"),
             ]
         elif user.role == "channel_partner":
             nav_pages = [(page(lambda: show_channel_partner(db, user), "Partner workspace", "partner-workspace", ":material/handshake:"), "Partner workspace")]
@@ -3545,6 +3585,9 @@ def main():
                 (page(lambda: show_compare(db, user, city), "Compare", "compare", ":material/compare_arrows:"), "Compare"),
             ]
         menu_pages = []
+        if user.role == "builder":
+            menu_pages.append((page(lambda: show_leads(db, user, city), "Lead records", "buyer-demand-leads", ":material/group:"),
+                               "Lead records", ":material/group:"))
         if user.role == "buyer":
             profile_page = page(lambda: show_buyer_dashboard(db, user, city), "Profile", "profile", ":material/person:")
             menu_pages.append((profile_page, "Profile", ":material/person:"))

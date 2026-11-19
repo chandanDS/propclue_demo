@@ -13,70 +13,104 @@ import enquiries as enq
 from database import Builder, User
 
 COLUMNS = [
-    ("New", {"New", "Requested"}, "#b45309", "#fff7ed"),
+    ("New", {"New", "Requested"}, "#c2410c", "#fff7ed"),
     ("Working", {"Contacted", "Details shared", "Visit offered", "Visit done", "Negotiation"}, "#1d4ed8", "#eff6ff"),
-    ("Visit booked", {"Confirmed"}, "#6d28d9", "#f5f3ff"),
-    ("Won or closed", {"Booked", enq.CLOSED}, "#047857", "#ecfdf5"),
+    ("Visit booked", {"Confirmed"}, "#7c3aed", "#f5f3ff"),
+    ("Won", {"Booked"}, "#047857", "#ecfdf5"),
+    ("Lost", {enq.CLOSED}, "#64748b", "#f1f5f9"),
 ]
+COLUMN_OF = {status: (title, fg) for title, statuses, fg, _ in COLUMNS for status in statuses}
+MOVED_WITHIN = timedelta(seconds=8)
 CLOSE_REASONS = ["Budget doesn't match", "Bought elsewhere", "Not reachable", "Duplicate request", "Other"]
 REPLY_WITHIN = timedelta(minutes=30)
 
 CSS = """<style>
-[class*="st-key-enq-card-"]{background:#fff;border:1px solid #e6eaee!important;border-radius:14px;padding:.75rem .85rem!important;gap:.4rem!important;box-shadow:0 1px 3px rgba(12,33,60,.05)}
-.enq-col{display:flex;align-items:center;justify-content:space-between;padding:.45rem .7rem;border-radius:10px;font-weight:800;font-size:.85rem;margin-bottom:.4rem}
-.enq-col span{font-size:.75rem;font-weight:800;background:#fff;border-radius:99px;padding:.05rem .5rem}
+[class*="st-key-enq-card-"]{position:relative;background:#fff;border:1px solid #e8edf1!important;border-radius:16px;padding:.8rem .85rem .7rem!important;gap:.45rem!important;
+  box-shadow:0 1px 2px rgba(12,33,60,.04),0 6px 16px rgba(12,33,60,.05);transition:transform .18s ease,box-shadow .18s ease;overflow:hidden}
+[class*="st-key-enq-card-"]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--enq-c,#cbd5e1)}
+[class*="st-key-enq-card-"]:hover{transform:translateY(-2px);box-shadow:0 2px 4px rgba(12,33,60,.05),0 14px 28px rgba(12,33,60,.10)}
+[class*="st-key-enq-card-"][class*="-moved"]{animation:enq-arrive .7s cubic-bezier(.2,.9,.3,1.25) both}
+[class*="st-key-enq-card-"][class*="-moved"]::after{content:"";position:absolute;inset:0;border-radius:16px;pointer-events:none;animation:enq-glow 1.8s ease-out both}
+@keyframes enq-arrive{0%{opacity:0;transform:translateX(-26px) scale(.94)}60%{opacity:1;transform:translateX(4px) scale(1.02)}100%{transform:none}}
+@keyframes enq-glow{0%{box-shadow:inset 0 0 0 2px var(--enq-c),0 0 0 6px color-mix(in srgb,var(--enq-c) 25%,transparent)}100%{box-shadow:inset 0 0 0 0 transparent,0 0 0 0 transparent}}
+.enq-col{display:flex;align-items:center;justify-content:space-between;padding:.55rem .8rem;border-radius:12px;font-weight:800;font-size:.85rem;margin-bottom:.5rem;border:1px solid rgba(0,0,0,.04)}
+.enq-col span{font-size:.75rem;font-weight:800;background:#fff;border-radius:99px;padding:.05rem .55rem;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.enq-empty{border:1.5px dashed #dbe3e8;border-radius:14px;padding:1.1rem .6rem;text-align:center;font-size:12px;color:#94a3b8}
 .enq-top{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
-.enq-kind{font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;padding:.15rem .45rem;border-radius:6px}
+.enq-kind{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:.18rem .5rem;border-radius:99px}
 .enq-kind.visit{background:#f5f3ff;color:#6d28d9}.enq-kind.enquiry{background:#eff6ff;color:#1d4ed8}
-.enq-age{font-size:11.5px;color:#8a949b}
-.enq-due{font-size:10.5px;font-weight:800;color:#b91c1c;background:#fef2f2;border-radius:6px;padding:.1rem .4rem}
-.enq-name{font-weight:800;color:#0c213c;margin-top:.15rem}
-.enq-proj{font-size:12.5px;color:#4b5a63}
-.enq-meta{font-size:12.5px;color:#334155;line-height:1.5}
-.enq-msg{font-size:12.5px;color:#4b5a63;background:#f8fafb;border-radius:8px;padding:.35rem .5rem;font-style:italic}
-.enq-steps{display:flex;gap:3px;margin-top:.15rem}.enq-steps i{flex:1;height:4px;border-radius:2px;background:#e5eaee}.enq-steps i.on{background:#1D9E75}
-.enq-status{font-size:12px;font-weight:700;color:#0f7a5c}
+.enq-age{font-size:11px;color:#94a3b8}
+.enq-due{font-size:10px;font-weight:800;color:#b91c1c;background:#fef2f2;border-radius:99px;padding:.12rem .45rem;animation:enq-blink 1.6s ease-in-out infinite}
+@keyframes enq-blink{50%{opacity:.45}}
+.enq-who{display:flex;align-items:center;gap:.55rem;margin-top:.1rem}
+.enq-av{flex-shrink:0;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;color:#fff;background:var(--enq-c)}
+.enq-name{font-weight:800;color:#0c213c;line-height:1.2}
+.enq-proj{font-size:12px;color:#64748b}
+.enq-meta{font-size:12px;color:#334155;line-height:1.5;overflow-wrap:anywhere}
+.enq-visit{font-size:12px;font-weight:700;color:#5b21b6;background:#f5f3ff;border-radius:8px;padding:.3rem .5rem}
+.enq-msg{font-size:12px;color:#475569;background:#f8fafc;border-radius:8px;padding:.35rem .5rem;font-style:italic}
+.enq-steps{display:flex;gap:3px;margin-top:.1rem}.enq-steps i{flex:1;height:4px;border-radius:2px;background:#e5eaee;transition:background .4s}
+.enq-steps i.on{background:var(--enq-c)}
+.enq-status{font-size:11.5px;font-weight:800;color:var(--enq-c)}
 .enq-tl{font-size:12px;color:#4b5a63;border-left:2px solid #d9e6e0;padding:.1rem 0 .1rem .6rem;margin:.15rem 0}
 .enq-tl b{color:#18232b}
 </style>"""
 
 
+def _initials(name: str) -> str:
+    parts = [p for p in name.replace("(sample)", "").split() if p]
+    return "".join(p[0] for p in parts[:2]).upper() or "?"
+
+
 def _card(db, item: enq.CatalogEnquiry) -> None:
     flow = enq.FLOWS[item.kind]
     statuses = [s.status for s in flow]
-    reached = statuses.index(item.status) + 1 if item.status in statuses else len(statuses)
+    status = {"Visit offered": "Details shared"}.get(item.status, item.status)
+    reached = statuses.index(status) + 1 if status in statuses else len(statuses)
     overdue = item.status == flow[0].status and datetime.utcnow() - item.created_at > REPLY_WITHIN
-    visit = (f"<div class='enq-meta'>Visit: <b>{html.escape(enq.when_text(item))}</b> · {item.visitors} "
-             f"{'person' if item.visitors == 1 else 'people'}</div>") if item.kind == "visit" else ""
-    message = f"<div class='enq-msg'>“{html.escape(item.message[:180])}”</div>" if item.message else ""
-    with st.container(key=f"enq-card-{item.id}"):
+    moved = datetime.utcnow() - item.updated_at < MOVED_WITHIN and len(enq.events(db, item.id)) > 1
+    colour = COLUMN_OF.get(item.status, ("", "#94a3b8"))[1]
+    visit = (f"<div class='enq-visit'>Visit · {html.escape(enq.when_text(item))} · {item.visitors} "
+             f"{'person' if item.visitors == 1 else 'people'}</div>") if item.visit_date else ""
+    message = f"<div class='enq-msg'>“{html.escape(item.message[:160])}”</div>" if item.message else ""
+    with st.container(key=f"enq-card-{item.id}-{'moved' if moved else 'still'}"):
         st.html(
+            f"<style>.st-key-enq-card-{item.id}-moved,.st-key-enq-card-{item.id}-still{{--enq-c:{colour}}}</style>"
             f"<div class='enq-top'><span class='enq-kind {item.kind}'>{enq.ACTIVE_LABEL[item.kind]}</span>"
             f"{'<span class=enq-due>Reply due</span>' if overdue else ''}<span class='enq-age'>{enq.age_text(item.created_at)}</span></div>"
+            f"<div class='enq-who'><div class='enq-av'>{html.escape(_initials(item.contact_name))}</div><div>"
             f"<div class='enq-name'>{html.escape(item.contact_name)}</div>"
-            f"<div class='enq-proj'>{html.escape(item.project_name)} · {html.escape(item.locality)}</div>"
+            f"<div class='enq-proj'>{html.escape(item.project_name)} · {html.escape(item.locality)}</div></div></div>"
             f"<div class='enq-meta'>{html.escape(item.phone)} · {html.escape(item.email)}</div>{visit}{message}"
             f"<div class='enq-steps'>{''.join('<i class=on></i>' if i < reached else '<i></i>' for i in range(len(statuses)))}</div>"
-            f"<div class='enq-status'>{html.escape(item.status)}</div>")
+            f"<div class='enq-status'>{html.escape(item.status if item.status != enq.CLOSED else 'Lost')}</div>")
         step = enq.next_step(item) if item.status != enq.CLOSED else None
         with st.container(horizontal=True, gap="small"):
-            if step and st.button(step.action, key=f"enq-next-{item.id}", type="primary", width="stretch"):
+            if step and step.status == "Confirmed" and item.kind == "enquiry":
+                with st.popover(step.action, icon=":material/event_available:", type="primary", width="stretch"):
+                    day = st.date_input("Visit date", value=enq.earliest_visit_date() + timedelta(days=1),
+                                        min_value=enq.earliest_visit_date(), format="DD/MM/YYYY", key=f"enq-day-{item.id}")
+                    slot = st.selectbox("Time", enq.SLOTS, key=f"enq-slot-{item.id}")
+                    if st.button("Book and tell the buyer", key=f"enq-book-{item.id}", type="primary", width="stretch"):
+                        enq.advance(db, item, visit_date=day, visit_slot=slot)
+                        st.rerun()
+            elif step and st.button(step.action, key=f"enq-next-{item.id}", type="primary", width="stretch"):
                 enq.advance(db, item)
                 st.toast(f"{item.contact_name} has been told: {step.buyer_title.format(builder=item.builder_name, project=item.project_name)}.",
                          icon=":material/notifications_active:")
                 st.rerun()
             if item.status not in {enq.CLOSED, "Booked"}:
-                with st.popover("Close", icon=":material/close:", width="content"):
-                    reason = st.selectbox("Why are you closing it?", CLOSE_REASONS, key=f"enq-reason-{item.id}")
-                    if st.button("Close request", key=f"enq-close-{item.id}", type="primary"):
+                with st.popover("Lost", icon=":material/close:", width="content"):
+                    reason = st.selectbox("Why is it lost?", CLOSE_REASONS, key=f"enq-reason-{item.id}")
+                    if st.button("Move to Lost", key=f"enq-close-{item.id}", type="primary"):
                         enq.close(db, item, reason)
                         st.rerun()
-        if item.status != enq.CLOSED:
+        if item.status not in {enq.CLOSED}:
             _care(db, item)
         with st.expander("Timeline", icon=":material/timeline:"):
             for event in enq.events(db, item.id):
                 who = "Buyer" if event.actor == "buyer" else "Your team"
-                st.html(f"<div class='enq-tl'><b>{html.escape(event.status_after)}</b> · {who} · "
+                st.html(f"<div class='enq-tl'><b>{html.escape(event.status_after if event.status_after != enq.CLOSED else 'Lost')}</b> · {who} · "
                         f"{enq.age_text(event.created_at)}<br>{html.escape(event.note)}</div>")
 
 
@@ -162,12 +196,14 @@ def render_builder_enquiries(db, user: User, listings: pd.DataFrame, page_title)
             else:
                 st.rerun()
     shown = [i for i in items if kind == "All" or (kind == "Site visits") == (i.kind == "visit")]
-    upcoming = [i for i in items if i.kind == "visit" and i.status == "Confirmed" and i.visit_date and i.visit_date >= date.today()]
-    metrics = st.columns(4)
+    upcoming = [i for i in items if i.status == "Confirmed" and i.visit_date and i.visit_date >= date.today()]
+    metrics = st.columns(5)
     metrics[0].metric("Waiting for a reply", sum(i.status in {"New", "Requested"} for i in items), border=True)
-    metrics[1].metric("Visits booked", len(upcoming), border=True)
+    metrics[1].metric("Visits coming up", len(upcoming), border=True)
     metrics[2].metric("In progress", sum(i.status in COLUMNS[1][1] for i in items), border=True)
-    metrics[3].metric("Booked", sum(i.status == "Booked" for i in items), border=True)
+    metrics[3].metric("Won", sum(i.status == "Booked" for i in items), border=True)
+    decided = sum(i.status in {"Booked", enq.CLOSED} for i in items)
+    metrics[4].metric("Win rate", f"{sum(i.status == 'Booked' for i in items) / decided:.0%}" if decided else "No decisions yet", border=True)
     if not items:
         st.info("No requests yet. When buyers send an enquiry or ask for a site visit on your projects, they show up here. "
                 "Use **Add a sample request** to try the workflow now.", icon=":material/inbox:")
@@ -177,6 +213,69 @@ def render_builder_enquiries(db, user: User, listings: pd.DataFrame, page_title)
         in_column = [i for i in shown if i.status in statuses]
         with column:
             st.html(f"<div class='enq-col' style='color:{fg};background:{bg}'>{title}<span>{len(in_column)}</span></div>")
-            for item in in_column:
+            if not in_column:
+                st.html("<div class='enq-empty'>Nothing here</div>")
+            for item in sorted(in_column, key=lambda i: i.updated_at, reverse=True):
                 _card(db, item)
     st.caption("This is a simulation of the sales workflow. Buyers get in-app notifications only; no SMS, email or call is sent.")
+
+
+def ensure_portfolio(db, builder: Builder, listings: pd.DataFrame, localities: pd.DataFrame, city_label) -> int:
+    """Give the builder a portfolio made of its own catalogue projects, so it matches what buyers see.
+
+    `city_label(city_slug)` returns the market name the app uses for that city. Returns how many projects were added.
+    """
+    import json
+
+    from database import Locality, Project
+
+    key = enq.builder_key(builder.name)
+    own = listings[listings["builder_name"].map(enq.builder_key) == key] if not listings.empty else listings
+    places = {str(r["slug"]): r for r in localities.to_dict("records")}
+    added = 0
+    for row in own.to_dict("records"):
+        name = str(row["project_name"])
+        if db.scalar(select(Project).where(Project.builder_id == builder.id, Project.name == name)) is not None:
+            continue
+        city = city_label(str(row.get("city_slug") or ""))
+        place = places.get(str(row.get("locality_match_slug") or ""))
+        area_name = str(place["name"]) if place else str(row.get("locality_slug") or "").replace("-", " ").title() or city
+        lat = float(place["latitude"]) if place and pd.notna(place.get("latitude")) else None
+        lon = float(place["longitude"]) if place and pd.notna(place.get("longitude")) else None
+        if lat is None or lon is None:
+            continue
+        details = row.get("demo_details")
+        if isinstance(details, str):
+            try:
+                details = json.loads(details)
+            except ValueError:
+                details = None
+        details = details if isinstance(details, dict) else {}
+        price = row.get("price_min") if pd.notna(row.get("price_min")) else row.get("price_max")
+        price = int(price) if price is not None and pd.notna(price) else 15_000_000
+        sizes = [int(n) for n in str(details.get("carpet_area_sqft") or "").replace(",", "").split() if n.isdigit()]
+        area_sqft = sizes[0] if sizes else 1200
+        locality = db.scalar(select(Locality).where(Locality.name == area_name, Locality.city == city))
+        if locality is None:
+            locality = Locality(city=city, scope="Locality", name=area_name, latitude=lat, longitude=lon,
+                                base_rate=round(price / area_sqft), locality_score=7, rental_yield=3.2, flood_score=3,
+                                provenance="PropClue catalogue area")
+            db.add(locality)
+            db.flush()
+        configs = details.get("configurations") or ["2 BHK", "3 BHK"]
+        status = str(row.get("construction_status") or "under_construction").replace("_", " ").capitalize()
+        floors = "".join(ch for ch in str(details.get("floors") or "") if ch.isdigit())
+        possession = row.get("possession_date")
+        db.add(Project(builder_id=builder.id, locality_id=locality.id, name=name, city=city,
+                       property_type=str(row.get("project_type") or "Apartment").replace("_", " ").capitalize(),
+                       configuration=", ".join(configs)[:30], area_sqft=area_sqft, asking_price=price,
+                       transaction_price=int(price * 0.97), monthly_rent=int(price * 0.0024),
+                       latitude=lat, longitude=lon, tower_count=int(details.get("towers") or 3),
+                       floors=int(floors[-2:]) if floors else 20, launch_year=2025,
+                       possession=str(possession) if possession is not None and pd.notna(possession) else "To be announced",
+                       status=status, amenities_json=json.dumps(details.get("amenities") or []),
+                       legal_status="From the PropClue catalogue"))
+        added += 1
+    if added:
+        db.commit()
+    return added
