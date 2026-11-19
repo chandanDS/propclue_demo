@@ -220,6 +220,35 @@ erDiagram
   USERS ||--o{ AUDIT_LOGS : acts
 ```
 
+## Production: demo.propclue.com
+
+Production runs on PropFTX's shared Google Cloud VM (`shared-prod-vm1`, project
+`propftx-prod-508711`) behind Cloudflare. Local runs are unaffected: they keep reading the
+Postgres on your own machine.
+
+To ship the committed code, run this from the repository root (you need gcloud access to the
+project):
+
+```bash
+CLOUDSDK_ACTIVE_CONFIG_NAME=propftx bash deploy/gcp/deploy-demo.sh
+```
+
+Add `--reload-seed` to also replace the hosted catalogue with `seed/propclue_catalogue.sql.gz`.
+
+What the script sets up on the VM:
+
+- The app runs as the `propclue-demo` user under systemd on 127.0.0.1:8601, with the same
+  sandbox as the PropClue API. There's no Docker.
+- It reads projects and areas from `propclue_demo_catalogue`, a copy of the seed, through a
+  role that is read-only there. Accounts, favourites and saved comparisons go to
+  `propclue_demo_app`. PropClue's live `propcluev1` database is never touched.
+- Settings, including the generated database password, live in `/etc/propclue-demo/app.env`
+  on the VM, readable by root and the service only. They never go in git.
+- nginx serves the site on 443 with the propclue.com Cloudflare origin certificate. The
+  firewall only admits Cloudflare's addresses.
+- Visitors see a short error message, never a traceback. Read the service log with
+  `sudo journalctl -u propclue-demo` on the VM.
+
 ## Deploy to Streamlit Community Cloud
 
 Community Cloud deploys from a GitHub repository. Create or select a private repository for this demo, push this folder, connect GitHub to Community Cloud, then choose `app.py` as the entry point. Add `DATABASE_URL` under the app's Secrets settings if you want persistent cloud writes. Keep `.streamlit/secrets.toml`, database credentials, and other secrets out of Git. Set `PROPCLUE_DEMO_PASSWORD` there too if the seeded demo accounts should be able to sign in. Use only synthetic data; do not add real buyer contact or financial information.
