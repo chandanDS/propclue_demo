@@ -65,6 +65,18 @@ header[data-testid="stHeader"]{overflow:visible}
 [class*="st-key-pc-nav-on"] a p,[class*="st-key-pc-nav-on"] a:hover p{color:#1D9E75!important}
 [class*="st-key-pc-nav-on"] a::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:2px;background:#1D9E75}
 .st-key-pc-market [data-baseweb="select"]>div{min-height:36px;border-radius:12px;background:#f9fafb;font-size:13px;font-weight:600}
+.st-key-pc-bell button{border-radius:14px;min-height:40px;padding:.25rem .6rem;background:#f9fafb;border-color:#f1f3f5}
+.st-key-pc-bell button p{font-size:12px;font-weight:800}
+[class*="st-key-pc-bell-on"] .st-key-pc-bell button{background:#fff7ed;border-color:#fed7aa}
+[class*="st-key-pc-bell-on"] .st-key-pc-bell button p{color:#c2410c}
+.st-key-pc-bell button [data-testid="stIconMaterial"]{color:#334155}
+[class*="st-key-pc-bell-on"] .st-key-pc-bell button [data-testid="stIconMaterial"]{color:#c2410c}
+.st-key-pc-bell button svg[data-testid="stPopoverIcon"],.st-key-pc-bell [data-testid="stExpanderToggleIcon"]{display:none}
+.pc-note{display:flex;gap:.55rem;padding:.55rem .2rem;border-bottom:1px solid #f0f2f4;max-width:340px}
+.pc-note b{font-size:13px;color:#0c213c}.pc-note p{margin:.1rem 0;font-size:12.5px;color:#4b5a63;line-height:1.4}
+.pc-note small{font-size:11px;color:#8a949b}
+.pc-note-dot{flex-shrink:0;width:8px;height:8px;margin-top:.35rem;border-radius:50%;background:#ea580c}
+.pc-note:not(.unread){padding-left:1.1rem}
 .st-key-pc-profile button{border-radius:14px;min-height:40px;padding:.25rem .75rem;background:#f9fafb;border-color:#f1f3f5}
 .st-key-pc-profile button p{font-size:13px;font-weight:700;color:#1f2937}
 .pc-menu-who{display:flex;align-items:center;gap:.7rem;padding:.2rem 0 .6rem}
@@ -134,9 +146,32 @@ def _initials(name: str) -> str:
     return "".join(part[0] for part in name.split()[:2]).upper() or "U"
 
 
+def _notification_menu(notes: dict, pages: dict) -> None:
+    """The bell. `notes` has unread (int), items (title, body, age, unread, page) and on_read (callable)."""
+    unread = int(notes.get("unread") or 0)
+    label = str(unread if unread < 10 else "9+") if unread else "\u200b"
+    with st.container(key=f"pc-bell-{'on' if unread else 'off'}", width="content"):
+        with st.popover(label, icon=":material/notifications:", key="pc-bell", help="Notifications"):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.markdown("**Notifications**")
+                st.space("stretch")
+                if unread and st.button("Mark all as read", key="pc-bell-read", type="tertiary"):
+                    notes["on_read"]()
+                    st.rerun()
+            items = notes.get("items") or []
+            if not items:
+                st.caption("Nothing yet. Updates on your enquiries, site visits and campaigns show up here.")
+            for title, body, age, is_unread, page in items:
+                dot = "<i class='pc-note-dot'></i>" if is_unread else ""
+                st.html(f"<div class='pc-note{' unread' if is_unread else ''}'>{dot}<div><b>{html.escape(title)}</b>"
+                        f"<p>{html.escape(body)}</p><small>{html.escape(age)}</small></div></div>")
+                if page in pages:
+                    st.page_link(pages[page], label="Open", icon=":material/arrow_forward:")
+
+
 def render_header(user, nav: list[tuple[st.Page, str]], menu: list[tuple[st.Page, str, str]],
                   market_selector: Callable[[], str], on_sign_out: Callable[[], None], current_path: str = "",
-                  on_home: Callable[[], None] | None = None) -> str:
+                  on_home: Callable[[], None] | None = None, notifications: dict | None = None) -> str:
     """Draw the header and return the selected city."""
     st.html(APP_CSS)
     with st.container(key="pc-header", horizontal=True, vertical_alignment="center", gap="large"):
@@ -155,6 +190,8 @@ def render_header(user, nav: list[tuple[st.Page, str]], menu: list[tuple[st.Page
                           vertical_alignment="center", gap="small"):
             with st.container(key="pc-market", width=170):
                 city = market_selector()
+            if notifications is not None:
+                _notification_menu(notifications, {p.url_path: p for p, *_ in [*nav, *menu]})
             first_name = user.name.split()[0] if user.name else "Account"
             with st.popover(first_name, icon=":material/account_circle:", key="pc-profile"):
                 persona = PERSONA_LABELS.get(user.role, "Member")

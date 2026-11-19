@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import bcrypt
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import DateTime, ForeignKey, Integer, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -29,7 +30,8 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 BLOCKED_EMAIL_DOMAINS = {"example.com", "example.org", "example.net", "mailinator.com", "yopmail.com",
                          "guerrillamail.com", "10minutemail.com", "tempmail.com", "temp-mail.org", "trashmail.com"}
 BLOCKED_EMAIL_SUFFIXES = (".test", ".invalid", ".localhost", ".example", ".local")
-DEMO_ACCOUNT_EMAILS = ("demo.buyer@propclue.test", "demo.builder@propclue.test", "demo.admin@propclue.test")
+DEMO_ACCOUNT_EMAILS = ("demo.buyer@propclue.test", "demo.builder@propclue.test", "demo.admin@propclue.test",
+                       "builder.godrej@propclue.test")
 
 
 class UserCredential(Base):
@@ -218,4 +220,7 @@ def ensure_demo_credentials(db, password: str, only: str = "") -> None:
         user = db.scalar(select(User).where(User.email == email))
         if user and not db.get(UserCredential, user.id):
             db.add(UserCredential(user_id=user.id, password_hash=hash_password(password)))
-    db.commit()
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()  # Another session set it up at the same moment.

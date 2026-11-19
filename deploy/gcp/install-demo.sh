@@ -58,7 +58,7 @@ cat > "$CONF/app.env.new" <<ENV
 PROPCLUE_SOURCE_DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_catalogue
 DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_app
 PROPCLUE_DEMO_PASSWORD=$DEMO_PASS
-PROPCLUE_DEMO_ACCOUNTS=demo.buyer@propclue.test,demo.builder@propclue.test
+PROPCLUE_DEMO_ACCOUNTS=demo.buyer@propclue.test,demo.builder@propclue.test,builder.godrej@propclue.test
 HOME=/var/lib/propclue-demo
 ENV
 umask 022

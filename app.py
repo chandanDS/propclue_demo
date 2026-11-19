@@ -68,6 +68,9 @@ except AttributeError:
 
 import auth  # Registers the credential tables before boot_database() runs create_all.
 import map_pins  # Registers the map pin table too.
+import enquiries  # And the enquiry and notification tables.
+from builder_ui import render_builder_enquiries
+from campaign_studio import render_campaign_studio
 import auth_ui
 from search_history import recent_searches, record_search
 from shell import apply_base_css, page_title, render_header
@@ -116,6 +119,7 @@ def boot_database() -> bool:
             "This session is using temporary demo storage; changes may not persist."
         )
     with SessionLocal() as session:
+        enquiries.ensure_demo_builder(session)
         auth.ensure_demo_credentials(session, auth_ui.setting("PROPCLUE_DEMO_PASSWORD"),
                                        auth_ui.setting("PROPCLUE_DEMO_ACCOUNTS"))
     return True
@@ -2532,6 +2536,7 @@ def show_admin(db, user: User):
 
 
 def show_buyer_dashboard(db, user: User, city: str):
+    render_my_requests(db, user)
     render_dashboard(db, user, city, load_catalog, show_buyer_requests)
 
 
@@ -2965,14 +2970,127 @@ def compare_dialog(db, user: User, city_slug: str, listings: pd.DataFrame, local
     st.session_state[tray_key] = list(st.session_state.get(widget_key, []))
 
 
-@st.dialog("Project details", width="large", icon=":material/apartment:")
-def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, city_label: str) -> None:
+def request_panel(db, user: User, listing: dict, listing_id: int) -> None:
+    """Send enquiry and Schedule a site visit, with the form, inside the project pop-up."""
+    mode_key, done_key = f"pd-req-{listing_id}", f"pd-req-done-{listing_id}"
+    builder = str(listing.get("builder_name") or "the builder")
+    active = [r for r in enquiries.buyer_requests(db, user.id, listing_id) if enquiries.is_open(r) or r.status == "Booked"]
+
+    def pick(mode: str) -> None:
+        st.session_state[mode_key] = None if st.session_state.get(mode_key) == mode else mode
+        st.session_state.pop(done_key, None)
+
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"pd-req-row-{listing_id}"):
+        st.button("Schedule a site visit", icon=":material/event_available:", key=f"pd-req-visit-{listing_id}",
+                  type="primary", on_click=pick, args=("visit",))
+        st.button("Send enquiry", icon=":material/forum:", key=f"pd-req-enquiry-{listing_id}", on_click=pick, args=("enquiry",))
+        for r in active[:2]:
+            label = "Visit" if r.kind == "visit" else "Enquiry"
+            st.badge(f"{label}: {r.status}", icon=":material/schedule:", color="orange" if r.status in {"New", "Requested"} else "green")
+    if st.session_state.get(done_key):
+        st.success(st.session_state[done_key], icon=":material/check_circle:")
+    mode = st.session_state.get(mode_key)
+    if not mode:
+        return
+    with st.form(f"pd-req-form-{listing_id}", border=True):
+        st.markdown("**Book a site visit**" if mode == "visit" else "**Ask the builder**")
+        a, b = st.columns(2)
+        name = a.text_input("Your name", value=user.name, max_chars=100)
+        phone = b.text_input("Mobile number", placeholder="98765 43210", max_chars=16)
+        email = st.text_input("Email", value=user.email, max_chars=180)
+        visit_date, slot, people, topics = None, "", 1, []
+        if mode == "visit":
+            c, d, e = st.columns([2, 3, 1])
+            visit_date = c.date_input("Date", value=enquiries.earliest_visit_date(), min_value=enquiries.earliest_visit_date(),
+                                      max_value=date.today() + timedelta(days=60), format="DD/MM/YYYY")
+            slot = d.selectbox("Time", enquiries.SLOTS)
+            people = e.number_input("People", 1, 10, 2)
+            message = st.text_area("Anything the site team should know? (optional)", max_chars=1000, height=80,
+                                   placeholder="For example: we'd like to see a 3 BHK show flat and the clubhouse.")
+        else:
+            topics = st.pills("What would you like?", ["Price sheet", "Floor plans", "Payment plan", "Loan offers",
+                                                      "Possession date", "Unit availability"], selection_mode="multi")
+            message = st.text_area("Your question", max_chars=2000, height=90,
+                                   placeholder="For example: is a 3 BHK on a higher floor available?")
+        consent = st.checkbox(f"Share my name, mobile number and email with {builder} for this request.")
+        sent = st.form_submit_button("Request the visit" if mode == "visit" else "Send enquiry", type="primary")
+    if sent:
+        problems = []
+        if not name.strip():
+            problems.append("Add your name.")
+        if (issue := enquiries.phone_problem(phone)):
+            problems.append(issue)
+        if "@" not in email:
+            problems.append("Add an email address.")
+        if mode == "enquiry" and not (message.strip() or topics):
+            problems.append("Pick what you'd like, or type a question.")
+        if not consent:
+            problems.append(f"Tick the box so {builder} can contact you.")
+        if problems:
+            st.error(" ".join(problems))
+            return
+        text = message.strip()
+        if topics:
+            text = ("Interested in: " + ", ".join(topics) + ".\n" + text).strip()
+        try:
+            enquiries.submit(db, user, listing, mode, name=name, phone=phone, email=email, message=text,
+                             visit_date=visit_date, visit_slot=slot, visitors=int(people))
+        except SQLAlchemyError:
+            db.rollback()
+            st.error("Your request couldn't be sent just now. Try again in a moment.")
+            return
+        st.session_state[mode_key] = None
+        st.session_state[done_key] = (f"Visit requested for {visit_date:%a %d %b}, {slot.split(',')[0].lower()}. "
+                                      if mode == "visit" else "Enquiry sent. ") + \
+            f"{builder} will get back to you, and you'll see updates under the bell at the top."
+        st.rerun(scope="fragment")
+
+
+def render_my_requests(db, user: User) -> None:
+    items = enquiries.buyer_requests(db, user.id)
+    if not items:
+        return
+    st.markdown("#### Your enquiries and site visits")
+    for r in items[:12]:
+        flow = [step.status for step in enquiries.FLOWS[r.kind]]
+        reached = flow.index(r.status) + 1 if r.status in flow else len(flow)
+        when = f" · {enquiries.when_text(r)}" if r.kind == "visit" else ""
+        with st.container(border=True):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.markdown(f"**{r.project_name}** · {'Site visit' if r.kind == 'visit' else 'Enquiry'}{when}")
+                st.space("stretch")
+                st.badge(r.status, color="green" if r.status == "Booked" else "gray" if r.status == enquiries.CLOSED else "blue")
+            st.progress(reached / len(flow), text=f"{r.builder_name} · updated {enquiries.age_text(r.updated_at)}")
+
+
+def show_builder_enquiries(db, user: User) -> None:
+    try:
+        _, listings = load_catalog()
+    except Exception:
+        listings = pd.DataFrame(columns=["id", "project_name", "builder_name"])
+    render_builder_enquiries(db, user, listings, page_title)
+
+
+def show_builder_campaigns(db, user: User) -> None:
+    try:
+        _, listings = load_catalog()
+        photos = load_listing_photos()
+    except Exception:
+        st.error("Project data isn't available right now. Try again in a minute.", icon=":material/cloud_off:")
+        return
+    render_campaign_studio(db, user, listings, photos, page_title)
+
+
+@st.dialog("Project details", width="large", icon=":material/apartment:", on_dismiss="rerun")
+def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, city_label: str, user: User | None = None) -> None:
     def shown(value, fallback="Not provided"):
         return str(value) if value is not None and not (isinstance(value, float) and pd.isna(value)) and str(value).strip() else fallback
 
     st.markdown(f"### {html.escape(str(listing['project_name']))}")
     st.caption(f"{shown(listing.get('builder_name'), 'Builder not provided')} · {listing['Type']} · {listing['Locality']}, {city_label}")
     listing_id = int(listing["id"])
+    if user is not None and user.role == "buyer":
+        request_panel(db, user, listing, listing_id)
     tour_key = f"pd-tour-{listing_id}"
     sections = {"overview": ":material/info: Overview", "photos": ":material/photo_library: Photos",
                 "details": ":material/apartment: Project details", "area": ":material/insights: Area and legal"}
@@ -3323,7 +3441,7 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
                     st.session_state[f"pd-section-{listing_id}"] = "photos"
                     st.session_state[f"pd-tour-{listing_id}"] = False
                     st.session_state[f"pd-photo-start-{listing_id}"] = opened
-                    property_details_dialog(db, record, city_localities, city_label)
+                    property_details_dialog(db, record, city_localities, city_label, user)
                 if is_buyer:
                     saved = listing_id in favourite_ids
                     with st.container(key=f"fav-{'on' if saved else 'off'}-{listing_id}", width="content"):
@@ -3339,7 +3457,7 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
                         st.rerun()
                 with st.container(horizontal=True, gap="small", vertical_alignment="center", key=f"card-actions-{listing_id}"):
                     if st.button("View details", key=f"details-{chosen_city_slug}-{listing_id}", width="stretch"):
-                        property_details_dialog(db, record, city_localities, city_label)
+                        property_details_dialog(db, record, city_localities, city_label, user)
                     if is_buyer:
                         added = listing_id in tray
                         if st.button("Added" if added else "Compare", icon=":material/check:" if added else ":material/compare_arrows:",
@@ -3406,6 +3524,8 @@ def main():
         privacy_page = page(lambda: show_privacy(db, user), "Privacy", "privacy", ":material/shield_person:")
         if user.role == "builder":
             nav_pages = [
+                (page(lambda: show_builder_enquiries(db, user), "Enquiries", "builder-enquiries", ":material/inbox:"), "Enquiries"),
+                (page(lambda: show_builder_campaigns(db, user), "Campaigns", "builder-campaigns", ":material/campaign:"), "Campaigns"),
                 (page(lambda: show_builder_portfolio(db, user, city), "Portfolio", "portfolio-overview", ":material/monitoring:"), "Portfolio"),
                 (page(lambda: show_leads(db, user, city), "Buyer demand", "buyer-demand-leads", ":material/group:"), "Buyer demand"),
             ]
@@ -3448,8 +3568,11 @@ def main():
             st.session_state["show_landing"] = True
             st.rerun()
 
+        unread, notes = enquiries.notifications(db, user.id)
+        bell = {"unread": unread, "on_read": lambda: enquiries.mark_all_read(db, user.id),
+                "items": [(n.title, n.body, enquiries.age_text(n.created_at), n.read_at is None, n.page) for n in notes]}
         city = render_header(user, nav_pages, menu_pages, lambda: get_city_filter(db, user), sign_out,
-                             current_path=navigation.url_path, on_home=go_home)
+                             current_path=navigation.url_path, on_home=go_home, notifications=bell)
 
         if DATABASE_FALLBACK_NOTICE:
             st.warning(DATABASE_FALLBACK_NOTICE, icon=":material/cloud_off:")
