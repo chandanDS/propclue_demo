@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Runs as root on the VM, called by deploy-demo.sh. Safe to run again.
+set -euo pipefail
+cd /tmp/pcdemo
+trap 'rm -rf /tmp/pcdemo' EXIT
+
+APP=/opt/propclue-demo/app
+CONF=/etc/propclue-demo
+PORT=8601
+
+id propclue-demo >/dev/null 2>&1 || useradd --system --home-dir /var/lib/propclue-demo --shell /usr/sbin/nologin propclue-demo
+install -d -o root -g propclue-demo -m 750 "$CONF"
+
+echo ">> databases"
+if [ ! -s "$CONF/db-password" ]; then
+  umask 077; head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > "$CONF/db-password"; umask 022
+fi
+chmod 600 "$CONF/db-password"
+PASS="$(cat "$CONF/db-password")"
+psql_admin() { sudo -u postgres psql -v ON_ERROR_STOP=1 -q "$@"; }
+
+if psql_admin -Atc "SELECT 1 FROM pg_roles WHERE rolname='propclue_demo'" | grep -q 1; then
+  psql_admin -c "ALTER ROLE propclue_demo WITH LOGIN PASSWORD '$PASS'"
+else
+  psql_admin -c "CREATE ROLE propclue_demo WITH LOGIN PASSWORD '$PASS'"
+fi
+psql_admin -Atc "SELECT 1 FROM pg_database WHERE datname='propclue_demo_app'" | grep -q 1 \
+  || psql_admin -c "CREATE DATABASE propclue_demo_app OWNER propclue_demo"
+
+if [ "$(cat reload-seed)" = 1 ]; then
+  psql_admin -c "DROP DATABASE IF EXISTS propclue_demo_catalogue WITH (FORCE)"
+fi
+if ! psql_admin -Atc "SELECT 1 FROM pg_database WHERE datname='propclue_demo_catalogue'" | grep -q 1; then
+  echo "   loading the seed"
+  psql_admin -c "CREATE DATABASE propclue_demo_catalogue"
+  gunzip -c seed.sql.gz | psql_admin -d propclue_demo_catalogue >/dev/null
+fi
+# Read-only access to the catalogue copy, enforced by the server as well as the grants.
+psql_admin -d propclue_demo_catalogue <<'SQL'
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT CONNECT ON DATABASE propclue_demo_catalogue TO propclue_demo;
+GRANT USAGE ON SCHEMA public TO propclue_demo;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO propclue_demo;
+ALTER ROLE propclue_demo IN DATABASE propclue_demo_catalogue SET default_transaction_read_only = on;
+SQL
+psql_admin -d propclue_demo_catalogue -Atc "SELECT 'catalogue: ' || (SELECT count(*) FROM listings) || ' listings, ' || (SELECT count(*) FROM localities) || ' areas'"
+
+echo ">> settings"
+umask 027
+cat > "$CONF/app.env.new" <<ENV
+# Written by install-demo.sh, not by hand.
+PROPCLUE_SOURCE_DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_catalogue
+DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_app
+HOME=/var/lib/propclue-demo
+ENV
+umask 022
+chown root:propclue-demo "$CONF/app.env.new"; chmod 640 "$CONF/app.env.new"; mv "$CONF/app.env.new" "$CONF/app.env"
+
+echo ">> code $(cut -c1-7 commit)"
+rm -rf "$APP.new"; mkdir -p "$APP.new"
+tar -xzf app.tgz -C "$APP.new"
+rm -rf "$APP.new/seed" "$APP.new/.streamlit/secrets.toml"
+# Build as root. The service can run this environment, never change it.
+python3 -m venv "$APP.new/venv"
+"$APP.new/venv/bin/pip" install -q --no-cache-dir --disable-pip-version-check -r "$APP.new/requirements.txt"
+"$APP.new/venv/bin/python" -m compileall -q "$APP.new" >/dev/null || true
+chown -R root:propclue-demo "$APP.new"; chmod -R g-w,o-rwx "$APP.new"
+rm -rf "$APP.old"; [ -d "$APP" ] && mv "$APP" "$APP.old"
+mv "$APP.new" "$APP"
+sed -i "s#$APP.new/venv#$APP/venv#g" "$APP"/venv/bin/* "$APP/venv/pyvenv.cfg" 2>/dev/null || true
+install -d -m 755 /var/lib/propclue
+install -m 644 commit /var/lib/propclue/deployed-demo
+
+cat > /etc/systemd/system/propclue-demo.service <<UNIT
+[Unit]
+Description=PropClue Streamlit demo
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=propclue-demo
+Group=propclue-demo
+WorkingDirectory=$APP
+EnvironmentFile=$CONF/app.env
+StateDirectory=propclue-demo
+ExecStart=$APP/venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port $PORT --server.headless true --server.fileWatcherType none --browser.gatherUsageStats false --server.runOnSave false
+Restart=always
+RestartSec=5
+# The same sandbox as the PropClue API.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoExecPaths=/
+ExecPaths=/usr/bin $APP/venv /usr/lib /lib /lib64
+CPUQuota=80%
+MemoryMax=1500M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable propclue-demo >/dev/null 2>&1
+systemctl restart propclue-demo
+
+install -m 644 propclue-demo.nginx.conf /etc/nginx/sites-available/propclue-demo
+ln -sf /etc/nginx/sites-available/propclue-demo /etc/nginx/sites-enabled/propclue-demo
+if nginx -t 2>/dev/null; then
+  systemctl reload nginx
+else
+  # Never leave nginx unable to load: that would take every site on the VM down.
+  rm -f /etc/nginx/sites-enabled/propclue-demo; nginx -t; exit 1
+fi
+
+for i in $(seq 1 30); do curl -sf "http://127.0.0.1:$PORT/_stcore/health" >/dev/null && break; sleep 2; done
+echo "propclue-demo $(systemctl is-active propclue-demo), health $(curl -s http://127.0.0.1:$PORT/_stcore/health)"
