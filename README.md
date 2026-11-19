@@ -246,6 +246,9 @@ What the script sets up on the VM:
   on the VM, readable by root and the service only. They never go in git.
 - nginx serves the site on 443 with the propclue.com Cloudflare origin certificate. The
   firewall only admits Cloudflare's addresses.
+- The demo buyer and builder accounts get their own password, generated once and kept in
+  `/etc/propclue-demo/demo-password` on the VM. The demo admin account stays switched off
+  there (`PROPCLUE_DEMO_ACCOUNTS` lists the accounts to switch on).
 - Visitors see a short error message, never a traceback. Read the service log with
   `sudo journalctl -u propclue-demo` on the VM.
 

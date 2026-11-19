@@ -17,6 +17,12 @@ if [ ! -s "$CONF/db-password" ]; then
 fi
 chmod 600 "$CONF/db-password"
 PASS="$(cat "$CONF/db-password")"
+# Password for the seeded demo buyer and builder. Generated once, kept on the VM only.
+if [ ! -s "$CONF/demo-password" ]; then
+  umask 077; head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$CONF/demo-password"; umask 022
+fi
+chmod 600 "$CONF/demo-password"
+DEMO_PASS="$(cat "$CONF/demo-password")"
 psql_admin() { sudo -u postgres psql -v ON_ERROR_STOP=1 -q "$@"; }
 
 if psql_admin -Atc "SELECT 1 FROM pg_roles WHERE rolname='propclue_demo'" | grep -q 1; then
@@ -51,6 +57,8 @@ cat > "$CONF/app.env.new" <<ENV
 # Written by install-demo.sh, not by hand.
 PROPCLUE_SOURCE_DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_catalogue
 DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_app
+PROPCLUE_DEMO_PASSWORD=$DEMO_PASS
+PROPCLUE_DEMO_ACCOUNTS=demo.buyer@propclue.test,demo.builder@propclue.test
 HOME=/var/lib/propclue-demo
 ENV
 umask 022

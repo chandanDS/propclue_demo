@@ -115,7 +115,8 @@ def boot_database() -> bool:
             "This session is using temporary demo storage; changes may not persist."
         )
     with SessionLocal() as session:
-        auth.ensure_demo_credentials(session, auth_ui.setting("PROPCLUE_DEMO_PASSWORD"))
+        auth.ensure_demo_credentials(session, auth_ui.setting("PROPCLUE_DEMO_PASSWORD"),
+                                       auth_ui.setting("PROPCLUE_DEMO_ACCOUNTS"))
     return True
 
 

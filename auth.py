@@ -203,11 +203,18 @@ def complete_password_reset(db, token: str, new_password: str) -> User:
     return db.get(User, row.user_id)
 
 
-def ensure_demo_credentials(db, password: str) -> None:
-    """Give the seeded demo accounts a password from configuration, if one is set."""
+def ensure_demo_credentials(db, password: str, only: str = "") -> None:
+    """Give the seeded demo accounts a password from configuration, if one is set.
+
+    `only` is an optional comma-separated list of those emails, so a public deployment can
+    switch on the buyer and builder accounts without the admin one.
+    """
     if not password:
         return
+    wanted = {e.strip().casefold() for e in only.split(",") if e.strip()}
     for email in DEMO_ACCOUNT_EMAILS:
+        if wanted and email not in wanted:
+            continue
         user = db.scalar(select(User).where(User.email == email))
         if user and not db.get(UserCredential, user.id):
             db.add(UserCredential(user_id=user.id, password_hash=hash_password(password)))
