@@ -17,6 +17,7 @@ import plotly.graph_objects as go
 import pydeck as pdk
 import requests
 import streamlit as st
+import landing_design
 from sqlalchemy import select, func
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -807,125 +808,101 @@ def open_public_route(route: str, query: str = "") -> None:
 
 
 def render_public_hero() -> None:
-    st.html("""
-    <style>
-    .st-key-landing-hero{padding:3rem 2.3rem 2.2rem;border-radius:28px;border:1px solid #193b47;background:radial-gradient(ellipse at 50% 0,#0b363b,#0a1827 70%);color:#fff;box-shadow:0 14px 45px #0c213c12;margin:1rem 0 1.8rem}
-    .pc-landing-copy{text-align:center;max-width:950px;margin:auto}.pc-landing-eyebrow{display:inline-block;padding:.55rem .9rem;border:1px solid #19a58e80;border-radius:99px;color:#55ceba;font-size:.7rem;letter-spacing:.12em;font-weight:750}
-    .pc-landing-copy h1{font-size:clamp(2.1rem,4vw,3.8rem);line-height:1.08;letter-spacing:-.045em;color:#fff;margin:1.8rem 0 1rem;padding:0;font-weight:780}.pc-landing-copy h1 span{color:#1ab69c}
-    .pc-landing-copy p{font-size:1.02rem;color:#cbd9df;line-height:1.7;max-width:700px;margin:0 auto 1.7rem}
-    .st-key-landing-hero input{color:#102b43}.st-key-landing-hero button[kind="primary"]{background:#12a58f;border-color:#12a58f;border-radius:99px}
-    .st-key-landing-hero button[kind="secondary"]{color:#b6ded6;background:#ffffff08;border:1px solid #35636a;border-radius:99px}
-    .st-key-landing-hero p{color:#d7e7e9}
-    .pc-landing-section{text-align:center;margin:1.3rem 0 1rem}.pc-landing-section small{color:#0f8f7f;letter-spacing:.12em;font-weight:750}.pc-landing-section h2{font-size:1.9rem;letter-spacing:-.04em;color:#102b43}
-    .pc-dashboard-title span{color:#0d9488;font-size:.68rem;letter-spacing:.12em;font-weight:750}.pc-dashboard-title h1{font-size:2rem;letter-spacing:-.04em;margin:.4rem 0;padding:0;color:#0c213c}.pc-dashboard-title p{color:#6d8090;margin:0 0 1.5rem}
-    .pc-profile-avatar{display:flex;align-items:center;justify-content:center;margin:.6rem auto 1rem;width:58px;height:58px;border-radius:50%;background:#e5f5f0;color:#0f8f7f;font-weight:750;font-size:1.2rem}
-    .st-key-dashboard-profile{background:white;border-radius:20px}.st-key-dashboard-profile [role="radiogroup"]{gap:.8rem}
-    @media(max-width:640px){.st-key-landing-hero{padding:2rem 1rem}.pc-landing-copy h1{font-size:2.2rem}}
-    </style>
-    """)
     with st.container(key="landing-hero"):
-        st.html("<div class='pc-landing-copy'><div class='pc-landing-eyebrow'>LOCALITY INTELLIGENCE · PROPCLUE</div><h1>Find the <span>Best Locality</span><br>Before Buying a Property.</h1><p>Explore locality signals, compare areas and keep your favourite homes together. Start with the neighbourhood. Build your shortlist with context.</p></div>")
-        with st.form("landing-locality-search", border=False):
-            query_col, action_col = st.columns([4, 1], vertical_alignment="bottom")
-            query = query_col.text_input("Search city or locality", placeholder="Search a locality, e.g. Whitefield or JP Nagar", label_visibility="collapsed", key="landing-locality-query")
-            if action_col.form_submit_button("Analyse", type="primary", width="stretch"):
-                open_public_route("map-explorer", query)
-        with st.container(horizontal=True, horizontal_alignment="center", gap="small"):
+        st.html("<div class='pc-landing-copy'><div class='pc-landing-eyebrow'><span class='pc-pulse-dot'></span>LOCALITY INTELLIGENCE</div><h1>Find the <span>Best Locality</span><br>Before Buying a Property.</h1><p>Explore the neighbourhood. Compare what matters. Find a home that fits your life with property research that brings the bigger picture together.</p></div>")
+        with st.container(key="landing-searchbar"):
+            with st.form("landing-locality-search", border=False):
+                query_col, action_col = st.columns([4, 1], vertical_alignment="bottom")
+                query = query_col.text_input("Search city or locality", placeholder="Search a locality, e.g. Whitefield or JP Nagar", label_visibility="collapsed", key="landing-locality-query")
+                if action_col.form_submit_button("Analyse", type="primary", width="stretch"):
+                    open_public_route("map-explorer", query)
+        with st.container(key="landing-quick-links", horizontal=True, horizontal_alignment="center", gap="small"):
             for locality in ["Whitefield", "HSR Layout", "JP Nagar", "Electronic City"]:
                 if st.button(locality, key=f"landing-quick-{locality}"):
                     open_public_route("map-explorer", locality)
-        st.caption("Connected source records and clearly labelled demo insights. Prices, legal status, travel times and returns require independent verification.")
+        with st.container(key="landing-disclaimer"):
+            st.caption("Connected source records and clearly labelled demo insights. Verify prices, legal status and availability independently.")
 
 
 def render_landing_steps() -> None:
-    st.html("<div class='pc-landing-section'><small>THE INTELLIGENCE ADVANTAGE</small><h2>Make your next move with context.</h2></div>")
-    left, right = st.columns(2, gap="large")
-    with left.container(border=True):
-        st.markdown("#### A listing alone leaves questions")
-        st.write("How does the neighbourhood fit your day? What information is missing? Which homes deserve a closer look?")
-    with right.container(border=True):
-        st.markdown("#### Bring your research together")
-        st.write("Explore area scores, check source details, compare localities and save favourite properties before planning your next step.")
-    st.html("<div class='pc-landing-section'><small>HOW PROPCLUE WORKS</small><h2>Five steps. One clearer decision.</h2></div>")
-    with st.container(horizontal=True):
-        for number, title, body in [("01", "Choose a market", "Start where you want to live."), ("02", "Explore the map", "Understand the neighbourhood."), ("03", "Compare areas", "See the trade-offs side by side."), ("04", "Save favourites", "Keep your preferred homes close."), ("05", "Take the next step", "Review details and your requests.")]:
-            with st.container(border=True, width=210):
-                st.caption(number)
-                st.markdown(f"**{title}**")
-                st.caption(body)
+    landing_design.render_advantage_and_steps()
 
 
 def public_landing(db) -> None:
-    brand_col, spacer, login_col, signup_col = st.columns([1.2, 4.1, 1, 1.35], vertical_alignment="center")
-    with brand_col:
-        brand_lockup(compact=False)
-    with spacer, st.container(horizontal=True, horizontal_alignment="center"):
-        for label, route in [("Search Property", "market-overview"), ("Map Intelligence", "map-explorer"), ("Dashboard", "dashboard")]:
-            if st.button(label, key=f"public-nav-{route}", type="tertiary"):
-                open_public_route(route)
-    with login_col:
-        if st.button("Log in", key="public-login", width="stretch"):
-            st.session_state["show_auth"] = True
-            st.session_state["login-mode"] = "Sign in"
-            st.rerun()
-    with signup_col:
-        if st.button("Create account", key="public-signup", type="primary", width="stretch"):
-            st.session_state["show_auth"] = True
-            st.session_state["login-mode"] = "Create account"
-            st.rerun()
-    render_public_hero()
-    render_landing_steps()
-    st.markdown("### Property research, from locality to project")
-    st.caption("A live catalogue snapshot. Counts describe source records; they are not verified sales or confirmed available inventory.")
-    try:
-        localities, listings = load_catalog()
-        market_pairs = localities[["city_slug", "city"]].dropna().drop_duplicates().sort_values("city")
-        market_names = market_pairs["city_slug"].tolist()
-        market_labels = dict(zip(market_pairs["city_slug"], market_pairs["city"]))
-        if not market_names:
-            st.info("No published market snapshots are available from the live source yet.")
-        else:
-            default_market = st.session_state.get("landing-market-pulse", "bangalore")
-            if default_market not in market_names:
-                default_market = market_names[0]
-            selected_market = st.selectbox("Market", market_names, index=market_names.index(default_market),
-                format_func=lambda slug: str(market_labels.get(slug, slug.replace("-", " ").title())), key="landing-market-pulse")
-            market_listings = listings[listings["city_slug"] == selected_market].copy()
-            market_localities = localities[localities["city_slug"] == selected_market].copy()
-            units = pd.to_numeric(market_listings.get("units", pd.Series(dtype=float)), errors="coerce")
-            rera_count = int(market_listings["rera_number"].fillna("").astype(str).str.strip().ne("").sum()) if "rera_number" in market_listings else 0
-            kpi_data = [
-                ("Live projects", f"{len(market_listings):,}", "Published project catalogue records"),
-                ("Localities", f"{len(market_localities):,}", "Published locality records"),
-                ("Units stated", f"{int(units.sum()):,}" if units.notna().any() else "Not provided", "Catalogue unit counts; availability not verified"),
-                ("RERA references", f"{rera_count:,}", "Reference presence only; not verified"),
-            ]
-            kpi_cols = st.columns(4, gap="medium")
-            for col, (label, value, detail) in zip(kpi_cols, kpi_data):
-                with col.container(border=True):
-                    st.metric(label, value, help=detail, border=False)
-                    st.caption(detail)
-    except Exception as exc:
-        st.info("The connected market snapshot is temporarily unavailable. Sign in to view the catalogue when the database is reachable.")
-        st.caption(f"Connection detail: {type(exc).__name__}.")
+    with st.container(key="public-landing"):
+        landing_design.render_styles()
+        _public_landing_content(db)
+        landing_design.enable_motion()
 
-    st.markdown("### Start with a question")
+
+def _public_landing_content(db) -> None:
+    with st.container(key="landing-nav"):
+        brand_col, spacer, login_col, signup_col = st.columns([1.3, 4.1, 1, 1.35], vertical_alignment="center")
+        with brand_col:
+            landing_design.render_brand()
+        with spacer, st.container(key="public-links", horizontal=True, horizontal_alignment="center"):
+            for label, route in [("Search Property", "market-overview"), ("Map Intelligence", "map-explorer"), ("Dashboard", "dashboard")]:
+                if st.button(label, key=f"public-nav-{route}", type="tertiary"):
+                    open_public_route(route)
+        with login_col:
+            if st.button("Log in", key="public-login", width="stretch"):
+                st.session_state["show_auth"] = True
+                st.session_state["login-mode"] = "Sign in"
+                st.rerun()
+        with signup_col:
+            if st.button("Create account", key="public-signup", type="primary", width="stretch"):
+                st.session_state["show_auth"] = True
+                st.session_state["login-mode"] = "Create account"
+                st.rerun()
+    render_public_hero()
+    landing_design.render_preview()
+    render_landing_steps()
+    with st.container(key="landing-coverage"):
+        st.html(landing_design.section_heading("EXPLORE THE COVERAGE", "Property research, from locality to project."))
+        st.caption("A live catalogue snapshot. Counts describe source records, not verified sales or available inventory.")
+        try:
+            localities, listings = load_catalog()
+            market_pairs = localities[["city_slug", "city"]].dropna().drop_duplicates().sort_values("city")
+            market_names = market_pairs["city_slug"].tolist()
+            market_labels = dict(zip(market_pairs["city_slug"], market_pairs["city"]))
+            if not market_names:
+                st.info("No published market snapshots are available from the live source yet.")
+            else:
+                default_market = st.session_state.get("landing-market-pulse", "bangalore")
+                if default_market not in market_names:
+                    default_market = market_names[0]
+                with st.container(key="landing-market-control"):
+                    selected_market = st.selectbox("Market", market_names, index=market_names.index(default_market),
+                        format_func=lambda slug: str(market_labels.get(slug, slug.replace("-", " ").title())), key="landing-market-pulse")
+                market_listings = listings[listings["city_slug"] == selected_market].copy()
+                market_localities = localities[localities["city_slug"] == selected_market].copy()
+                units = pd.to_numeric(market_listings.get("units", pd.Series(dtype=float)), errors="coerce")
+                rera_count = int(market_listings["rera_number"].fillna("").astype(str).str.strip().ne("").sum()) if "rera_number" in market_listings else 0
+                landing_design.render_coverage([
+                    ("Live projects", len(market_listings), "Published project catalogue records"),
+                    ("Localities", len(market_localities), "Published locality records"),
+                    ("Units stated", int(units.sum()) if units.notna().any() else "Not provided", "Catalogue unit counts; availability not verified"),
+                    ("RERA references", rera_count, "Reference presence only; not verified"),
+                ])
+        except Exception as exc:
+            st.info("The connected market snapshot is temporarily unavailable. Sign in to view the catalogue when the database is reachable.")
+            st.caption(f"Connection detail: {type(exc).__name__}.")
+    landing_design.render_questions()
     features = [
         ("Explore the market", "See locality signals and catalogue coverage.", "market-overview", "Search Property"),
         ("Focus the map", "Search by locality or project and inspect the radius.", "map-explorer", "Map Intelligence"),
         ("Your research dashboard", "See favourites, saved areas and comparison history.", "dashboard", "Dashboard"),
     ]
-    feature_cols = st.columns(3, gap="medium")
-    for col, (title, body, route, button_label) in zip(feature_cols, features):
-        with col.container(border=True):
-            st.markdown(f"#### {title}")
-            st.caption(body)
-            if st.button(f"Open {button_label} →", key=f"landing-route-{route}", type="primary", width="stretch"):
-                st.session_state["post_login_route"] = route
-                st.session_state["show_auth"] = True
-                st.session_state["login-mode"] = "Sign in"
-                st.rerun()
-    st.caption("PropClue supports research through ownership and registration. Confirm legal, bank, price and inventory details with the issuing authority and project team.")
+    with st.container(key="landing-next-steps"):
+        feature_cols = st.columns(3, gap="medium")
+        for i, (col, (title, body, route, button_label)) in enumerate(zip(feature_cols, features)):
+            with col.container(key=f"landing-feature-{i}"):
+                st.markdown(f"#### {title}")
+                st.caption(body)
+                if st.button(f"Open {button_label} →", key=f"landing-route-{route}", type="primary", width="stretch"):
+                    open_public_route(route)
+    landing_design.render_footer()
+
 
 
 def login_screen(db):
