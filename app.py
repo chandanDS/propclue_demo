@@ -29,6 +29,12 @@ except Exception:
     pass
 
 import database as database_module
+if not all(hasattr(database_module, name) for name in ("ListingFavourite", "SavedArea", "AreaComparison")):
+    # A warm Streamlit worker may retain the old module after a source update.
+    # Refresh it before importing the new models; table creation runs below.
+    import importlib
+    database_module.engine.dispose()
+    importlib.reload(database_module)
 from database import (
     AIConversation, AIMessage, AuditLog, Builder, Campaign, ConsentRecord, DataSource,
     ChannelPartnerProfile, Event, Lead, LeadActivity, Locality, MarketObservation,
