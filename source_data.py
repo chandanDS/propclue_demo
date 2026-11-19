@@ -146,8 +146,54 @@ def load_builder_directory(city_slug: str) -> pd.DataFrame:
             return pd.DataFrame(columns=["rank", "builder_name", "founded_year", "segment", "notable_projects", "presence_note", "website", "data_confidence", "city_slug"])
 
 
+def _area_dna_from_postgres(slug: str, mongodb_id: str) -> tuple[bool, dict[str, Any] | None]:
+    """Read area_dna from PostgreSQL. Returns (table_exists, document)."""
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        exists = connection.execute(text("SELECT to_regclass('public.area_dna_documents') IS NOT NULL")).scalar()
+        if not exists:
+            return False, None
+        row = None
+        if mongodb_id:
+            row = connection.execute(text("SELECT doc FROM public.area_dna_documents WHERE mongo_id = :id"),
+                                     {"id": mongodb_id}).first()
+        if row is None:
+            row = connection.execute(text("SELECT doc FROM public.area_dna_documents WHERE slug = :slug LIMIT 1"),
+                                     {"slug": slug}).first()
+        return True, (dict(row[0]) if row else None)
+
+
+@st.cache_data(ttl=300)
+def load_area_highlights(slugs: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+    """A few headline figures per area, for map hover cards. One query for all areas."""
+    if not slugs:
+        return {}
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        if not connection.execute(text("SELECT to_regclass('public.area_dna_documents') IS NOT NULL")).scalar():
+            return {}
+        rows = connection.execute(text("""
+            SELECT slug,
+                   doc->'composite_scores'->>'overall' AS overall,
+                   doc->'composite_scores'->>'lifestyle' AS lifestyle,
+                   doc->'composite_scores'->>'connectivity' AS connectivity,
+                   doc->'real_estate'->>'avg_sale_psf_apartment' AS price_psf,
+                   doc->'real_estate'->>'price_trend_pct_6m' AS trend_6m,
+                   doc->'social_signals'->>'safety_score' AS safety
+            FROM public.area_dna_documents WHERE slug = ANY(:slugs)
+        """), {"slugs": list(slugs)}).mappings().all()
+    return {row["slug"]: dict(row) for row in rows}
+
+
 @st.cache_data(ttl=120)
 def load_area_dna(slug: str, mongodb_id: str = "") -> dict[str, Any] | None:
+    # Prefer the PostgreSQL copy (deploy/scripts/load_area_dna_to_postgres.py). MongoDB is the fallback.
+    try:
+        has_table, document = _area_dna_from_postgres(slug, mongodb_id)
+        if has_table:
+            return document
+    except Exception:
+        pass
     uri = _secret_or_env("PROPCLUE_SOURCE_MONGODB_URI", "mongodb://localhost:27017/propcluev1")
     client = _mongo_client(uri)
     client.admin.command("ping")

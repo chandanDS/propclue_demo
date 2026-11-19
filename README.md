@@ -34,9 +34,13 @@ PROPCLUE_SOURCE_MONGODB_URI = "mongodb+srv://USER:PASSWORD@HOST/propcluev1"
 
 For a self-hosted deployment that runs the app and both source databases together, see [deploy/README.md](deploy/README.md). It keeps database ports on loopback, separates demo workflow records from the read-only PropClue source, and includes local-only backup/restore steps.
 
-### Demo personas
+### Accounts
 
-The start screen has **Sign in** and **Create account** modes for Buyer, Builder, and Channel partner personas. Enter any username/email and password; passwords are not checked or stored. Signup creates the demo account immediately, including the selected builder workspace for builder and channel partner personas. This intentionally open mode is only for the app's synthetic data and is not suitable for real customer information.
+People sign up with their name, email and a password, and choose Buyer, Builder or Channel partner. Builders and partners also pick their builder company. Passwords are hashed with bcrypt, the scheme the earlier PropClue backend used. After sign-up, a short step asks for the buyer's market and an opt-in (unticked by default) for activity tracking. Admin accounts cannot be created from the sign-up screen.
+
+Forgot password creates a single-use link that expires after 30 minutes. Email is not connected yet, so the link is written to the server log. Set `PROPCLUE_SHOW_RESET_LINKS = "1"` to also show it on screen for local testing.
+
+The seeded accounts `demo.buyer@propclue.test`, `demo.builder@propclue.test` and `demo.admin@propclue.test` can sign in only when `PROPCLUE_DEMO_PASSWORD` is set in `.streamlit/secrets.toml` or the environment. Keep that file out of Git.
 
 ### Persistence
 
@@ -49,14 +53,15 @@ DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST:5432/propclue"
 
 ## What works in this demo
 
-- Buyer, Builder, and Channel partner demo sign-in/signup on local and hosted deployments. Buyer navigation has three focused pages: **Search Property**, **Map Intelligence**, and **Compare & save**. Buyer enquiries and visits are grouped inside Compare & save.
+- Email and password sign-up and sign-in for Buyer, Builder, and Channel partner accounts, with password reset. Signed-in pages share one header fixed to the top, with the account menu at the top right. Buyers get three pages: **Map** (filters and an area checklist in the sidebar, hover cards on the map), **Search** (catalogue filters, recent searches and an Ask AI panel) and **Compare** (up to three areas, colour-coded). Profile and Privacy sit in the account menu.
+- Area research data (area_dna) can live in PostgreSQL instead of MongoDB. Load it with `deploy/scripts/load_area_dna_to_postgres.py`. The app reads PostgreSQL first and falls back to MongoDB.
 - The public landing page shows four compact connected-catalogue cards for projects, localities, stated units, and RERA-reference presence, plus three sign-in gated links into the buyer workspace.
 - The selected live project detail includes an explainable, partial **Builder evidence score** using observed completed catalogue records, RERA-reference coverage, and a verified city-directory rank where available. It reports evidence coverage and does not infer lifetime project count or completed square footage. If `GOOGLE_PLACES_API_KEY` is configured, users can make an explicit one-time Google Places request; exact-name average rating can contribute to that view's score. Google data is not cached or persisted. Google API usage may be billable; public Terms of Use and a Privacy Policy are required before public use.
 - Buyer enquiry form creates a project-scoped builder lead with a request ID, buyer-visible status, preferred follow-up channel, optional per-enquiry contact-email sharing, document requests, site-visit preference, and a 24-hour response target. The builder sees the routed request, can assign an owner, set follow-up deadlines, record contact attempts, schedule or complete visits, and mark booked or closed-lost outcomes. Both sides see the activity timeline.
 - Builder lead outcome metrics separate buyer-submitted workflow requests from seeded sample leads. Response time, visits, bookings, and closed-lost counts use only workflow requests. Campaign delivery receipts remain explicitly unconnected.
 - Builder inventory workspace separates Available, Reserved, and Sold sample units. Every row shows source, update time, and verification status; buyers see the same unit-level demo register on the project profile.
 - Project evidence register shows source, source reference, check time, and verification status for RERA, title/EC, Khata, tax, technical/occupancy, bank approval, and price. All current rows are `Not connected` and `Unverified` until an authorized provider is integrated.
-- Demo sign-in is intentionally open on hosted and local deployments. Passwords are ignored. This mode is for synthetic demonstration only and does not provide identity verification or production access controls.
+- Sign-in checks passwords, but there is no email verification, sign-in persistence across browser refreshes, or production access control review yet. Use synthetic data only.
 - First-time users can immediately create a Buyer, Builder, or Channel partner demo account. Builders and partners select a demo builder workspace at signup; no admin review is required.
 - Channel partner workspace supports consent-confirmed referrals into the assigned builder's project pipeline. Buyers can later sign in with the referred email to track the request. Partner referrals appear in the builder's lead queue with partner attribution and activity history.
 - Live database view with active listings and published localities from PostgreSQL plus a matching locality intelligence document from MongoDB. Remaining demo market and builder workflow modules are marked as demo data.
@@ -145,7 +150,7 @@ erDiagram
 
 ## Deploy to Streamlit Community Cloud
 
-Community Cloud deploys from a GitHub repository. Create or select a private repository for this demo, push this folder, connect GitHub to Community Cloud, then choose `app.py` as the entry point. Add `DATABASE_URL` under the app's Secrets settings if you want persistent cloud writes. Keep `.streamlit/secrets.toml`, database credentials, and other secrets out of Git. Signup and sign-in use demo personas with no password verification. Use only synthetic data; do not add real buyer contact or financial information.
+Community Cloud deploys from a GitHub repository. Create or select a private repository for this demo, push this folder, connect GitHub to Community Cloud, then choose `app.py` as the entry point. Add `DATABASE_URL` under the app's Secrets settings if you want persistent cloud writes. Keep `.streamlit/secrets.toml`, database credentials, and other secrets out of Git. Set `PROPCLUE_DEMO_PASSWORD` there too if the seeded demo accounts should be able to sign in. Use only synthetic data; do not add real buyer contact or financial information.
 
 ### Optional Twilio test delivery
 
