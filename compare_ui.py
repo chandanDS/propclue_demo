@@ -7,7 +7,9 @@ for a buyer in colour.
 """
 from __future__ import annotations
 
+import difflib
 import html
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -160,10 +162,10 @@ SECTIONS: list[tuple[str, list[Row]]] = [
 ]
 
 
-def compare_rows(areas: list[dict]) -> list[tuple[str, list[dict]]]:
+def compare_rows(areas: list[dict], sections_spec: list[tuple[str, list[Row]]] | None = None) -> list[tuple[str, list[dict]]]:
     """Return each section's rows as {label, hint, cells: [{text, mark}]}, mark in best/worst/None."""
     sections = []
-    for title, rows in SECTIONS:
+    for title, rows in sections_spec or SECTIONS:
         built = []
         for row in rows:
             raw = [row.read(area) for area in areas]
@@ -236,18 +238,21 @@ COMPARE_CSS = """
 """
 
 
-def compare_table_html(areas: list[dict]) -> str:
+def compare_table_html(areas: list[dict], sections_spec: list[tuple[str, list[Row]]] | None = None, slots: int = MAX_AREAS,
+                       subtitle: Callable[[dict], str] | None = None, icon: str = "📍", noun: str = "area") -> str:
+    subtitle = subtitle or (lambda area: source_label(area["doc"]))
+    slots = max(slots, len(areas))
     head = ["<th><span>Comparison matrix</span></th>"]
-    for index in range(MAX_AREAS):
+    for index in range(slots):
         if index < len(areas):
             area = areas[index]
-            head.append(f"<th><div class='pc-area-pin'>📍</div><div class='pc-area-name'>{html.escape(area['name'])}</div>"
-                        f"<div class='pc-area-source'>{html.escape(source_label(area['doc']))}</div></th>")
+            head.append(f"<th><div class='pc-area-pin'>{icon}</div><div class='pc-area-name'>{html.escape(area['name'])}</div>"
+                        f"<div class='pc-area-source'>{html.escape(subtitle(area))}</div></th>")
         else:
-            head.append("<th class='pc-area-empty'><div class='pc-area-pin'>+</div><div class='pc-area-name'>Add area</div></th>")
+            head.append(f"<th class='pc-area-empty'><div class='pc-area-pin'>+</div><div class='pc-area-name'>Add {noun}</div></th>")
     body = []
-    columns = MAX_AREAS + 1
-    for title, rows in compare_rows(areas):
+    columns = slots + 1
+    for title, rows in compare_rows(areas, sections_spec):
         body.append(f"<tr class='pc-section'><td colspan='{columns}'>{html.escape(title)}</td></tr>")
         for row in rows:
             hint = f"<span class='pc-row-hint'>{html.escape(row['hint'])}</span>" if row["hint"] else ""
@@ -255,12 +260,12 @@ def compare_table_html(areas: list[dict]) -> str:
             for cell in row["cells"]:
                 classes = " ".join(filter(None, ["pc-cell", cell["mark"], "missing" if cell["missing"] else None]))
                 cells.append(f"<td><span class='{classes}'>{html.escape(cell['text'])}</span></td>")
-            cells += ["<td></td>"] * (MAX_AREAS - len(row["cells"]))
+            cells += ["<td></td>"] * (slots - len(row["cells"]))
             body.append("<tr>" + "".join(cells) + "</tr>")
     return (COMPARE_CSS + "<div class='pc-compare-wrap'><table class='pc-compare'><thead><tr>" + "".join(head)
             + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>"
             + "<div class='pc-compare-legend'><span><i style='background:#e7f7f0;border:1px solid #1D9E75'></i>Better for a buyer</span>"
-            + "<span><i style='background:#fdf1ef;border:1px solid #e8a49c'></i>Weakest of the areas</span>"
+            + f"<span><i style='background:#fdf1ef;border:1px solid #e8a49c'></i>Weakest of the {noun}s</span>"
             + "<span>Grey means the value isn't available.</span></div>")
 
 
@@ -311,3 +316,153 @@ def render_compare(localities: pd.DataFrame, listings: pd.DataFrame, load_doc: C
     st.caption("Most area figures are AI-generated estimates from PropClue's research data. "
                "Check prices, approvals and risks with official sources before you decide.")
 
+
+
+# ---------- Projects ----------
+MAX_PROJECTS = 4
+MONTH_INDEX = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+
+
+def _possession_rank(value: Any) -> float | None:
+    """Sooner is better: 'Delivered' ranks first, then by year and month."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().casefold()
+    if text in {"delivered", "ready", "ready to move"}:
+        return 0.0
+    parts = text.split()
+    try:
+        year = int(parts[-1])
+    except (ValueError, IndexError):
+        return None
+    month = MONTH_INDEX.get(parts[0][:3], 6) if len(parts) > 1 else 6
+    return float(year * 12 + month)
+
+
+def _rupees(value: Any) -> str:
+    number = _number(value)
+    if number is None:
+        return ""
+    return f"₹{number / 1e7:.2f} Cr" if number >= 1e7 else f"₹{number / 1e5:.1f} L"
+
+
+def _detail(project: dict, key: str) -> Any:
+    return (project.get("details") or {}).get(key)
+
+
+def _first_number(value: Any) -> float | None:
+    if value is None:
+        return None
+    digits = "".join(ch for ch in str(value).split(" to ")[0] if ch.isdigit() or ch == ".")
+    return _number(digits) if digits else None
+
+
+PROJECT_SECTIONS: list[tuple[str, list[Row]]] = [
+    ("Price", [
+        Row("Starting price", lambda p: p.get("price_min"), _rupees, "low", hint="Lower is better value"),
+        Row("Top price", lambda p: p.get("price_max"), _rupees),
+        Row("Price per sq ft", lambda p: _detail(p, "price_per_sqft"), _text, "low", rank=_first_number),
+    ]),
+    ("The project", [
+        Row("Builder", lambda p: p.get("builder"), _text),
+        Row("Stage", lambda p: p.get("status"), _text),
+        Row("Possession", lambda p: p.get("possession"), _text, "low", rank=_possession_rank, hint="Sooner is better"),
+        Row("Configurations", lambda p: _detail(p, "configurations"), _text),
+        Row("Carpet area (sq ft)", lambda p: _detail(p, "carpet_area_sqft") or _detail(p, "plot_sizes_sqft"), _text),
+        Row("Units", lambda p: p.get("units"), _count),
+        Row("Towers", lambda p: _detail(p, "towers"), _count),
+        Row("Floors", lambda p: _detail(p, "floors"), _text),
+        Row("Land (acres)", lambda p: _detail(p, "total_land_acres"), lambda v: f"{_number(v):.1f}" if _number(v) is not None else "", "high"),
+        Row("Open space", lambda p: _detail(p, "open_space"), _text, "high", rank=_first_number),
+    ]),
+    ("Living costs and loans", [
+        Row("Maintenance per sq ft", lambda p: _detail(p, "maintenance_per_sqft"), _text, "low", rank=_first_number),
+        Row("Banks offering loans", lambda p: len(_detail(p, "approved_banks") or []) or None, _count, "high"),
+        Row("Amenities", lambda p: len(_detail(p, "amenities") or []) or None, _count, "high"),
+    ]),
+    ("Checks", [
+        Row("RERA registration", lambda p: p.get("rera_state"), _text, "high",
+            rank=lambda v: {"Registered": 2.0, "Sample number": 1.0, "Not provided": 0.0}.get(v)),
+    ]),
+    ("The area", [
+        Row("Area score, out of 10", lambda p: p.get("area_overall"), _score, "high"),
+        Row("Lifestyle", lambda p: p.get("area_lifestyle"), _score, "high"),
+        Row("Connectivity", lambda p: p.get("area_connectivity"), _score, "high"),
+        Row("Safety", lambda p: p.get("area_safety"), _score, "high"),
+    ]),
+]
+
+
+def project_record(row: dict, area_names: dict[str, str], highlights: dict[str, dict]) -> dict:
+    details = row.get("demo_details")
+    if isinstance(details, str):
+        try:
+            details = json.loads(details)
+        except ValueError:
+            details = None
+    demo = set(row.get("demo_fields") or [])
+    rera = str(row.get("rera_number") or "").strip()
+    slug = str(row.get("locality_match_slug") or "")
+    area = highlights.get(slug, {})
+    status = str(row.get("construction_status") or "").replace("_", " ").capitalize() or None
+    possession = row.get("possession_date")
+    return {
+        "name": str(row["project_name"]), "area": area_names.get(slug) or str(row.get("locality_slug") or "").replace("-", " ").title(),
+        "builder": row.get("builder_name"), "status": status,
+        "possession": possession if isinstance(possession, str) and possession.strip() else None,
+        "price_min": row.get("price_min"), "price_max": row.get("price_max"), "units": row.get("units"),
+        "details": details if isinstance(details, dict) else {},
+        "rera_state": "Not provided" if not rera else ("Sample number" if "rera_number" in demo else "Registered"),
+        "area_overall": area.get("overall"), "area_lifestyle": area.get("lifestyle"),
+        "area_connectivity": area.get("connectivity"), "area_safety": area.get("safety"),
+        "has_sample": bool(demo) or bool(details),
+    }
+
+
+def render_project_compare(listings: pd.DataFrame, localities: pd.DataFrame, highlights_loader: Callable,
+                           tray_key: str, on_change: Callable[[], None] | None = None) -> None:
+    names = {int(r.id): str(r.project_name) for r in listings.itertuples(index=False)}
+    widget_key = f"{tray_key}-picker"
+    tray = [pid for pid in st.session_state.get(tray_key, []) if pid in names][:MAX_PROJECTS]
+    if st.session_state.get(widget_key) != tray:
+        st.session_state[widget_key] = tray
+
+    def sync() -> None:
+        st.session_state[tray_key] = list(st.session_state.get(widget_key, []))
+        if on_change:
+            on_change()
+
+    selected = st.multiselect("Projects to compare", sorted(names, key=lambda pid: names[pid].casefold()), key=widget_key,
+                              max_selections=MAX_PROJECTS, format_func=names.get, on_change=sync,
+                              placeholder="Add a project, or use Compare on a project card in Search", label_visibility="collapsed")
+    if not selected:
+        with st.container(border=True):
+            st.html("<div style='text-align:center;padding:2.2rem 1rem 1.2rem'><div style='font-size:2rem'>🏢</div>"
+                    "<h3 style='margin:.6rem 0 .3rem;font-weight:900;letter-spacing:-.02em;color:#111827'>No projects to compare yet</h3>"
+                    "<p style='color:#6b7280;max-width:460px;margin:0 auto'>Pick up to four projects above, or tap Compare on any "
+                    "project card in Search. They'll show up here side by side.</p></div>")
+        return
+    area_names = dict(zip(localities["slug"].astype(str), localities["name"].astype(str)))
+    rows = listings[listings["id"].astype(int).isin(selected)].to_dict("records")
+    rows.sort(key=lambda r: selected.index(int(r["id"])))
+    by_name = {name.casefold(): slug for slug, name in area_names.items()}
+    for row in rows:  # Not linked to an area: try a contained or close area name, as the details dialog does.
+        if row.get("locality_match_slug") and str(row["locality_match_slug"]) in area_names:
+            continue
+        wanted = str(row.get("locality_slug") or "").replace("-", " ").casefold().strip()
+        if not wanted:
+            continue
+        contained = sorted((n for n in by_name if len(n) > 3 and n in wanted), key=len, reverse=True)
+        close = contained[:1] or difflib.get_close_matches(wanted, list(by_name), n=1, cutoff=0.75)
+        if close:
+            row["locality_match_slug"] = by_name[close[0]]
+    slugs = tuple(sorted({str(r.get("locality_match_slug")) for r in rows if r.get("locality_match_slug")}))
+    try:
+        highlights = highlights_loader(slugs) if slugs else {}
+    except Exception:
+        highlights = {}
+    projects = [project_record(r, area_names, highlights) for r in rows]
+    st.html(compare_table_html(projects, PROJECT_SECTIONS, slots=max(2, len(projects)),
+                               subtitle=lambda p: p["area"] or "Area not linked", icon="🏢", noun="project"))
+    if any(p["has_sample"] for p in projects):
+        st.caption("Some values are sample data for this demo, marked in each project's details. Check figures with the builder and RERA.")

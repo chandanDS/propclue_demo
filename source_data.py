@@ -192,6 +192,24 @@ def load_cover_images() -> dict[int, str]:
 
 
 @st.cache_data(ttl=300)
+def load_listing_photos() -> dict[int, list[str]]:
+    """Every photo per listing, cover first. Empty if the table is missing."""
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        if not connection.execute(text("SELECT to_regclass('public.listing_images') IS NOT NULL")).scalar():
+            return {}
+        rows = connection.execute(text("""
+            SELECT listing_id, image_url FROM public.listing_images WHERE coalesce(image_url, '') <> ''
+            ORDER BY listing_id, is_cover DESC, sort_order, id
+        """)).all()
+    base = _secret_or_env("PROPCLUE_MEDIA_BASE_URL", "").rstrip("/")
+    photos: dict[int, list[str]] = {}
+    for r in rows:
+        photos.setdefault(int(r.listing_id), []).append(r.image_url.replace(LEGACY_MEDIA_BASE, base) if base else r.image_url)
+    return photos
+
+
+@st.cache_data(ttl=300)
 def load_area_highlights(slugs: tuple[str, ...]) -> dict[str, dict[str, Any]]:
     """A few headline figures per area, for map hover cards. One query for all areas."""
     if not slugs:

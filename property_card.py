@@ -12,13 +12,16 @@ import hashlib
 import html
 import json
 
-PALETTES = [  # (sky top, sky bottom, building, building shade, window): muted, similar brightness
-    ("#5b7083", "#c9d6df", "#f4f6f8", "#dde4ea", "#5b7083"),   # slate
-    ("#6b7f73", "#d3ddd5", "#f5f7f5", "#e0e7e1", "#6b7f73"),   # sage
-    ("#8a7a66", "#e3dacd", "#faf7f2", "#ece4d8", "#8a7a66"),   # sand
-    ("#6e6a78", "#d8d5df", "#f6f5f8", "#e4e2ea", "#6e6a78"),   # dusk
-    ("#55707a", "#cddbe0", "#f3f7f8", "#dbe6e9", "#55707a"),   # harbour
+PALETTES = [  # (sky top, sky bottom, building, building shade, window): colourful but soft
+    ("#2f7f7a", "#a8dcd4", "#f7fbfa", "#d6eeea", "#2f7f7a"),   # teal
+    ("#4a5aa8", "#b9c3ee", "#f7f8fd", "#dde2f7", "#4a5aa8"),   # indigo
+    ("#a8743a", "#efd3a8", "#fffaf2", "#f3e2c6", "#a8743a"),   # amber
+    ("#2f6f9f", "#a9cfe8", "#f6fafd", "#d5e7f3", "#2f6f9f"),   # sky
+    ("#7a5a9a", "#d5c6e6", "#faf7fd", "#e7ddf1", "#7a5a9a"),   # lavender
+    ("#4f7d5a", "#bcd9c2", "#f6fbf7", "#dbebdf", "#4f7d5a"),   # green
 ]
+STATUS_COLOURS = {"New launch": ("#047857", "#ecfdf5"), "Under construction": ("#1d4ed8", "#eff6ff"),
+                  "Ready to move": ("#a16207", "#fefce8"), "Completed": ("#6d28d9", "#f5f3ff")}
 
 
 def _seed(listing_id: int, salt: str) -> float:
@@ -65,6 +68,13 @@ def _img(svg: str, cls: str, size: str = "") -> str:
     return f"<img class='{cls}' src='data:image/svg+xml;base64,{data}' alt=''{size}>"
 
 
+def status_style(status: str) -> dict | None:
+    if not status or status == "Not provided":
+        return None
+    fg, bg = STATUS_COLOURS.get(status, ("#334155", "#f1f5f9"))
+    return {"text": status, "fg": fg, "bg": bg}
+
+
 def _details(record: dict) -> dict:
     details = record.get("demo_details")
     if isinstance(details, str):
@@ -75,41 +85,42 @@ def _details(record: dict) -> dict:
     return details if isinstance(details, dict) else {}
 
 
-def card_html(record: dict, photo_url: str | None = None) -> str:
+def card_html(record: dict, photo_url: str | None = None, media: bool = True) -> str:
     listing_id = int(record["id"])
     kind = str(record.get("project_type") or "apartment").casefold()
     details = _details(record)
     status = record["Construction status"]
-    status_tag = f"<span class='pc-c-status'>{html.escape(status)}</span>" if status != "Not provided" else ""
+    fg, bg = STATUS_COLOURS.get(status, ("#334155", "#f1f5f9"))
+    status_tag = (f"<span class='pc-c-status' style='color:{fg};background:{bg}'><i style='background:{fg}'></i>{html.escape(status)}</span>"
+                  if status != "Not provided" else "")
     rera = record["RERA"] != "Not provided" and "rera_number" not in (record.get("demo_fields") or [])
-    rera_tag = "<span class='pc-c-rera'>RERA</span>" if rera else ""
+    rera_tag = "<span class='pc-chip pc-chip-rera'>✓ RERA registered</span>" if rera else ""
 
-    specs = []
+    chips = []
     configs = details.get("configurations")
     if configs:
-        specs.append(f"{', '.join(c.split()[0] for c in configs)} BHK")
+        chips.append(("pc-chip-config", f"{', '.join(c.split()[0] for c in configs)} BHK"))
     elif record["Type"] != "Not provided":
-        specs.append(record["Type"])
+        chips.append(("pc-chip-type", record["Type"]))
     area = details.get("carpet_area_sqft") or details.get("plot_sizes_sqft") or details.get("office_sizes_sqft")
     if area:
-        specs.append(f"{area} sq ft")
+        chips.append(("pc-chip-area", f"{area} sq ft"))
     possession = record.get("possession_date")
     if possession and str(possession).strip() and str(possession) != "nan":
-        specs.append("Ready to move" if possession == "Delivered" else f"Possession {possession}")
-    spec_html = "<span class='pc-dot'>·</span>".join(f"<span>{html.escape(s)}</span>" for s in specs)
-
+        chips.append(("pc-chip-date", "Ready to move" if possession == "Delivered" else f"Possession {possession}"))
+    chip_html = "".join(f"<span class='pc-chip {cls}'>{html.escape(text)}</span>" for cls, text in chips) + rera_tag
     art = _img(skyline_svg(listing_id, kind), "pc-c-art")
     art_url = art.split("src='", 1)[1].split("'", 1)[0]
     photo = (f"<img class='pc-c-photo' src='{html.escape(photo_url, quote=True)}' alt='' loading='lazy' referrerpolicy='no-referrer'>"
              if photo_url and photo_url.startswith("https://") else "")
     price = record["Price range"]
-    return (f"<div class='pc-c-media' style=\"--pc-art:url('{art_url}')\">{art}{photo}{status_tag}</div>"
-            f"<div class='pc-c-body'>"
+    media_html = f"<div class='pc-c-media' style=\"--pc-art:url('{art_url}')\">{art}{photo}{status_tag}</div>" if media else ""
+    return (media_html + f"<div class='pc-c-body'>"
             f"<div class='pc-c-price{' muted' if price == 'Price on request' else ''}'>{html.escape(price)}</div>"
-            f"<div class='pc-c-name'>{html.escape(str(record['project_name']))}{rera_tag}</div>"
+            f"<div class='pc-c-name'>{html.escape(str(record['project_name']))}</div>"
             f"<div class='pc-c-meta'>{html.escape(str(record['builder_name'] or 'Builder not provided'))}"
             f" · {html.escape(str(record['Locality']))}</div>"
-            f"<div class='pc-c-specs'>{spec_html}</div></div>")
+            f"<div class='pc-c-chips'>{chip_html}</div></div>")
 
 
 CARD_CSS = """
@@ -121,16 +132,19 @@ CARD_CSS = """
 .pc-c-media .pc-c-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;color:transparent;font-size:0}
 /* Chrome draws ::before only on an image that failed to load; cover its broken-image icon. */
 .pc-c-media .pc-c-photo::before{content:"";position:absolute;inset:0;background:var(--pc-art) center/cover no-repeat}
-.pc-c-status{position:absolute;left:10px;bottom:10px;font-size:11px;font-weight:600;color:#1f2937;background:rgba(255,255,255,.94);
-  padding:.2rem .55rem;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.pc-c-status{position:absolute;left:10px;bottom:10px;display:inline-flex;align-items:center;gap:.35rem;font-size:11px;font-weight:700;
+  padding:.22rem .55rem;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.10)}
+.pc-c-status i{width:6px;height:6px;border-radius:50%}
 .pc-c-body{padding:.6rem 1rem 0}
 .pc-c-price{font-size:1.15rem;font-weight:800;letter-spacing:-.015em;color:#0c213c}
 .pc-c-price.muted{font-size:.95rem;font-weight:600;color:#6b7280}
 .pc-c-name{display:flex;align-items:center;gap:.45rem;font-size:.95rem;font-weight:600;color:#1f2937;margin-top:.15rem;line-height:1.35}
-.pc-c-rera{flex-shrink:0;font-size:9.5px;font-weight:700;letter-spacing:.06em;color:#0f7a5c;border:1px solid #9fd8c6;border-radius:4px;padding:0 .3rem;line-height:1.5}
 .pc-c-meta{font-size:12.5px;color:#6b7280;margin-top:.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pc-c-specs{display:flex;flex-wrap:wrap;align-items:center;gap:.1rem .4rem;font-size:12.5px;color:#374151;margin-top:.55rem;padding-top:.55rem;border-top:1px solid #f0f2f4}
-.pc-dot{color:#c4cad0}
+.pc-c-chips{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.55rem;padding-top:.55rem;border-top:1px solid #f0f2f4}
+.pc-chip{font-size:11.5px;font-weight:600;padding:.18rem .5rem;border-radius:6px;white-space:nowrap}
+.pc-chip-config{background:#eef2ff;color:#4338ca}.pc-chip-type{background:#f1f5f9;color:#334155}
+.pc-chip-area{background:#f0f9ff;color:#0369a1}.pc-chip-date{background:#fff7ed;color:#c2410c}
+.pc-chip-rera{background:#ecfdf5;color:#047857;font-weight:700}
 [class*="st-key-catalog-card-"] [class*="st-key-fav-"]{position:absolute;top:10px;right:10px;z-index:3}
 [class*="st-key-catalog-card-"] [class*="st-key-fav-"] button{width:32px;height:32px;min-height:32px;padding:0;border-radius:50%;
   background:rgba(255,255,255,.95)!important;border:0;box-shadow:0 1px 6px rgba(12,33,60,.16)}

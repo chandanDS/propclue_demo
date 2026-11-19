@@ -70,15 +70,16 @@ import auth  # Registers the credential tables before boot_database() runs creat
 import auth_ui
 from search_history import recent_searches, record_search
 from shell import apply_base_css, page_title, render_header
-from compare_ui import render_compare
+from compare_ui import render_compare, render_project_compare
 from workarea_map import render_map_page
 from floorplan3d import render_floorplan
-from property_card import CARD_CSS, card_html
+from property_card import CARD_CSS, card_html, status_style
+from gallery import REPRESENTATIVE_NOTE, photo_carousel, photo_strip, project_photos
 from buyer_features import set_listing_favourite
 from buyer_workspace import render_dashboard, render_area_comparison
 from property_comparison import render_property_comparison
 from builder_workflow import campaign_audience
-from source_data import load_area_dna, load_area_highlights, load_catalog, load_cover_images
+from source_data import load_area_dna, load_area_highlights, load_catalog, load_listing_photos
 try:
     from source_data import load_builder_directory
 except ImportError:
@@ -2519,7 +2520,7 @@ def show_buyer_dashboard(db, user: User, city: str):
 
 
 def show_compare(db, user: User, city: str):
-    page_title("Compare areas", "Pick up to three areas to see them side by side.")
+    page_title("Compare")
     market_slug = st.session_state.get("market_slug", "")
     try:
         all_localities, all_listings = load_catalog()
@@ -2532,6 +2533,34 @@ def show_compare(db, user: User, city: str):
     if localities.empty:
         st.info("This city has no published areas yet. Choose another city at the top.")
         return
+
+    tray_key = f"catalog-tray-{market_slug}"
+    mode_key = "compare-mode"
+    if mode_key not in st.session_state:
+        st.session_state[mode_key] = "Projects" if st.session_state.get(tray_key) else "Areas"
+    with st.container(key="pd-tabs-row"):
+        mode = st.segmented_control("Compare", ["Projects", "Areas"], key=mode_key, required=True,
+                                    format_func=lambda m: {"Projects": ":material/apartment: Projects",
+                                                           "Areas": ":material/location_on: Areas"}[m],
+                                    label_visibility="collapsed")
+    if mode == "Projects":
+        st.caption("Pick up to four projects. Green marks the better value for a buyer on each row.")
+        render_project_compare(listings, localities, load_area_highlights, tray_key)
+        if user.role == "buyer" and len(st.session_state.get(tray_key, [])) >= 2:
+            needs_key = "compare-needs-open"
+            if st.button("Score these against my family's needs", icon=":material/family_restroom:",
+                         type="primary" if not st.session_state.get(needs_key) else "secondary", key="compare-needs-btn"):
+                st.session_state[needs_key] = not st.session_state.get(needs_key, False)
+                st.rerun()
+            if st.session_state.get(needs_key):
+                widget_key = f"property-compare-{market_slug}"
+                st.session_state[widget_key] = list(st.session_state.get(tray_key, []))
+                with st.spinner("Scoring the projects…"):
+                    render_property_comparison(db, user, market_slug, listings.copy(), localities, load_area_dna)
+                st.session_state[tray_key] = list(st.session_state.get(widget_key, st.session_state.get(tray_key, [])))
+        return
+
+    st.caption("Pick up to three areas to see them side by side.")
 
     def save(slugs: list[str]) -> None:
         db.add(AreaComparison(user_id=user.id, city_slug=market_slug, area_slugs_json=json.dumps(slugs)))
@@ -2936,8 +2965,8 @@ def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, ci
     st.caption(f"{shown(listing.get('builder_name'), 'Builder not provided')} · {listing['Type']} · {listing['Locality']}, {city_label}")
     listing_id = int(listing["id"])
     tour_key = f"pd-tour-{listing_id}"
-    sections = {"overview": ":material/info: Overview", "details": ":material/apartment: Project details",
-                "area": ":material/insights: Area and legal"}
+    sections = {"overview": ":material/info: Overview", "photos": ":material/photo_library: Photos",
+                "details": ":material/apartment: Project details", "area": ":material/insights: Area and legal"}
     section_key, last_key = f"pd-section-{listing_id}", f"pd-section-last-{listing_id}"
 
     def pick_tab() -> None:
@@ -2984,6 +3013,11 @@ def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, ci
                 for label, url in links:
                     st.link_button(label, url, icon=":material/open_in_new:")
         st.caption(f"Last updated {listing['Updated']}. Bank approval isn't verified yet. Confirm prices and documents with the builder.")
+    elif section == "photos":
+        photos, representative = project_photos(listing_id, load_listing_photos().get(listing_id, []))
+        photo_carousel(f"carousel-{listing_id}", photos, int(st.session_state.get(f"pd-photo-start-{listing_id}", 0)))
+        if representative:
+            st.caption(REPRESENTATIVE_NOTE + " PropClue's own photos for this project will show here once they're available.")
     elif section == "details":
         extra = listing.get("demo_details")
         if isinstance(extra, str):
@@ -3264,15 +3298,23 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     is_buyer = user is not None and user.role == "buyer"
     records = display_listings.to_dict("records")
     try:
-        cover_images = load_cover_images()
+        listing_photos = load_listing_photos()
     except Exception:
-        cover_images = {}
+        listing_photos = {}
     for start in range(0, len(records), 3):
         columns = st.columns(3, gap="medium")
         for column, record in zip(columns, records[start:start + 3]):
             listing_id = int(record["id"])
             with column, st.container(border=False, key=f"catalog-card-{listing_id}"):
-                st.html(card_html(record, cover_images.get(listing_id)))
+                photos, representative = project_photos(listing_id, listing_photos.get(listing_id, []))
+                opened = photo_strip(f"strip-{chosen_city_slug}-{listing_id}", photos, status_style(record["Construction status"]),
+                                     note="Representative photos" if representative else "")
+                st.html(card_html(record, media=False))
+                if opened is not None:
+                    st.session_state[f"pd-section-{listing_id}"] = "photos"
+                    st.session_state[f"pd-tour-{listing_id}"] = False
+                    st.session_state[f"pd-photo-start-{listing_id}"] = opened
+                    property_details_dialog(db, record, city_localities, city_label)
                 if is_buyer:
                     saved = listing_id in favourite_ids
                     with st.container(key=f"fav-{'on' if saved else 'off'}-{listing_id}", width="content"):
@@ -3300,6 +3342,7 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
                                 st.session_state["comparison-tray-message"] = "You can compare up to four projects. Remove one first."
                             else:
                                 st.session_state[compare_key] = tray + [listing_id]
+                                st.session_state["compare-mode"] = "Projects"
                             st.rerun()
     if user is not None and user.role == 'buyer':
         tray_message = st.session_state.pop('comparison-tray-message', None)
