@@ -72,6 +72,7 @@ import enquiries  # And the enquiry and notification tables.
 from builder_ui import ensure_portfolio, render_builder_enquiries
 from campaign_studio import render_campaign_studio
 import builder_demand
+from portfolio_editor import render_portfolio_editor  # Also registers the listings table.
 import auth_ui
 from search_history import recent_searches, record_search
 from shell import apply_base_css, page_title, render_header
@@ -3103,6 +3104,21 @@ def show_builder_demand(db, user: User) -> None:
                          "(searches, saves, enquiries and visits) for this demo. Buyer details are shown only as totals.")
 
 
+def show_portfolio_page(db, user: User, city: str) -> None:
+    """Portfolio stats, then the listings the builder maintains for buyers."""
+    show_builder_portfolio(db, user, city)
+    builder = db.get(Builder, user.builder_id) if user.builder_id else None
+    if builder is None:
+        return
+    try:
+        _, listings = load_catalog()
+        photos = load_listing_photos()
+    except Exception:
+        listings, photos = pd.DataFrame(columns=["id", "project_name", "builder_name"]), {}
+    st.divider()
+    render_portfolio_editor(db, builder, listings, photos)
+
+
 def show_builder_enquiries(db, user: User) -> None:
     try:
         _, listings = load_catalog()
@@ -3567,7 +3583,7 @@ def main():
                 (page(lambda: show_builder_enquiries(db, user), "Enquiries", "builder-enquiries", ":material/inbox:"), "Enquiries"),
                 (page(lambda: show_builder_campaigns(db, user), "Campaigns", "builder-campaigns", ":material/campaign:"), "Campaigns"),
                 (page(lambda: show_builder_demand(db, user), "Buyer demand", "buyer-demand", ":material/travel_explore:"), "Buyer demand"),
-                (page(lambda: show_builder_portfolio(db, user, city), "Portfolio", "portfolio-overview", ":material/monitoring:"), "Portfolio"),
+                (page(lambda: show_portfolio_page(db, user, city), "Portfolio", "portfolio-overview", ":material/monitoring:"), "Portfolio"),
             ]
         elif user.role == "channel_partner":
             nav_pages = [(page(lambda: show_channel_partner(db, user), "Partner workspace", "partner-workspace", ":material/handshake:"), "Partner workspace")]

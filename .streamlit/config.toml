@@ -22,6 +22,8 @@ borderColor = "#E2E8F0"
 
 [server]
 headless = true
+# Builders upload photos, floor plans and 3D models. Keep in step with client_max_body_size in deploy/gcp/propclue-demo.nginx.conf.
+maxUploadSize = 25
 
 [client]
 # Hides the Deploy button and developer menu items, so local runs look like production.
