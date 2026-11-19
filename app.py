@@ -71,6 +71,7 @@ import auth_ui
 from search_history import recent_searches, record_search
 from shell import apply_base_css, page_title, render_header
 from compare_ui import render_compare
+from workarea_map import render_map_page
 from buyer_features import set_listing_favourite
 from buyer_workspace import render_dashboard, render_area_comparison
 from property_comparison import render_property_comparison
@@ -1708,58 +1709,6 @@ def show_area_agent_report(db, user: User, area: pd.Series, doc: dict,
         status_col.caption("Review state: " + st.session_state.get(f"area_agent_review_{area['slug']}", "Pending human review"))
 
 
-def hover_metrics(highlight: dict, fallback_score) -> list[dict]:
-    """Headline figures for one area's map hover card."""
-    def score(value):
-        try:
-            return f"{float(value):.1f}/10"
-        except (TypeError, ValueError):
-            return None
-    metrics = [("Overall score", score(highlight.get("overall")) or score(fallback_score)),
-               ("Lifestyle", score(highlight.get("lifestyle"))),
-               ("Connectivity", score(highlight.get("connectivity"))),
-               ("Safety", score(highlight.get("safety")))]
-    try:
-        metrics.append(("Apartment price", f"₹{float(highlight['price_psf']):,.0f}/sq ft"))
-    except (KeyError, TypeError, ValueError):
-        pass
-    try:
-        metrics.append(("Price change, 6 months", f"{float(highlight['trend_6m']):+.1f}%"))
-    except (KeyError, TypeError, ValueError):
-        pass
-    return [{"label": label, "value": value} for label, value in metrics if value]
-
-
-def area_checklist(areas: pd.DataFrame, center_slug: str) -> pd.DataFrame:
-    """List the areas in the radius in the sidebar, all ticked. Returns only the ticked ones."""
-    areas = areas.sort_values(["matching_listings", "name"], ascending=[False, True])
-    slugs = areas["slug"].astype(str).tolist()
-    keys = {slug: f"map-area-{slug}" for slug in slugs}
-    for key in keys.values():
-        st.session_state.setdefault(key, True)
-    with st.sidebar:
-        st.divider()
-        with st.container(horizontal=True, vertical_alignment="center", key="map-area-head"):
-            shown = sum(1 for slug in slugs if st.session_state[keys[slug]] or slug == center_slug)
-            st.html(f"<div class='pc-side-title'>Areas <span>{shown} of {len(slugs)} shown</span></div>", width="content")
-            st.space("stretch")
-            all_clicked = st.button("All", key="map-areas-all", type="tertiary")
-            none_clicked = st.button("None", key="map-areas-none", type="tertiary")
-        if all_clicked or none_clicked:
-            for slug, key in keys.items():
-                st.session_state[key] = all_clicked or slug == center_slug
-            st.rerun()
-        st.caption("Untick an area to hide it on the map. Numbers are matching projects.")
-        with st.container(height=min(420, 34 * len(slugs) + 16), border=False, key="map-area-list"):
-            for row in areas.itertuples(index=False):
-                slug = str(row.slug)
-                count = int(row.matching_listings)
-                label = str(row.name) + (" · centre" if slug == center_slug else "") + (f"  ({count})" if count else "")
-                st.checkbox(label, key=keys[slug], disabled=slug == center_slug)
-    keep = {slug for slug in slugs if st.session_state[keys[slug]] or slug == center_slug}
-    return areas[areas["slug"].astype(str).isin(keep)]
-
-
 def gis_prototype_toggle() -> None:
     with st.sidebar:
         st.divider()
@@ -1768,296 +1717,24 @@ def gis_prototype_toggle() -> None:
 
 
 def show_map(db, user: User, city: str, show_header: bool = True):
-    """Locality map: filters and an area checklist in the sidebar, map and area brief in the main column."""
+    """Drill-down map: India, state, district, area and project, one active work area at a time."""
     if st.session_state.get("map-gis-prototype"):
         gis_prototype_toggle()
         from gis_intelligence import render_gis_intelligence
         render_gis_intelligence()
         return
-    market_slug = st.session_state.get("market_slug", "")
     try:
-        all_localities, all_listings = load_catalog()
+        localities, listings = load_catalog()
     except Exception as exc:
-        st.error("Could not load live PropClue map data from PostgreSQL.", icon=":material/error:")
-        st.caption(f"Connection error type: {type(exc).__name__}.")
+        st.error("Map data isn't available right now. Try again in a minute.", icon=":material/cloud_off:")
+        st.caption(f"Connection detail: {type(exc).__name__}.")
         return
-    localities = all_localities[all_localities["city_slug"] == market_slug].copy()
-    listings = all_listings[all_listings["city_slug"] == market_slug].copy()
-    localities = localities.dropna(subset=["latitude", "longitude"])
-    if localities.empty:
-        st.info("The selected market has no mapped locality centroids in PostgreSQL.")
-        return
+    st.html("<style>@media(min-width:721px){.stMainBlockContainer,.block-container{padding-left:1.25rem!important;"
+            "padding-right:1.25rem!important;padding-top:76px!important;padding-bottom:0!important;max-width:none}}</style>")
+    render_map_page(localities=localities, listings=listings, market_slug=st.session_state.get("market_slug", ""),
+                    highlights_loader=load_area_highlights, project_points=property_map_points, money=money)
+    gis_prototype_toggle()
 
-    localities = localities.sort_values("name").reset_index(drop=True)
-    listing_counts_all = listings["locality_match_slug"].dropna().value_counts().to_dict()
-    price_low = listings["price_min"].fillna(listings["price_max"])
-    price_high = listings["price_max"].fillna(listings["price_min"])
-    price_values = pd.concat([price_low, price_high]).dropna().astype(float)
-    project_types = sorted(listings["project_type"].dropna().astype(str).unique().tolist())
-    localities["active_listings"] = localities["slug"].map(listing_counts_all).fillna(0).astype(int)
-    locality_slugs = localities["slug"].astype(str).tolist()
-    hsr_slug = "bangalore-hsr-layout"
-    zoomedin_demo_mode = False
-    requested_area = st.session_state.pop("map_open_area", None)
-    requested_query = st.session_state.pop("landing_locality_query", "")
-    if requested_query:
-        matches = localities[localities["name"].fillna("").str.casefold().str.contains(requested_query.casefold(), regex=False)]
-        if not matches.empty:
-            requested_area = str(matches.iloc[0]["slug"])
-        else:
-            st.info(f"No locality matched '{requested_query}' in this market. Choose a market or locality below.")
-    if requested_area in locality_slugs:
-        st.session_state["live-map-center-v3"] = requested_area
-        st.session_state.pop("locked_area_slug", None)
-    locked_slug = st.session_state.get("locked_area_slug")
-    if locked_slug in set(locality_slugs):
-        # Keep the selected locality, map center, radius layer and assistant context in sync.
-        st.session_state["live-map-center-v3"] = str(locked_slug)
-    preferred_center = max(locality_slugs, key=lambda slug: listing_counts_all.get(slug, 0))
-    property_labels: dict[int, str] = {}
-    if zoomedin_demo_mode:
-        center_slug = hsr_slug
-        st.caption("Demo map is centred on HSR Layout automatically. Generated parcels and buildings are separate from live listings.")
-        selected_property_id = None
-        selected_property = None
-    else:
-        filters = st.sidebar
-        filters.html("<div class='pc-side-title'>Filters</div>")
-        with filters:
-            center_slug = st.selectbox(
-                "Centre the map on", locality_slugs, index=locality_slugs.index(preferred_center),
-                format_func=lambda slug: str(localities.loc[localities["slug"] == slug, "name"].iloc[0]),
-                key="live-map-center-v3",
-                help="The area the search radius is drawn around.",
-            )
-        locality_projects = listings[listings["locality_match_slug"].astype(str) == str(center_slug)].copy()
-        property_ids = [int(value) for value in locality_projects["id"].dropna().tolist()]
-        property_labels = {
-            int(row.id): f"{row.project_name} · {row.builder_name or 'Builder not provided'}"
-            for row in locality_projects.itertuples(index=False)
-        }
-        property_key = f"live-map-property-v1-{center_slug}"
-        if locked_slug == center_slug and st.session_state.get("locked_project_id") in property_ids:
-            st.session_state[property_key] = int(st.session_state["locked_project_id"])
-        with filters:
-            selected_property_id = st.selectbox(
-                "Project (optional)",
-                options=[None, *property_ids],
-                format_func=lambda project_id: "All projects in this area" if project_id is None else property_labels.get(int(project_id), "Project"),
-                key=property_key,
-                help="Pick one project to centre the radius on it.",
-            )
-        selected_property = locality_projects.loc[locality_projects["id"] == selected_property_id].iloc[0] if selected_property_id is not None else None
-        radius_km = filters.slider("Radius (km)", 1, 50, 20, key="live-map-radius-v2")
-        if not price_values.empty:
-            minimum_cr = max(0.0, round(float(price_values.min()) / 10_000_000, 1))
-            maximum_cr = max(minimum_cr + 0.1, round(float(price_values.max()) / 10_000_000, 1))
-            if maximum_cr <= minimum_cr:
-                maximum_cr = minimum_cr + 0.1
-            price_range = filters.slider("Price (₹ Cr)", min_value=minimum_cr, max_value=maximum_cr,
-                value=(minimum_cr, maximum_cr), step=0.1, key="live-map-price-range")
-            include_unpriced = filters.toggle("Include projects without a price", value=False, key="live-map-include-unpriced")
-            in_price = (price_high >= price_range[0] * 10_000_000) & (price_low <= price_range[1] * 10_000_000)
-            if include_unpriced:
-                in_price |= price_low.isna() & price_high.isna()
-            matching_listings = listings[in_price].copy()
-        else:
-            matching_listings = listings.copy()
-            price_range = None
-            include_unpriced = True
-            filters.caption("Price unavailable")
-            filters.caption("All prices")
-        selected_types = filters.multiselect("Property type", project_types, default=project_types, key="live-map-project-types")
-        with filters.expander("Map options", icon=":material/tune:"):
-            zoom_label = st.selectbox("Zoom", ["District overview", "Locality", "Street / precinct"], index=1, key="live-map-scale-v2")
-            show_heatmap = st.toggle("Heatmap", value=True, key="live-map-show-heatmap")
-            heatmap_signal = st.selectbox("Heat signal", ["Project coverage", "Locality score"], key="live-map-heat-signal",
-                help="Coverage counts projects in each area. Locality score uses the area's PropClue score. Neither is a valuation.")
-        zoom = {"District overview": 9.5, "Locality": 12.5, "Street / precinct": 15.5}[zoom_label]
-    center = localities.loc[localities["slug"] == center_slug].iloc[0]
-    for stale in ("locked_area_slug", "locked_area_name", "locked_project_id", "area_agent_review"):
-        st.session_state.pop(stale, None)
-    locked_slug = st.session_state.get("locked_area_slug")
-    locked_in_market = bool(locked_slug and locked_slug in set(locality_slugs))
-
-    if zoomedin_demo_mode:
-        radius_km = st.session_state.get("live-map-radius-v2", 20)
-        zoom = 17.2
-        price_range = None
-        include_unpriced = True
-        selected_types = project_types
-        show_heatmap = True
-        heatmap_signal = "Project coverage"
-        matching_listings = listings.copy()
-    if selected_types:
-        matching_listings = matching_listings[matching_listings["project_type"].isin(selected_types)]
-    else:
-        matching_listings = matching_listings.iloc[0:0]
-    heatmap_listings = matching_listings.copy()
-    if selected_property_id is not None:
-        matching_listings = matching_listings[matching_listings["id"] == int(selected_property_id)]
-
-    map_center_lat = float(center["latitude"])
-    map_center_lon = float(center["longitude"])
-    if selected_property is not None:
-        selected_point_frame = property_map_points(pd.DataFrame([selected_property.to_dict()]), localities)
-        if not selected_point_frame.empty:
-            map_center_lat = float(selected_point_frame.iloc[0]["latitude"])
-            map_center_lon = float(selected_point_frame.iloc[0]["longitude"])
-
-    locked_row = None
-    if locked_in_market:
-        locked_row = localities.loc[localities["slug"] == locked_slug].iloc[0]
-        try:
-            locked_doc = load_area_dna(str(locked_row["slug"]), str(locked_row.get("mongodb_id") or "")) or {}
-        except Exception:
-            locked_doc = {}
-        locked_area_listings = listings[listings["locality_match_slug"] == locked_slug]
-
-    hsr_demo_parcels = pd.DataFrame()
-    if zoomedin_demo_mode:
-        st.warning("SYNTHETIC ZOOM-IN DEMO · HSR Layout · Every parcel, building footprint, price, unit count and trend in this overlay is invented and labeled `zoomedin_demo`.")
-        hsr_demo_parcels = make_hsr_zoomin_demo(float(center["latitude"]), float(center["longitude"]))
-        demo_price_bounds = (
-            int(hsr_demo_parcels["asking_psf"].min() // 500 * 500),
-            int((hsr_demo_parcels["asking_psf"].max() + 499) // 500 * 500),
-        )
-        demo_asking_range = st.slider(
-            "Synthetic building ask filter (₹/sq ft) · zoomedin_demo",
-            min_value=demo_price_bounds[0], max_value=demo_price_bounds[1],
-            value=demo_price_bounds, step=500, key="hsr-zoomedin-demo-price-filter",
-        )
-        hsr_demo_parcels = hsr_demo_parcels[
-            hsr_demo_parcels["asking_psf"].between(*demo_asking_range)
-        ].copy()
-
-    localities["distance_km"] = localities.apply(
-        lambda row: distance_km(map_center_lat, map_center_lon, float(row["latitude"]), float(row["longitude"])),
-        axis=1,
-    )
-    nearby = localities[localities["distance_km"] <= radius_km].copy()
-    listing_counts = matching_listings["locality_match_slug"].dropna().value_counts().to_dict()
-    heatmap_counts = heatmap_listings["locality_match_slug"].dropna().value_counts().to_dict()
-    localities["matching_listings"] = localities["slug"].map(listing_counts).fillna(0).astype(int)
-    localities["heatmap_listings"] = localities["slug"].map(heatmap_counts).fillna(0).astype(int)
-    if heatmap_signal == "Project coverage":
-        maximum_count = max(heatmap_counts.values(), default=0)
-        localities["heat_weight"] = localities["heatmap_listings"].map(lambda count: float(count) / maximum_count if maximum_count else 0.0)
-    else:
-        score_values = pd.to_numeric(localities["composite_score"], errors="coerce")
-        score_scale = 100.0 if score_values.max(skipna=True) > 10 else 10.0
-        localities["heat_weight"] = (score_values / score_scale).clip(0, 1).fillna(0.0)
-    nearby = nearby.copy()
-    nearby["matching_listings"] = nearby["slug"].map(listing_counts).fillna(0).astype(int)
-    nearby = area_checklist(nearby, str(center_slug))
-    nearby["heat_weight"] = nearby["slug"].map(dict(zip(localities["slug"], localities["heat_weight"]))).fillna(0.0)
-    # Show every mapped locality inside the search radius, including areas with no exact listing.
-    map_points = nearby.copy()
-    map_points["point_radius_m"] = map_points.apply(lambda row: 280 if row["slug"] == center_slug else min(650, 130 + 55 * int(row["matching_listings"])), axis=1)
-    map_points["fill_color"] = map_points.apply(
-        lambda row: [245, 158, 11, 235] if row["slug"] == center_slug else ([13, 148, 136, 220] if row["matching_listings"] > 0 else [100, 116, 139, 155]), axis=1)
-    map_points["map_color"] = map_points.apply(lambda row: "#f59e0b" if row["slug"] == center_slug else ("#0d9488" if row["matching_listings"] > 0 else "#94a3b8"), axis=1)
-    map_points["map_size"] = map_points["matching_listings"].map(lambda count: min(55, 18 + int(count) * 8)).astype(float)
-    map_points["distance_display"] = map_points["distance_km"].map(lambda value: f"{value:.1f} km")
-    map_points["detail"] = map_points.apply(
-        lambda row: f"{row['distance_display']} from center · {row['matching_listings']} matched listings · locality score {float(row['composite_score']):.1f}/10" if pd.notna(row["composite_score"]) else f"{row['distance_display']} from center · {row['matching_listings']} matched listings · score not available",
-        axis=1,
-    )
-    listing_price_ranges = {}
-    for slug, group in matching_listings.dropna(subset=["locality_match_slug"]).groupby("locality_match_slug"):
-        values = pd.concat([group["price_min"], group["price_max"]]).dropna()
-        if not values.empty:
-            listing_price_ranges[str(slug)] = f" · listed {money(values.min(), True)}–{money(values.max(), True)}"
-    map_points["detail"] = map_points.apply(lambda row: row["detail"] + listing_price_ranges.get(str(row["slug"]), " · no listed price"), axis=1)
-    map_points["name"] = map_points["name"].astype(str)
-    highlights = load_area_highlights(tuple(map_points["slug"].astype(str)))
-    map_points["metrics"] = [hover_metrics(highlights.get(str(slug), {}), score)
-                             for slug, score in zip(map_points["slug"], map_points["composite_score"])]
-    project_map_source = matching_listings[matching_listings["locality_match_slug"].astype(str).isin(set(nearby["slug"].astype(str)))].copy()
-    project_points = property_map_points(project_map_source, nearby)
-    poi_points = pd.DataFrame()
-    if locked_in_market and locked_row is not None:
-        poi_points = intelligence_demo_pois(
-            map_center_lat, map_center_lon, radius_km, str(locked_row["slug"])
-        )
-    clicked_slug = None
-    clicked_demo_parcel = None
-    if zoomedin_demo_mode:
-        if not hsr_demo_parcels.empty:
-            valid_ids = set(hsr_demo_parcels["parcel_id"])
-            selected_demo_id = st.session_state.get("hsr-zoomedin-demo-selected-parcel")
-            if selected_demo_id not in valid_ids:
-                selected_demo_id = hsr_demo_parcels.iloc[0]["parcel_id"]
-            hsr_fig = hsr_demo_figure(hsr_demo_parcels, float(center["latitude"]), float(center["longitude"]), str(selected_demo_id))
-            st.plotly_chart(hsr_fig, width="stretch", key="hsr-zoomedin-demo-map-v2",
-                            config={"displayModeBar": True, "scrollZoom": True},
-                            alt="Zoomable HSR synthetic building-block map with hover details for each sample parcel")
-            st.caption("Land use colors: residential (teal), mixed use (orange), commercial (blue). Each parcel is a generated polygon; the smaller gold inset is a sample building footprint. Hover for asking price, floors, units, absorption and trend. Drag to zoom and use the toolbar to reset.")
-    else:
-        focus = locked_row if locked_in_market and locked_row is not None else center
-        try:
-            focus_doc = (locked_doc if locked_in_market else load_area_dna(str(focus["slug"]), str(focus.get("mongodb_id") or ""))) or {}
-        except Exception:
-            focus_doc = {}
-        real = focus_doc.get("real_estate", {}) if isinstance(focus_doc, dict) else {}
-        quality_label = focus_doc.get("meta", {}).get("data_quality", "not specified") if isinstance(focus_doc, dict) else "not specified"
-        poi_panel = intelligence_demo_pois(map_center_lat, map_center_lon, radius_km, str(focus["slug"])) if locked_in_market else pd.DataFrame()
-        demo_identity = f"project:{int(selected_property['id'])}" if selected_property is not None else f"locality:{focus['slug']}"
-        age_seed = int(hashlib.sha256(f"{demo_identity}:representative-age:intelligence_demo".encode()).hexdigest()[:8], 16)
-        building_age = 1 + age_seed % 35
-        def score_text(value, fallback):
-            try:
-                score = float(value) if pd.notna(value) else fallback
-                score = score / 10 if score > 10 else score
-                return f"{max(0, min(10, score)):.1f}/10" + ("" if pd.notna(value) else " · demo")
-            except (TypeError, ValueError):
-                return f"{fallback:.1f}/10 · demo"
-        panel_metrics = [
-            {"label": "Lifestyle score", "value": score_text(focus.get("lifestyle_score"), 6.5)},
-            {"label": "Commute score · proxy", "value": score_text(focus.get("connectivity_score"), 6.2)},
-            {"label": "Building age", "value": f"{building_age} years · demo"},
-            {"label": "Locality score", "value": f"{float(focus['composite_score']):.1f}/10" if pd.notna(focus.get("composite_score")) else "Not stored"},
-        ]
-        if isinstance(real, dict):
-            panel_metrics += [
-                {"label": "Apartment ask", "value": f"₹{float(real['avg_sale_psf_apartment']):,.0f}/sq ft" if real.get("avg_sale_psf_apartment") else "Not stored"},
-                {"label": "6-month price trend", "value": f"{float(real['price_trend_pct_6m']):+.1f}%" if real.get("price_trend_pct_6m") is not None else "Not stored"},
-            ]
-        def component_records(frame, kind):
-            if frame is None or frame.empty:
-                return []
-            result = json.loads(frame.to_json(orient="records", date_format="iso"))
-            for item in result:
-                item["kind"] = kind
-            return result
-        poi_records = component_records(poi_panel, "amenity")
-        map_payload = {
-            "center_lat": map_center_lat, "center_lon": map_center_lon, "zoom": zoom,
-            "radius_km": radius_km,
-            "show_heatmap": show_heatmap,
-            "context_id": f"{market_slug}:{center_slug}:{locked_slug or ''}:{getattr(selected_property, 'id', '')}",
-            "localities": component_records(map_points, "locality"),
-            "projects": component_records(project_points, "project"),
-            "pois": poi_records,
-            "panel": {
-                "title": str(focus["name"]),
-                "subtitle": f"{'Area locked' if locked_in_market else 'Area preview'} · {radius_km:g} km radius · source quality: {quality_label}",
-                "metrics": panel_metrics,
-                "amenities": [{"category": str(row.category), "name": str(row.name), "distance": f"{float(row.distance_km):.1f}"} for row in poi_panel.itertuples(index=False)],
-                "note": "Hover over any locality, project or radius point to show its details here. Distances and places labeled intelligence_demo are synthetic, straight-line estimates.",
-            },
-        }
-        st.html("<style>@media(min-width:721px){.stMainBlockContainer,.block-container{padding-left:1.25rem!important;"
-                "padding-right:1.25rem!important;padding-top:76px!important;padding-bottom:0!important;max-width:none}}</style>")
-        render_hover_map(data=map_payload, key=f"hover-map-v5-{market_slug}-{center_slug}")
-        st.caption("Hover over or tap a pin to see that area. Map points are approximate. Map data © OpenStreetMap contributors.")
-    nearby_slugs = set(nearby["slug"].astype(str))
-    radius_listings = matching_listings[matching_listings["locality_match_slug"].astype(str).isin(nearby_slugs)].copy()
-    st.session_state["map_compare_context"] = {
-        "market_slug": market_slug, "center_slug": center_slug, "radius_km": float(radius_km),
-        "listing_ids": [int(value) for value in radius_listings["id"].dropna().tolist()],
-        "locality_slugs": list(nearby_slugs), "selected_types": list(selected_types),
-    }
 
 def builder_leads(db, builder_id: int, city: str | None = None):
     stmt = select(Lead, User, Project).join(User, Lead.buyer_id == User.id).join(Project, Lead.project_id == Project.id).where(Lead.builder_id == builder_id)

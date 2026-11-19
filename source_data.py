@@ -179,7 +179,16 @@ def load_area_highlights(slugs: tuple[str, ...]) -> dict[str, dict[str, Any]]:
                    doc->'composite_scores'->>'connectivity' AS connectivity,
                    doc->'real_estate'->>'avg_sale_psf_apartment' AS price_psf,
                    doc->'real_estate'->>'price_trend_pct_6m' AS trend_6m,
-                   doc->'social_signals'->>'safety_score' AS safety
+                   doc->'social_signals'->>'safety_score' AS safety,
+                   doc->'real_estate'->>'rental_yield' AS rental_yield,
+                   doc->'real_estate'->>'avg_rent_2bhk_inr' AS rent_2bhk,
+                   doc->'connectivity'->>'nearest_metro_station' AS metro_station,
+                   doc->'connectivity'->>'nearest_metro_distance_km' AS metro_km,
+                   doc->'infrastructure'->>'flood_risk' AS flood_risk,
+                   doc->'future_potential'->>'appreciation_forecast_pct_3yr' AS growth_3yr,
+                   doc->'gap_analysis'->>'overall_investment_grade' AS grade,
+                   doc->'meta'->'data_sources' AS data_sources,
+                   doc->'meta'->>'last_updated' AS last_updated
             FROM public.area_dna_documents WHERE slug = ANY(:slugs)
         """), {"slugs": list(slugs)}).mappings().all()
     return {row["slug"]: dict(row) for row in rows}

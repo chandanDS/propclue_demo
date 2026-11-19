@@ -24,10 +24,11 @@ class StreamlitDemoTests(unittest.TestCase):
         self.assertFalse(analytics.value, "Consent must start unticked")
         next(button for button in app.button if button.label == "Start exploring").click().run(timeout=90)
         self.assertFalse(app.exception)
-        # The map opens first, with its filters and area checklist in the sidebar.
-        self.assertTrue(any(box.label == "Centre the map on" for box in app.sidebar.selectbox))
-        self.assertTrue(any(box.key and box.key.startswith("map-area-") for box in app.sidebar.checkbox))
-        self.assertTrue(all(box.value for box in app.sidebar.checkbox if box.key and box.key.startswith("map-area-")))
+        # The map opens first on a work area, with "Go to", filters and a ticked list of places in the sidebar.
+        self.assertTrue(any(box.label == "Go to" for box in app.sidebar.selectbox))
+        places = [box for box in app.sidebar.checkbox if box.key and box.key.startswith("wa-show-")]
+        self.assertTrue(places)
+        self.assertTrue(all(box.value for box in places))
 
 
 if __name__ == "__main__":
