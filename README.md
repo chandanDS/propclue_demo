@@ -4,6 +4,14 @@ PropClue is a Streamlit product demo for Indian real-estate discovery and buyer 
 
 > **Source records are not verification.** The connected databases may include estimated or AI-generated locality fields and unverified catalogue records. The app does not confirm listing freshness, transaction prices, ownership, approvals, legal status, or investment forecasts. Do not use it for legal, financial, lending, or investment decisions.
 
+## Buyer shortlist and property comparisons
+
+In **Search Property**, each catalogue row has a working **Save favourite** button. Use row selection and **Add selected rows to comparison**, the details pane's **Add to comparison**, or the comparison selector below the results to choose 2–4 properties. The comparison tray survives changes to search filters.
+
+Set budget, workplace locality, commute limit, family needs, and school/hospital/transit/mall distance limits. Property-level distances can be entered by the buyer; absent distances remain unknown. Without a supplied commute distance, the app can use locality-centroid straight-line distance, explicitly labelled as an approximation. Stored locality metro distance is used only when present. Synthetic map POIs never feed the comparison score.
+
+The generated decision brief is an explainable rules model, not a hosted LLM or a calibrated purchase probability. It displays preference fit, weighted evidence confidence, the evidence-adjusted final shortlist score, trade-offs and missing information. **Save property comparison & insight** persists a buyer-owned snapshot in the workflow database. Reopen it from **Dashboard → Comparisons** to restore the criteria and inputs and refresh source facts. Favourites and comparisons use `DATABASE_URL`; the default local SQLite storage on Streamlit Cloud is ephemeral across server rebuilds. Configure a durable writable workflow database for persistence across deployments.
+
 ## Run locally
 
 Use Python 3.11 or newer.

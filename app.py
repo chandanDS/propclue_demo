@@ -30,7 +30,7 @@ except Exception:
     pass
 
 import database as database_module
-if not all(hasattr(database_module, name) for name in ("ListingFavourite", "SavedArea", "AreaComparison")):
+if not all(hasattr(database_module, name) for name in ("ListingFavourite", "SavedArea", "AreaComparison", "ListingComparison")):
     # A warm Streamlit worker may retain the old module after a source update.
     # Refresh it before importing the new models; table creation runs below.
     import importlib
@@ -67,6 +67,7 @@ except AttributeError:
 
 from buyer_features import set_listing_favourite
 from buyer_workspace import render_dashboard, render_area_comparison
+from property_comparison import render_property_comparison
 from builder_workflow import campaign_audience
 from source_data import load_area_dna, load_catalog
 try:
@@ -3407,9 +3408,17 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     locality_names = dict(zip(city_localities["slug"], city_localities["name"]))
     favourite_ids = set()
     favourites_only = False
+    flash = st.session_state.pop('favourite-save-message', None)
+    if flash:
+        st.success(flash)
     if user is not None and user.role == "buyer":
         favourite_ids = {row.listing_id for row in db.scalars(select(ListingFavourite).where(ListingFavourite.user_id == user.id, ListingFavourite.city_slug == chosen_city_slug)).all()}
-        favourites_only = st.toggle(f"Show favourites only · {len(favourite_ids)} saved in this market", key="catalog-favourites-only")
+        def clear_filters_for_favourites():
+            if st.session_state.get('catalog-favourites-only'):
+                for state_key in list(st.session_state):
+                    if state_key.startswith(f'catalog-filter-{chosen_city_slug}-'):
+                        del st.session_state[state_key]
+        favourites_only = st.toggle(f"Show favourites only · {len(favourite_ids)} saved in this market", key="catalog-favourites-only", on_change=clear_filters_for_favourites)
     st.caption(f"Selected market: **{city_label}** · {chosen_city_slug}")
     if city_listings.empty:
         st.info("This market has published locality records but no active project listings in the connected PostgreSQL catalogue.")
@@ -3490,7 +3499,7 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     listing_columns = ["project_name", "Locality", "Price range", "Construction status"]
     listing_display = display_listings[listing_columns].rename(columns={"project_name": "Project"})
     if user is not None and user.role == "buyer":
-        listing_display.insert(0, "Favourite", display_listings["id"].map(lambda pid: "♥" if int(pid) in favourite_ids else "♡"))
+        listing_display.insert(0, "Favourite", display_listings["id"].map(lambda pid: "Remove saved" if int(pid) in favourite_ids else "Save favourite"))
     results_pane, details_pane = st.columns([1.15, 1], gap="large")
     listing_key_hash = hashlib.sha1("|".join(display_listings["id"].astype(str)).encode("utf-8")).hexdigest()[:10]
     listing_event = None
@@ -3500,17 +3509,53 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
         st.markdown(f"#### {len(display_listings):,} projects found")
         st.caption(f"From {total_projects:,} active projects in {city_label}")
         if not display_listings.empty:
+            favourite_config = {}
+            if user is not None and user.role == "buyer":
+                action_key = f'catalog-favourite-action-{chosen_city_slug}'
+                visible_records = display_listings.reset_index(drop=True).to_dict('records')
+                buyer_id = user.id
+                def save_favourite_from_row():
+                    click = st.session_state.get(action_key)
+                    if click is None:
+                        return
+                    position = click['row']
+                    if not isinstance(position, int) or not 0 <= position < len(visible_records):
+                        return
+                    record = visible_records[position]
+                    try:
+                        # Callbacks run before the next script body; use a fresh
+                        # session instead of the previous render's closed session.
+                        with SessionLocal() as favourite_db:
+                            exists = favourite_db.scalar(select(ListingFavourite.id).where(ListingFavourite.user_id == buyer_id, ListingFavourite.city_slug == chosen_city_slug, ListingFavourite.listing_id == int(record['id']))) is not None
+                            set_listing_favourite(favourite_db, buyer_id, int(record['id']), chosen_city_slug, str(record['project_name']), not exists)
+                        st.session_state['favourite-save-message'] = 'Removed from favourites.' if exists else f"Saved {record['project_name']} to your favourites."
+                    except SQLAlchemyError:
+                        st.session_state['favourite-save-error'] = True
+                favourite_config['Favourite'] = st.column_config.ButtonColumn('Favourite', key=action_key, on_click=save_favourite_from_row, width=130)
+            if st.session_state.pop('favourite-save-error', False):
+                st.error('Could not update the favourite. Please retry.')
             listing_event = st.dataframe(listing_display.reset_index(drop=True), width="stretch", hide_index=True, height=560,
+                     column_config=favourite_config,
                      alt="Active PropClue project listing records read from PostgreSQL",
-                     on_select="rerun", selection_mode="single-row",
+                     on_select="rerun", selection_mode="multi-row",
                      selection_default={"selection": {"rows": [0]}}, key=f"live-listing-row-selection-{chosen_city_slug}-{listing_key_hash}")
             selected_rows = listing_event.selection.rows if hasattr(listing_event, "selection") else []
             selected_row = selected_rows[0] if selected_rows else 0
             selected_id = int(display_listings.reset_index(drop=True).iloc[selected_row]["id"])
             listing = display_listings.loc[display_listings["id"] == selected_id].iloc[0]
+            if user is not None and user.role == 'buyer':
+                if st.button('Add selected rows to comparison', key='compare-selected-properties', icon=':material/compare_arrows:'):
+                    compare_key = f'property-compare-{chosen_city_slug}'
+                    existing = st.session_state.get(compare_key, [])
+                    selected_ids = [int(display_listings.iloc[index]['id']) for index in (selected_rows or [0]) if 0 <= index < len(display_listings)]
+                    combined = list(dict.fromkeys(existing + selected_ids))
+                    st.session_state[compare_key] = combined[:4]
+                    if len(combined) > 4:
+                        st.session_state['comparison-tray-message'] = 'The tray holds four properties. Remove one below before adding another.'
+                    st.rerun()
         else:
             st.info("No project listings match this search.")
-        st.caption("Select a row to view property details on the right. Missing source fields remain marked as unavailable.")
+        st.caption("Use Save favourite in a row to save it. Select rows to compare; the first selected property opens on the right.")
     with details_pane:
         st.markdown("#### Property overview")
         if listing is not None:
@@ -3520,7 +3565,17 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
                 if user is not None and user.role == "buyer":
                     is_favourite = selected_id in favourite_ids
                     if st.button("Remove from favourites" if is_favourite else "Add to favourites", icon=":material/favorite:" if is_favourite else ":material/favorite_border:", key=f"favourite-listing-{chosen_city_slug}-{selected_id}", width="stretch"):
-                        set_listing_favourite(db, user.id, selected_id, chosen_city_slug, str(listing["project_name"]), not is_favourite)
+                        try:
+                            set_listing_favourite(db, user.id, selected_id, chosen_city_slug, str(listing["project_name"]), not is_favourite)
+                            st.session_state['favourite-save-message'] = 'Removed from favourites.' if is_favourite else f"Saved {listing['project_name']} to your favourites."
+                            st.rerun()
+                        except SQLAlchemyError:
+                            db.rollback()
+                            st.error('Could not update the favourite. Please retry.')
+                    compare_key = f'property-compare-{chosen_city_slug}'
+                    tray = st.session_state.get(compare_key, [])
+                    if st.button('In comparison' if selected_id in tray else 'Add to comparison', icon=':material/compare_arrows:', key=f'compare-listing-{chosen_city_slug}-{selected_id}', disabled=selected_id in tray or len(tray) >= 4, width='stretch'):
+                        st.session_state[compare_key] = tray + [selected_id]
                         st.rerun()
                 details = st.columns(2)
                 details[0].metric("Stored price range", listing["Price range"], border=True)
@@ -3576,7 +3631,12 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
                     )
         else:
             st.info("Adjust your filters to find a property. Its details will appear here.")
-
+    if user is not None and user.role == 'buyer':
+        tray_message = st.session_state.pop('comparison-tray-message', None)
+        if tray_message:
+            st.info(tray_message)
+        render_property_comparison(db, user, chosen_city_slug,
+            listings[listings['city_slug'] == chosen_city_slug].copy(), city_localities, load_area_dna)
 
 
 def main():

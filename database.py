@@ -243,6 +243,18 @@ class AreaComparison(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class ListingComparison(Base):
+    """A buyer-owned snapshot of external listings, criteria and explained scores."""
+    __tablename__ = "listing_comparisons"
+    __table_args__ = (UniqueConstraint("user_id", "signature"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    city_slug: Mapped[str] = mapped_column(String(100))
+    signature: Mapped[str] = mapped_column(String(64))
+    snapshot_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class ProjectComparison(Base):
     __tablename__ = "project_comparisons"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

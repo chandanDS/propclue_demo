@@ -5,8 +5,9 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy import select, func
 
-from database import ListingFavourite, SavedProperty, SavedArea, AreaComparison, Event, Lead
+from database import ListingFavourite, SavedProperty, SavedArea, AreaComparison, ListingComparison, Event, Lead
 from buyer_features import area_comparison_frame, save_area
+from property_comparison import render_saved_property_comparisons
 
 
 def go(route, area_slug=None):
@@ -60,6 +61,7 @@ def render_dashboard(db, user, city, load_catalog, request_renderer):
     demo_count = db.scalar(select(func.count(SavedProperty.id)).where(SavedProperty.user_id == user.id)) or 0
     saved = db.scalars(select(SavedArea).where(SavedArea.user_id == user.id).order_by(SavedArea.saved_at.desc())).all()
     comparisons = db.scalars(select(AreaComparison).where(AreaComparison.user_id == user.id).order_by(AreaComparison.created_at.desc())).all()
+    property_comparison_count = db.scalar(select(func.count(ListingComparison.id)).where(ListingComparison.user_id == user.id)) or 0
     activity = db.scalars(select(Event).where(Event.buyer_id == user.id).order_by(Event.event_at.desc()).limit(12)).all()
     try:
         localities, _ = load_catalog()
@@ -80,8 +82,8 @@ def render_dashboard(db, user, city, load_catalog, request_renderer):
     with body:
         st.html(f"<div class='pc-dashboard-title'><span>YOUR PROPERTY JOURNEY</span><h1>Welcome back, {html.escape(user.name)}</h1><p>Your saved research and next steps in {html.escape(city)}.</p></div>")
         metrics = st.columns(4)
-        for index, (col, label, value) in enumerate(zip(metrics, ['Favourite properties', 'Saved areas', 'Area comparisons', 'Top saved area score'],
-                [len(favourites) + demo_count, len(saved), len(comparisons), f'{saved_scores.max():.1f}/10' if not saved_scores.empty else '—'])):
+        for index, (col, label, value) in enumerate(zip(metrics, ['Favourite properties', 'Saved areas', 'Saved comparisons', 'Top saved area score'],
+                [len(favourites) + demo_count, len(saved), len(comparisons) + property_comparison_count, f'{saved_scores.max():.1f}/10' if not saved_scores.empty else '—'])):
             with col.container(border=True, key=f'dashboard-stat-{index}'):
                 st.metric(label, value)
         if section == 'My requests':
@@ -106,8 +108,29 @@ def render_dashboard(db, user, city, load_catalog, request_renderer):
                 if demo_count:
                     st.caption(f'{demo_count} saved synthetic demo project(s) also remain available in Search Property.')
                 if st.button('Open favourites', key='dashboard-favourites', icon=':material/favorite:'):
+                    for key in list(st.session_state):
+                        if key.startswith('catalog-filter-'):
+                            del st.session_state[key]
+                    if favourites:
+                        st.session_state['pending_buyer_market'] = favourites[0].city_slug
                     st.session_state['catalog-favourites-only'] = True
                     go('market-overview')
+                if section == 'Favourites':
+                    for favourite in favourites:
+                        title, open_col, remove_col = st.columns([3, 1, 1])
+                        title.caption(f'{favourite.project_name} · {favourite.city_slug}')
+                        if open_col.button('Open', key=f'open-favourite-{favourite.id}'):
+                            for key in list(st.session_state):
+                                if key.startswith('catalog-filter-'):
+                                    del st.session_state[key]
+                            st.session_state['pending_buyer_market'] = favourite.city_slug
+                            st.session_state['catalog-favourites-only'] = True
+                            st.session_state[f'catalog-filter-{favourite.city_slug}-search'] = favourite.project_name
+                            go('market-overview')
+                        if remove_col.button('Remove', key=f'remove-favourite-{favourite.id}'):
+                            db.delete(favourite)
+                            db.commit()
+                            st.rerun()
                 if st.button('Search properties', key='dashboard-search', type='primary'):
                     st.session_state['catalog-favourites-only'] = False
                     go('market-overview')
@@ -141,6 +164,7 @@ def render_dashboard(db, user, city, load_catalog, request_renderer):
                 if st.button('Compare areas', key='dashboard-compare-new', icon=':material/compare_arrows:'):
                     st.session_state['map-layer-mode-v4'] = 'Compare areas'
                     go('map-explorer')
+            render_saved_property_comparisons(db, user)
         if section == 'Overview':
             with st.container(border=True, key='dashboard-activity-panel'):
                 st.subheader('Recent activity')
