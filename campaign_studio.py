@@ -158,6 +158,17 @@ def _results(platforms: list[str], budget: int, days: int, seed: int) -> pd.Data
 
 # ---------- Simulation clock ----------
 
+SAMPLE_DAY_SECONDS = 3600  # Sample campaigns run on a slower clock, so they stay mid-run through a demo.
+
+
+def _is_sample(c: SocialCampaign) -> bool:
+    return '"_sample": true' in (c.posts_json or "")
+
+
+def _day(c: SocialCampaign) -> int:
+    return SAMPLE_DAY_SECONDS if _is_sample(c) else DEMO_DAY_SECONDS
+
+
 def _platforms(c: SocialCampaign) -> list[str]:
     return [p for p in json.loads(c.platforms_json or "[]") if p in PLATFORMS]
 
@@ -165,11 +176,11 @@ def _platforms(c: SocialCampaign) -> list[str]:
 def _elapsed(c: SocialCampaign, now: datetime | None = None) -> float:
     """Seconds the campaign has been live."""
     running = (now or datetime.utcnow()) - c.resumed_at if c.status == "Live" and c.resumed_at else timedelta(0)
-    return min(c.live_seconds + running.total_seconds(), c.days * DEMO_DAY_SECONDS)
+    return min(c.live_seconds + running.total_seconds(), c.days * _day(c))
 
 
 def _progress(c: SocialCampaign, now: datetime | None = None) -> float:
-    return _elapsed(c, now) / (c.days * DEMO_DAY_SECONDS) if c.days else 0.0
+    return _elapsed(c, now) / (c.days * _day(c)) if c.days else 0.0
 
 
 def _totals(c: SocialCampaign) -> pd.DataFrame:
@@ -200,7 +211,7 @@ def live_numbers(c: SocialCampaign, now: datetime | None = None) -> pd.DataFrame
 def _enquiry_times(c: SocialCampaign) -> list[tuple[float, str]]:
     """When (seconds after launch) each enquiry lands, and on which platform."""
     totals = _totals(c)
-    duration = c.days * DEMO_DAY_SECONDS
+    duration = c.days * _day(c)
     events = []
     for _, row in totals.iterrows():
         n, seed = int(row["Enquiries"]), _seed(c.id, row["Platform"])
@@ -212,6 +223,43 @@ def _enquiry_times(c: SocialCampaign) -> list[tuple[float, str]]:
                 lo, hi = (mid, hi) if _curve(mid, seed) < target else (lo, mid)
             events.append((hi * duration, row["Platform"]))
     return sorted(events)
+
+
+# ---------- Sample campaigns ----------
+
+_SAMPLES = [  # (status, goal, tone, platforms, budget per day, days, share of the run already done)
+    ("Live", "Site visits", "Warm and family-first", ["Instagram", "Facebook", "WhatsApp channel"], 8000, 30, 0.42),
+    ("Live", "Launch buzz", "Premium", ["Instagram", "YouTube Shorts", "LinkedIn"], 12000, 21, 0.18),
+    ("Paused", "Enquiries", "Straight to the facts", ["Facebook", "X"], 5000, 14, 0.55),
+    ("Completed", "Site visits", "Warm and family-first", ["Instagram", "Facebook", "LinkedIn", "WhatsApp channel"], 6000, 20, 1.0),
+    ("Draft", "Enquiries", "Premium", ["Instagram", "Facebook"], 4000, 10, 0.0),
+]
+
+
+def ensure_sample_campaigns(db, builder: Builder, listings: pd.DataFrame, photos_by_listing: dict) -> None:
+    """Give a builder a few campaigns at different stages, once, so the board has something to show."""
+    existing = db.scalars(select(SocialCampaign).where(SocialCampaign.builder_id == builder.id)).all()
+    if any(_is_sample(c) for c in existing):
+        return
+    own, _ = _own_projects(listings, builder)
+    rows = own.to_dict("records")
+    if not rows:
+        return
+    now = datetime.utcnow()
+    for i, (status, goal, tone, platforms, budget, days, done) in enumerate(_SAMPLES):
+        row = rows[i % len(rows)]
+        photos = project_photos(int(row["id"]), photos_by_listing.get(int(row["id"]), []))[0]
+        posts = draft_posts(row, platforms, goal, tone)
+        posts["_sample"] = True
+        duration = days * SAMPLE_DAY_SECONDS
+        c = SocialCampaign(builder_id=builder.id, listing_id=int(row["id"]), project_name=str(row["project_name"]),
+                           goal=goal, tone=tone, platforms_json=json.dumps(platforms), posts_json=json.dumps(posts),
+                           photos_json=json.dumps({p: photos[(i + k) % len(photos)]["thumb"] for k, p in enumerate(platforms)} if photos else {}),
+                           budget_per_day=budget, days=days, status=status, created_at=now - timedelta(seconds=duration * done + 3600),
+                           live_seconds=0 if status == "Live" else int(duration * done),
+                           resumed_at=now - timedelta(seconds=duration * done) if status == "Live" else None)
+        db.add(c)
+    db.commit()
 
 
 # ---------- Setup pop-up ----------
@@ -317,8 +365,8 @@ def _details_dialog(db, campaign_id: int) -> None:
         st.dataframe(live_numbers(fresh), hide_index=True, width="stretch",
                      column_config={"People reached": st.column_config.NumberColumn(format="localized"),
                                     "Spent (₹)": st.column_config.NumberColumn(format="localized")})
-        st.caption(f"Day {min(c.days, int(_elapsed(fresh) // DEMO_DAY_SECONDS) + 1)} of {c.days} on the demo clock "
-                   f"(a campaign day passes every minute). Projected figures; nothing is posted.")
+        st.caption(f"Day {min(c.days, int(_elapsed(fresh) // _day(fresh)) + 1)} of {c.days} on the demo clock "
+                   f"({'sample campaign: a day passes every hour' if _is_sample(fresh) else 'a campaign day passes every minute'}). Projected figures; nothing is posted.")
     numbers()
     posts, photos = json.loads(c.posts_json or "{}"), json.loads(c.photos_json or "{}")
     if posts:
@@ -379,7 +427,7 @@ def _card(db, c: SocialCampaign, now: datetime) -> None:
     colour = PLATFORMS[platforms[0]]["colour"] if platforms else "#94a3b8"
     numbers = live_numbers(c, now)
     p = _progress(c, now)
-    day = min(c.days, int(_elapsed(c, now) // DEMO_DAY_SECONDS) + (1 if c.status != "Draft" else 0))
+    day = min(c.days, int(_elapsed(c, now) // _day(c)) + (1 if c.status != "Draft" else 0))
     spark = []
     for k in range(12):
         frac = p * (k + 1) / 12
@@ -434,6 +482,10 @@ def render_campaign_studio(db, user: User, listings: pd.DataFrame, photos_by_lis
     if builder is None:
         st.info("Your account isn't linked to a builder company yet.")
         return
+    try:
+        ensure_sample_campaigns(db, builder, listings, photos_by_listing)
+    except Exception:
+        db.rollback()
     if new:
         st.session_state.pop("cs-draft", None)
         _setup_dialog(db, user, builder, listings, photos_by_listing)
@@ -446,7 +498,7 @@ def render_campaign_studio(db, user: User, listings: pd.DataFrame, photos_by_lis
         for c in campaigns:  # Live campaigns whose time is up finish on their own.
             db.refresh(c)
             if c.status == "Live" and _progress(c, now) >= 1:
-                c.live_seconds, c.status, c.resumed_at = c.days * DEMO_DAY_SECONDS, "Completed", None
+                c.live_seconds, c.status, c.resumed_at = c.days * _day(c), "Completed", None
                 db.commit()
         launched = [c for c in campaigns if c.status != "Draft"]
         frames = [live_numbers(c, now) for c in launched]
@@ -485,7 +537,7 @@ def render_campaign_studio(db, user: User, listings: pd.DataFrame, photos_by_lis
             events.sort(key=lambda e: -(e[1].created_at.timestamp() + e[0]))
             items = "".join(
                 f"<div class='cd-ev'><b style='background:{PLATFORMS[pl]['colour']}'>{html.escape(pl[0])}</b><div>New enquiry via {html.escape(pl)}"
-                f"<small>{html.escape(c.project_name)} · day {int(t // DEMO_DAY_SECONDS) + 1}</small></div></div>"
+                f"<small>{html.escape(c.project_name)} · day {int(t // _day(c)) + 1}</small></div></div>"
                 for t, c, pl in events[:9])
             st.html("<div class='cd-feed'><h4>Live activity</h4>" + (items or "<div class='cd-sub' style='color:#94a3b8'>Enquiries show up here as campaigns run.</div>") + "</div>")
         st.caption("Demo clock: one campaign day passes every minute. Reach, clicks and enquiries are projections from a simple model. "

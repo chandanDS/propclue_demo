@@ -183,6 +183,10 @@ def render_builder_enquiries(db, user: User, listings: pd.DataFrame, page_title)
     if builder is None:
         st.info("Your account isn't linked to a builder company yet.")
         return
+    try:
+        ensure_sample_requests(db, builder, listings)
+    except Exception:
+        db.rollback()
     items = enq.builder_requests(db, builder)
     with st.container(horizontal=True, vertical_alignment="center"):
         kind = st.segmented_control("Show", ["All", "Site visits", "Enquiries"], default="All", key="enq-filter",
@@ -384,3 +388,64 @@ def render_portfolio_summary(*, booking_dates: list[date], completion: list[tupl
             + "</div>")
     st.html("<div class='ps-foot'>Bookings, units, leads and progress are sample figures for this demo. "
             "Buyer requests and campaigns come from your Enquiries and Campaigns pages.</div>")
+
+
+# (kind, status reached, hours ago it came in, name, message, people)
+_SAMPLE_REQUESTS = [
+    ("visit", "Requested", 2, "Karthik Menon", "We'd like to see a 3 BHK show flat and the clubhouse.", 3),
+    ("enquiry", "New", 0.2, "Meera Sharma", "Can you share the payment plan and approved banks?", 1),
+    ("enquiry", "Details shared", 20, "Rahul Iyer", "What is the all-inclusive price for a 2 BHK, and when is possession?", 1),
+    ("visit", "Confirmed", 30, "Ananya Rao", "Coming with my parents. Is there parking at the site office?", 4),
+    ("enquiry", "Confirmed", 52, "Sanjay Kulkarni", "Looking for a higher floor, east facing.", 2),
+    ("visit", "Negotiation", 96, "Divya Nair", "Interested in the corner unit we saw.", 2),
+    ("visit", "Booked", 170, "Arjun Reddy", "", 2),
+    ("enquiry", enq.CLOSED, 140, "Priya Gupta", "Is there anything under ₹1.2 Cr?", 1),
+]
+
+
+def ensure_sample_requests(db, builder: Builder, listings: pd.DataFrame) -> None:
+    """Give a builder's board requests at every stage, once. Buyers aren't notified about these."""
+    key = enq.builder_key(builder.name)
+    if db.scalar(select(enq.CatalogEnquiry.id).where(enq.CatalogEnquiry.builder_key == key,
+                                                    enq.CatalogEnquiry.contact_name.like("%(sample)%")).limit(1)):
+        return
+    own = listings[listings["builder_name"].map(enq.builder_key) == key] if not listings.empty else listings
+    buyer = db.scalar(select(User).where(User.role == "buyer", ~User.email.like("demo.%")).order_by(User.id).limit(1))
+    if own.empty or buyer is None:
+        return
+    rows = own.to_dict("records")
+    now = datetime.utcnow()
+    for i, (kind, reached, hours, name, message, people) in enumerate(_SAMPLE_REQUESTS):
+        row = rows[i % len(rows)]
+        first, last = name.lower().split()
+        start = now - timedelta(hours=hours)
+        flow = enq.FLOWS[kind]
+        steps = [s for s in flow[1:]]
+        target = [s.status for s in flow].index(reached) if reached != enq.CLOSED else 2
+        visit_day = (start + timedelta(days=2)).date() if kind == "visit" or target >= 3 else None
+        item = enq.CatalogEnquiry(
+            buyer_id=buyer.id, listing_id=int(row["id"]), project_name=str(row["project_name"]),
+            builder_name=str(row.get("builder_name") or builder.name), builder_key=key,
+            locality=str(row.get("locality_slug") or "").replace("-", " ").title(), kind=kind,
+            contact_name=f"{name} (sample)", phone=f"98{(i * 7919) % 100000000:08d}", email=f"{first}.{last}@example.com",
+            message=message, visit_date=visit_day, visit_slot=enq.SLOTS[i % 3] if visit_day else "", visitors=people,
+            status=reached, created_at=start, updated_at=start)
+        db.add(item)
+        db.flush()
+        db.add(enq.EnquiryEvent(enquiry_id=item.id, actor="buyer", status_after=flow[0].status, created_at=start,
+                                note="Site visit requested" if kind == "visit" else "Enquiry sent"))
+        moment = start
+        for step in steps[:target]:
+            moment += timedelta(hours=max(0.3, hours / (target + 2)))
+            db.add(enq.EnquiryEvent(enquiry_id=item.id, actor="builder", status_after=step.status, note=step.action, created_at=moment))
+        if target >= 1 and kind == "visit":
+            db.add(enq.EnquiryEvent(enquiry_id=item.id, actor="builder", status_after=item.status, created_at=moment,
+                                    note="Information docket sent: Brochure, Floor plans, Price sheet, Payment plan"))
+        if reached == "Confirmed" and kind == "visit":
+            db.add(enq.EnquiryEvent(enquiry_id=item.id, actor="builder", status_after=item.status, created_at=moment,
+                                    note=f"Cab booked: Sedan KA 05 MN {2200 + i}, pickup {enq.pickup_time(item)}"))
+        if reached == enq.CLOSED:
+            db.add(enq.EnquiryEvent(enquiry_id=item.id, actor="builder", status_after=enq.CLOSED, created_at=moment,
+                                    note="Budget doesn't match"))
+        item.updated_at = moment
+    db.commit()

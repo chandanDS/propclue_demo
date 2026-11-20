@@ -70,8 +70,8 @@ except AttributeError:
 import auth  # Registers the credential tables before boot_database() runs create_all.
 import map_pins  # Registers the map pin table too.
 import enquiries  # And the enquiry and notification tables.
-from builder_ui import ensure_portfolio, render_builder_enquiries, render_portfolio_header, render_portfolio_summary
-from campaign_studio import SocialCampaign, live_numbers as campaign_live_numbers, render_campaign_studio
+from builder_ui import ensure_portfolio, ensure_sample_requests, render_builder_enquiries, render_portfolio_header, render_portfolio_summary
+from campaign_studio import SocialCampaign, ensure_sample_campaigns, live_numbers as campaign_live_numbers, render_campaign_studio
 import builder_demand
 from portfolio_editor import render_portfolio_editor  # Also registers the listings table.
 import auth_ui
@@ -626,6 +626,8 @@ def show_builder_portfolio(db, user: User, city: str):
         labels, _ = available_market_labels(db)
         ensure_portfolio(db, builder, catalog_listings, catalog_localities,
                          lambda slug: "Bengaluru" if slug == "bangalore" else labels.get(slug, slug.title()))
+        ensure_sample_requests(db, builder, catalog_listings)
+        ensure_sample_campaigns(db, builder, catalog_listings, load_listing_photos())
     except Exception:
         db.rollback()  # The portfolio still shows whatever is already saved.
     projects = db.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city).order_by(Project.name)).all()
