@@ -114,8 +114,9 @@ def _prefill(row: dict) -> dict:
 
 
 def ensure_listings(db, builder: Builder, listings: pd.DataFrame) -> None:
-    key = enq.builder_key(builder.name)
-    own = listings[listings["builder_name"].map(enq.builder_key) == key] if not listings.empty else listings
+    own, _ = enq.own_listings(listings, builder)
+    if own is None:
+        return
     known = set(db.scalars(select(PortfolioListing.listing_id).where(PortfolioListing.builder_id == builder.id)).all())
     added = False
     for row in own.to_dict("records"):
@@ -283,7 +284,8 @@ def render_portfolio_editor(db, builder: Builder, listings: pd.DataFrame, photos
             _editor(db, None, builder.id, photos_by_listing)
     activity = _activity(db, builder)
     active = sum(i.status == "Active" for i in items)
-    st.caption(f"{active} of {len(items)} projects are live for buyers.")
+    st.caption(f"{active} of {len(items)} projects are live for buyers."
+               + (" " + enq.STAND_IN_NOTE if enq.own_listings(listings, builder)[1] else ""))
     if not items:
         st.info("No projects yet. Use Add a project to create your first listing.")
         return

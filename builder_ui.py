@@ -151,12 +151,12 @@ def _care(db, item: enq.CatalogEnquiry) -> None:
 
 def _add_sample(db, builder: Builder, listings: pd.DataFrame) -> str | None:
     """Create a request from a sample buyer, so the workflow can be tried without a second account."""
-    key = enq.builder_key(builder.name)
-    own = listings[listings["builder_name"].map(enq.builder_key) == key] if not listings.empty else listings
-    if own.empty:
-        return "None of the catalogue's projects are listed under your company, so there's nothing to request."
+    own, _ = enq.own_listings(listings, builder)
+    if own is None or own.empty:
+        return "There are no projects to request yet."
     rng = random.Random()
     listing = own.sample(1, random_state=rng.randint(0, 10_000)).iloc[0].to_dict()
+    listing["builder_name"] = builder.name  # Stand-in projects still belong to this builder's board.
     listing["Locality"] = str(listing.get("locality_slug") or "").replace("-", " ").title()
     buyer = db.scalar(select(User).where(User.role == "buyer", User.email.like("%@propclue.test")).limit(1)) \
         or db.scalar(select(User).where(User.role == "buyer").limit(1))
@@ -188,6 +188,8 @@ def render_builder_enquiries(db, user: User, listings: pd.DataFrame, page_title)
     except Exception:
         db.rollback()
     items = enq.builder_requests(db, builder)
+    if enq.own_listings(listings, builder)[1]:
+        st.caption(enq.STAND_IN_NOTE)
     with st.container(horizontal=True, vertical_alignment="center"):
         kind = st.segmented_control("Show", ["All", "Site visits", "Enquiries"], default="All", key="enq-filter",
                                     label_visibility="collapsed", width="content") or "All"
@@ -409,9 +411,9 @@ def ensure_sample_requests(db, builder: Builder, listings: pd.DataFrame) -> None
     if db.scalar(select(enq.CatalogEnquiry.id).where(enq.CatalogEnquiry.builder_key == key,
                                                     enq.CatalogEnquiry.contact_name.like("%(sample)%")).limit(1)):
         return
-    own = listings[listings["builder_name"].map(enq.builder_key) == key] if not listings.empty else listings
+    own, _ = enq.own_listings(listings, builder)
     buyer = db.scalar(select(User).where(User.role == "buyer", ~User.email.like("demo.%")).order_by(User.id).limit(1))
-    if own.empty or buyer is None:
+    if own is None or own.empty or buyer is None:
         return
     rows = own.to_dict("records")
     now = datetime.utcnow()
@@ -425,7 +427,7 @@ def ensure_sample_requests(db, builder: Builder, listings: pd.DataFrame) -> None
         visit_day = (start + timedelta(days=2)).date() if kind == "visit" or target >= 3 else None
         item = enq.CatalogEnquiry(
             buyer_id=buyer.id, listing_id=int(row["id"]), project_name=str(row["project_name"]),
-            builder_name=str(row.get("builder_name") or builder.name), builder_key=key,
+            builder_name=builder.name, builder_key=key,
             locality=str(row.get("locality_slug") or "").replace("-", " ").title(), kind=kind,
             contact_name=f"{name} (sample)", phone=f"98{(i * 7919) % 100000000:08d}", email=f"{first}.{last}@example.com",
             message=message, visit_date=visit_day, visit_slot=enq.SLOTS[i % 3] if visit_day else "", visitors=people,

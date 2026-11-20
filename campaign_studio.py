@@ -265,11 +265,8 @@ def ensure_sample_campaigns(db, builder: Builder, listings: pd.DataFrame, photos
 # ---------- Setup pop-up ----------
 
 def _own_projects(listings: pd.DataFrame, builder: Builder) -> tuple[pd.DataFrame, str]:
-    key = enq.builder_key(builder.name)
-    own = listings[listings["builder_name"].map(enq.builder_key) == key] if not listings.empty else listings
-    if own.empty:
-        return listings, "None of the catalogue's projects are listed under your company, so for this demo you can pick any project."
-    return own, ""
+    own, stand_in = enq.own_listings(listings, builder)
+    return own, (enq.STAND_IN_NOTE if stand_in else "")
 
 
 @st.dialog("New campaign", width="large", icon=":material/campaign:")

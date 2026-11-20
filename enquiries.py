@@ -337,3 +337,24 @@ def connect_loan(db, enquiry: CatalogEnquiry, partner: str) -> None:
     partner = partner if partner in LOAN_PARTNERS else LOAN_PARTNERS[0]
     _log_and_tell(db, enquiry, f"Home loan advisor requested from {partner}", "A home loan advisor will call you",
                   f"An advisor from {partner} will call {enquiry.phone} within a working day about a loan for {enquiry.project_name}.")
+
+
+def own_listings(listings, builder) -> tuple:
+    """The builder's catalogue projects, or stand-ins when it has none yet.
+
+    Returns (projects, is_stand_in). Stand-ins are a few Bengaluru catalogue projects, so a builder
+    without catalogue projects (a sample account or a new sign-up) still sees a working demo.
+    """
+    if listings is None or listings.empty:
+        return listings, False
+    key = builder_key(builder.name)
+    own = listings[listings["builder_name"].map(builder_key) == key]
+    if not own.empty:
+        return own, False
+    pool = listings[listings["city_slug"] == "bangalore"] if "city_slug" in listings else listings
+    pool = pool if not pool.empty else listings
+    return pool.sort_values("id").head(5), True
+
+
+STAND_IN_NOTE = ("Your company has no projects in the PropClue catalogue yet, so this demo uses a few catalogue "
+                 "projects as stand-ins.")
