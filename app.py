@@ -3060,15 +3060,21 @@ def show_builder_demand(db, user: User) -> None:
         return
     st.html("<style>@media(min-width:721px){.stMainBlockContainer,.block-container{padding-left:1.25rem!important;"
             "padding-right:1.25rem!important;padding-top:76px!important;padding-bottom:0!important;max-width:none}}</style>")
+    loading = st.empty()
+    loading.html("<div style='height:calc(100dvh - 150px);min-height:420px;border:1px solid #dce7ed;border-radius:18px;"
+                 "display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;background:#f1f5f4'>"
+                 "<div style='width:38px;height:38px;border-radius:50%;border:3.5px solid #cfe9df;border-top-color:#1D9E75;"
+                 "animation:pcspin .8s linear infinite'></div><div style='font:700 13px Inter,sans-serif;color:#0f7a5c'>"
+                 "Mapping buyer demand…</div><style>@keyframes pcspin{to{transform:rotate(360deg)}}</style></div>")
     real = builder_demand.real_demand(db, listings)
+    filters = builder_demand.current_filters()
 
     def demand_loader(slugs: tuple[str, ...]) -> dict:
         base = load_area_highlights(slugs) or {}
         num = lambda v: float(v) if v not in (None, "") else None  # noqa: E731
-        sample = builder_demand.sample_demand(tuple((s, num(base.get(s, {}).get("price_psf")), num(base.get(s, {}).get("lifestyle")),
-                                                     num(base.get(s, {}).get("connectivity"))) for s in slugs))
-        records = builder_demand.filtered(pd.concat([sample, real], ignore_index=True) if not real.empty else sample)
-        demand = builder_demand.figures(records)
+        areas = tuple((s, num(base.get(s, {}).get("price_psf")), num(base.get(s, {}).get("lifestyle")),
+                       num(base.get(s, {}).get("connectivity"))) for s in slugs)
+        demand = builder_demand.demand_figures(areas, real, filters)
         return {s: {**base.get(s, {}), **demand.get(s, {})} for s in slugs}
 
     render_map_page(localities=localities, listings=listings, market_slug=st.session_state.get("market_slug", ""),
@@ -3076,7 +3082,7 @@ def show_builder_demand(db, user: User) -> None:
                     metrics=builder_demand.METRICS, default_metric="interest", metric_key="dm-metric",
                     area_sections=builder_demand.area_sections, region_sections=builder_demand.region_sections,
                     region_subtitle="Buyer demand across the areas inside", sidebar=builder_demand.sidebar_filters,
-                    assistant=False,
+                    assistant=False, on_ready=loading.empty,
                     note="Demand combines real enquiries and site visits made on PropClue with a sample of buyer interest "
                          "(searches, saves, enquiries and visits) for this demo. Buyer details are shown only as totals.")
 

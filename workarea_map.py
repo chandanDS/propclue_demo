@@ -250,7 +250,7 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
                     default_metric: str | None = None, metric_key: str = "wa-metric",
                     area_sections: Callable | None = None, region_sections: Callable | None = None,
                     region_subtitle: str = "Averages of the PropClue areas inside", sidebar: Callable | None = None,
-                    assistant: bool = True, note: str | None = None) -> None:
+                    assistant: bool = True, note: str | None = None, on_ready: Callable | None = None) -> None:
     """The drill-down map. Analyse uses the defaults; other pages pass their own measures, panels and filters."""
     pins = list(pins or [])
     metric_specs = metrics or METRICS
@@ -488,6 +488,8 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
             # Zoom in close to the project; the area outline stays as the work area around it.
             payload["active"]["bounds"] = [[lat - 0.004, lon - 0.004], [lat + 0.004, lon + 0.004]]
 
+    if on_ready:
+        on_ready()  # Clears any loading message the page put up while the figures were worked out.
     result = _COMPONENT(key="propclue-workarea-map", data=payload, width="stretch", height="content",
                         on_action_change=lambda: None)
     action = getattr(result, "action", None)
@@ -533,6 +535,7 @@ def render_map_page(*, localities: pd.DataFrame, listings: pd.DataFrame, market_
 _HTML = """
 <section class="wa-shell">
   <div class="wa-map" role="application" aria-label="PropClue map"></div>
+  <div class="wa-loading" role="status" aria-live="polite"><i></i><span>Loading the map…</span></div>
   <div class="wa-top">
     <div class="wa-zoom" aria-live="polite"><small>ZOOM LEVEL</small><nav class="wa-crumbs" aria-label="Where you are"></nav><span class="wa-zoom-num"></span></div>
     <form class="wa-ask" role="search" autocomplete="off">
@@ -563,6 +566,13 @@ _HTML = """
 _CSS = """
 .wa-shell{position:relative;width:100%;height:calc(100dvh - 132px);min-height:460px;border:1px solid #dce7ed;border-radius:18px;overflow:hidden;background:#e9eef1;font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#18232b}
 .wa-map{position:absolute!important;top:0;left:0;right:0;bottom:0;height:auto}
+.wa-loading{position:absolute;inset:0;z-index:1200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;
+  background:linear-gradient(120deg,#f1f5f4 0%,#e9efed 40%,#f1f5f4 80%);background-size:200% 100%;animation:wa-shimmer 1.6s linear infinite;
+  font-size:13px;font-weight:700;color:#0f7a5c;transition:opacity .35s ease}
+.wa-loading i{width:38px;height:38px;border-radius:50%;border:3.5px solid #cfe9df;border-top-color:#1D9E75;animation:wa-spin .8s linear infinite}
+.wa-shell.ready .wa-loading{opacity:0;pointer-events:none}
+@keyframes wa-spin{to{transform:rotate(360deg)}}
+@keyframes wa-shimmer{to{background-position:-200% 0}}
 .wa-top{position:absolute;top:12px;left:56px;z-index:960;display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:min(560px,calc(100% - 450px));pointer-events:none}
 .wa-top>*{pointer-events:auto}
 .wa-zoom{width:max-content;max-width:100%;z-index:900;display:flex;align-items:center;gap:.6rem;padding:.4rem .75rem;background:rgba(255,255,255,.95);border:1px solid #e1e8ec;border-radius:12px;box-shadow:0 4px 14px rgba(12,33,60,.1);font-size:12px}
@@ -886,6 +896,9 @@ export default function(component){
       parentElement.querySelector('.wa-zoom-num').textContent='z '+map.getZoom().toFixed(1);
     };
     if(fresh)requestAnimationFrame(()=>requestAnimationFrame(fit));
+    // Lift the loading cover once the shapes are on the map and it has a size to show them in.
+    const reveal=()=>{if(mapEl.clientHeight<50){setTimeout(reveal,120);return;}shell.classList.add('ready');};
+    requestAnimationFrame(()=>requestAnimationFrame(reveal));
   };
   ensureLeaflet(draw);
 }

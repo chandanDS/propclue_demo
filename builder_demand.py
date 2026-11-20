@@ -106,9 +106,21 @@ def sidebar_filters(side) -> None:
         side.multiselect(label, options, key=key, placeholder="Everyone")
 
 
-def filtered(records: pd.DataFrame) -> pd.DataFrame:
+def current_filters() -> tuple:
+    return tuple((key, tuple(sorted(st.session_state.get(key) or []))) for _, key, _ in FILTERS)
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def demand_figures(areas: tuple, real: pd.DataFrame, filters: tuple) -> dict[str, dict]:
+    """Per-area demand for one set of filters. Cached, so pills and repeat visits don't recompute it."""
+    sample = sample_demand(areas)
+    records = pd.concat([sample, real], ignore_index=True) if not real.empty else sample
+    return figures(filtered(records, dict(filters)))
+
+
+def filtered(records: pd.DataFrame, chosen_by_key: dict | None = None) -> pd.DataFrame:
     for label, key, options in FILTERS:
-        chosen = st.session_state.get(key) or []
+        chosen = list((chosen_by_key or {}).get(key, ())) if chosen_by_key is not None else (st.session_state.get(key) or [])
         if chosen and not records.empty:
             column = {"Budget": "budget", "Size": "size", "Buyer type": "buyer", "Age": "age",
                       "Household": "household", "Timeline": "timeline"}[label]
