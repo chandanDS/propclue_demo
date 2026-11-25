@@ -32,6 +32,9 @@ else
 fi
 psql_admin -Atc "SELECT 1 FROM pg_database WHERE datname='propclue_demo_app'" | grep -q 1 \
   || psql_admin -c "CREATE DATABASE propclue_demo_app OWNER propclue_demo"
+# The data pipelines' own database: registry, raw-run log, facts, marts and the on-demand queue.
+psql_admin -Atc "SELECT 1 FROM pg_database WHERE datname='propclue_demo_data'" | grep -q 1 \
+  || psql_admin -c "CREATE DATABASE propclue_demo_data OWNER propclue_demo"
 
 if [ "$(cat reload-seed)" = 1 ]; then
   psql_admin -c "DROP DATABASE IF EXISTS propclue_demo_catalogue WITH (FORCE)"
@@ -57,6 +60,9 @@ cat > "$CONF/app.env.new" <<ENV
 # Written by install-demo.sh, not by hand.
 PROPCLUE_SOURCE_DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_catalogue
 DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_app
+PROPCLUE_DATA_DATABASE_URL=postgresql+psycopg://propclue_demo:$PASS@127.0.0.1:5432/propclue_demo_data
+PROPCLUE_RAW_ROOT=/var/lib/propclue-demo/raw
+PROPCLUE_TMP=/var/lib/propclue-demo/tmp
 PROPCLUE_DEMO_PASSWORD=$DEMO_PASS
 PROPCLUE_DEMO_ACCOUNTS=demo.buyer@propclue.test,demo.builder@propclue.test,builder.godrej@propclue.test
 HOME=/var/lib/propclue-demo
@@ -115,9 +121,102 @@ StandardError=journal
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+# Data pipelines: an hourly run of every source whose cycle has passed, and a worker for
+# on-demand fetches the app queues. Same user and sandbox as the app.
+install -d -o propclue-demo -g propclue-demo -m 750 /var/lib/propclue-demo/raw /var/lib/propclue-demo/tmp
+cat > /etc/systemd/system/propclue-demo-pipelines.service <<UNIT
+[Unit]
+Description=PropClue data pipelines: run due sources
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=propclue-demo
+Group=propclue-demo
+WorkingDirectory=$APP
+EnvironmentFile=$CONF/app.env
+StateDirectory=propclue-demo
+ExecStart=$APP/venv/bin/python -m pipelines run due
+ExecStart=$APP/venv/bin/python -m pipelines queue-missing
+TimeoutStartSec=2h
+Nice=10
+CPUQuota=60%
+MemoryMax=1500M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoExecPaths=/
+ExecPaths=/usr/bin $APP/venv /usr/lib /lib /lib64
+StandardOutput=journal
+StandardError=journal
+UNIT
+cat > /etc/systemd/system/propclue-demo-pipelines.timer <<UNIT
+[Unit]
+Description=Run PropClue data pipelines every hour
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+cat > /etc/systemd/system/propclue-demo-worker.service <<UNIT
+[Unit]
+Description=PropClue data pipelines: on-demand worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=propclue-demo
+Group=propclue-demo
+WorkingDirectory=$APP
+EnvironmentFile=$CONF/app.env
+StateDirectory=propclue-demo
+ExecStart=$APP/venv/bin/python -m pipelines worker
+Restart=always
+RestartSec=10
+Nice=5
+CPUQuota=40%
+MemoryMax=600M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoExecPaths=/
+ExecPaths=/usr/bin $APP/venv /usr/lib /lib /lib64
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+echo ">> pipeline tables"
+runuser -u propclue-demo -- bash -c "set -a; . $CONF/app.env; set +a; cd $APP; exec venv/bin/python -m pipelines init"
+
 systemctl daemon-reload
-systemctl enable propclue-demo >/dev/null 2>&1
-systemctl restart propclue-demo
+systemctl enable propclue-demo propclue-demo-worker propclue-demo-pipelines.timer >/dev/null 2>&1
+systemctl restart propclue-demo propclue-demo-worker
+systemctl start propclue-demo-pipelines.timer
+# First run in the background; the Bengaluru map extract takes about 20 minutes.
+systemctl start --no-block propclue-demo-pipelines.service
 
 install -m 644 propclue-demo.nginx.conf /etc/nginx/sites-available/propclue-demo
 ln -sf /etc/nginx/sites-available/propclue-demo /etc/nginx/sites-enabled/propclue-demo

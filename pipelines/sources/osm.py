@@ -1,0 +1,285 @@
+"""Places nearby, metro stations and major roads from OpenStreetMap.
+
+The weekly Bengaluru load comes from Geofabrik's southern India extract. The shared Overpass
+service is used only on demand, for the few kilometres around one project outside loaded cities,
+because its operators ask that heavy or automated use go elsewhere.
+
+OpenStreetMap data is ODbL: commercial use is allowed with "Map data from OpenStreetMap" shown
+on the map, and these tables stay separate from our own data.
+"""
+from __future__ import annotations
+
+import json
+import time
+
+import requests
+from shapely.geometry import LineString
+
+from ..runner import Entity, Fact, Mapping, Output, Source
+
+OVERPASS = "https://overpass-api.de/api/interpreter"
+HEADERS = {"User-Agent": "propclue-data-pipeline/0.1"}
+BENGALURU = (12.80, 77.40, 13.20, 77.85)  # south, west, north, east
+
+PLACE_FILTERS = """
+  nwr["amenity"~"^(school|college|university|kindergarten)$"]{area};
+  nwr["amenity"~"^(hospital|clinic)$"]{area};
+  nwr["shop"="mall"]{area};
+  nwr["amenity"~"^(restaurant|cafe|fast_food)$"]["name"]{area};
+  nwr["office"~"^(it|company)$"]["name"]{area};
+  nwr["building"="office"]["name"]{area};
+  nwr["landuse"="commercial"]["name"~"tech|it park|sez|business park",i]{area};
+  node["railway"="station"]["station"="subway"]{area};
+  node["public_transport"="station"]["subway"="yes"]{area};
+"""
+ROAD_FILTER = 'way["highway"~"^(motorway|trunk|primary)$"]{area};'
+
+
+def _area(params: dict) -> str:
+    if "lat" in params:
+        return f"(around:{int(params.get('radius_m', 4000))},{params['lat']},{params['lon']})"
+    south, west, north, east = params.get("bbox", BENGALURU)
+    return f"({south},{west},{north},{east})"
+
+
+def _overpass(query: str) -> dict:
+    # Someone is waiting on the page, so retry briefly and fail clearly rather than wait minutes.
+    for attempt in range(3):
+        response = requests.post(OVERPASS, data={"data": query}, headers=HEADERS, timeout=120)
+        if response.status_code in (429, 502, 503, 504):
+            time.sleep(10 * (attempt + 1))
+            continue
+        response.raise_for_status()
+        return response.json()
+    response.raise_for_status()
+    return {}
+
+
+def _fetch(params: dict) -> tuple[bytes, str]:
+    area = _area(params)
+    places = _overpass(f"[out:json][timeout:240];({PLACE_FILTERS.format(area=area)});out center tags;")
+    roads = _overpass(f"[out:json][timeout:240];({ROAD_FILTER.format(area=area)});out geom tags;")
+    # Overpass stamps each answer with its own time; drop it so an unchanged map keeps its checksum.
+    for answer in (places, roads):
+        answer.pop("osm3s", None)
+    return json.dumps({"places": places.get("elements", []), "roads": roads.get("elements", [])},
+                      sort_keys=True).encode(), "json"
+
+
+GEOFABRIK = "https://download.geofabrik.de/asia/india/southern-zone/southern-zone-latest.osm.pbf"
+ROAD_CLASSES = {"motorway", "trunk", "primary"}
+
+
+def _wanted(tags: dict) -> str | None:
+    if tags.get("highway") in ROAD_CLASSES:
+        return "road"
+    amenity = tags.get("amenity")
+    if amenity in ("school", "college", "university", "kindergarten", "hospital", "clinic"):
+        return "place"
+    if amenity in ("restaurant", "cafe", "fast_food") and tags.get("name"):
+        return "place"
+    if tags.get("shop") == "mall":
+        return "place"
+    if tags.get("name") and (tags.get("office") in ("it", "company") or tags.get("building") == "office"):
+        return "place"
+    name = (tags.get("name") or "").casefold()
+    if tags.get("landuse") == "commercial" and any(word in name for word in ("tech", "it park", "sez", "business park")):
+        return "place"
+    if tags.get("station") == "subway" or (tags.get("public_transport") == "station" and tags.get("subway") == "yes"):
+        return "place"
+    return None
+
+
+def _fetch_extract(params: dict) -> tuple[bytes, str]:
+    """Stream Geofabrik's southern India extract, keep Bengaluru, delete the download.
+
+    Geofabrik publishes extracts for exactly this kind of use, unlike the shared Overpass service.
+    The cut is done in two passes so memory stays near 400 MB: nodes inside the box first, then the
+    ways that use them. Relations (a few large malls and parks) are left out for now.
+    """
+    import hashlib
+    import os
+    import tempfile
+    from array import array
+
+    import numpy as np
+    import osmium
+
+    from .. import db
+
+    south, west, north, east = params.get("bbox", BENGALURU)
+    md5 = requests.get(GEOFABRIK + ".md5", headers=HEADERS, timeout=60).text.split()[0]
+    cache = db.RAW_ROOT / "osm_bengaluru" / "extract-cache.json"
+    if cache.exists():
+        cached = json.loads(cache.read_text())
+        if cached.get("md5") == md5 and cached.get("bbox") == [south, west, north, east] and os.path.exists(cached["subset"]):
+            with open(cached["subset"], "rb") as handle:
+                return handle.read(), "json"
+
+    handle, path = tempfile.mkstemp(suffix=".osm.pbf", dir=os.environ.get("PROPCLUE_TMP"))
+    os.close(handle)
+    try:
+        digest = hashlib.md5()
+        with requests.get(GEOFABRIK, headers=HEADERS, stream=True, timeout=600) as response, open(path, "wb") as out:
+            response.raise_for_status()
+            for chunk in response.iter_content(1 << 20):
+                out.write(chunk)
+                digest.update(chunk)
+        if digest.hexdigest() != md5:
+            raise ValueError("The downloaded extract does not match Geofabrik's checksum")
+
+        ids, lats, lons, places = array("q"), array("d"), array("d"), []
+        for node in osmium.FileProcessor(path, osmium.osm.NODE):
+            location = node.location
+            if not location.valid():
+                continue
+            lat, lon = location.lat, location.lon
+            if south <= lat <= north and west <= lon <= east:
+                ids.append(node.id)
+                lats.append(lat)
+                lons.append(lon)
+                if len(node.tags):
+                    tags = dict(node.tags)
+                    if _wanted(tags) == "place":
+                        places.append({"type": "node", "id": node.id, "lat": lat, "lon": lon, "tags": tags})
+        order = np.argsort(np.frombuffer(ids, dtype=np.int64))
+        sorted_ids = np.frombuffer(ids, dtype=np.int64)[order]
+        lat_arr, lon_arr = np.frombuffer(lats, dtype=np.float64)[order], np.frombuffer(lons, dtype=np.float64)[order]
+
+        roads = []
+        for way in osmium.FileProcessor(path, osmium.osm.WAY):
+            if not len(way.tags):
+                continue
+            tags = dict(way.tags)
+            kind = _wanted(tags)
+            if kind is None:
+                continue
+            refs = np.fromiter((n.ref for n in way.nodes), dtype=np.int64)
+            if not len(refs) or not len(sorted_ids):
+                continue
+            slots = np.clip(np.searchsorted(sorted_ids, refs), 0, len(sorted_ids) - 1)
+            found = sorted_ids[slots] == refs
+            if not found.any():
+                continue
+            points = [{"lat": round(float(lat_arr[s]), 7), "lon": round(float(lon_arr[s]), 7)} for s in slots[found]]
+            if kind == "road":
+                roads.append({"type": "way", "id": way.id, "tags": tags, "geometry": points})
+            else:
+                center = {"lat": sum(p["lat"] for p in points) / len(points), "lon": sum(p["lon"] for p in points) / len(points)}
+                places.append({"type": "way", "id": way.id, "center": center, "tags": tags})
+    finally:
+        os.remove(path)
+
+    places.sort(key=lambda e: (e["type"], e["id"]))
+    roads.sort(key=lambda e: e["id"])
+    payload = json.dumps({"extract": GEOFABRIK, "md5": md5, "bbox": [south, west, north, east],
+                          "places": places, "roads": roads}, sort_keys=True).encode()
+    subset = db.RAW_ROOT / "osm_bengaluru" / "latest-subset.json"
+    subset.parent.mkdir(parents=True, exist_ok=True)
+    subset.write_bytes(payload)
+    cache.write_text(json.dumps({"md5": md5, "bbox": [south, west, north, east], "subset": str(subset)}))
+    return payload, "json"
+
+
+def category(tags: dict) -> str | None:
+    amenity, shop, office = tags.get("amenity"), tags.get("shop"), tags.get("office")
+    if tags.get("station") == "subway" or tags.get("subway") == "yes":
+        return "metro_station"
+    if amenity in ("school", "college", "university", "kindergarten"):
+        return "school"
+    if amenity in ("hospital", "clinic"):
+        return "hospital"
+    if shop == "mall":
+        return "mall"
+    if amenity in ("restaurant", "cafe", "fast_food"):
+        return "dining"
+    if office in ("it", "company") or tags.get("building") == "office" or tags.get("landuse") == "commercial":
+        return "office"
+    return None
+
+
+def _parse(payload: bytes, _params: dict) -> list[dict]:
+    data = json.loads(payload)
+    records = []
+    for element in data["places"]:
+        point = element.get("center") or {"lat": element.get("lat"), "lon": element.get("lon")}
+        tags = element.get("tags") or {}
+        records.append({"kind": "place", "id": f"osm-{element['type']}-{element['id']}", "tags": tags,
+                        "category": category(tags), "lat": point.get("lat"), "lon": point.get("lon")})
+    for element in data["roads"]:
+        tags = element.get("tags") or {}
+        records.append({"kind": "road", "id": f"osm-way-{element['id']}", "tags": tags,
+                        "category": tags.get("highway"),
+                        "line": [[p["lon"], p["lat"]] for p in element.get("geometry") or []]})
+    return records
+
+
+def _check(record: dict) -> str | None:
+    if not record["category"]:
+        return "outside our categories"
+    if record["kind"] == "place" and (record["lat"] is None or record["lon"] is None):
+        return "without a location"
+    if record["kind"] == "road" and len(record["line"]) < 2:
+        return "with too few points"
+    return None
+
+
+def _to_schema(records: list[dict], _params: dict) -> Output:
+    out = Output()
+    for record in records:
+        tags, rid = record["tags"], record["id"]
+        name = tags.get("name:en") or tags.get("name")
+        if record["kind"] == "road":
+            line = LineString(record["line"]).simplify(0.0002)
+            mid = line.interpolate(0.5, normalized=True)
+            geometry = {"type": "LineString", "coordinates": [[round(x, 5), round(y, 5)] for x, y in line.coords]}
+            out.entities.append(Entity("road", rid, name, mid.y, mid.x, geometry, {"class": record["category"]}))
+            out.facts += [Fact("road", rid, "name", name, "measured"),
+                          Fact("road", rid, "road_class", record["category"], "measured"),
+                          Fact("road", rid, "geometry", f"{len(geometry['coordinates'])} points", "measured")]
+            continue
+        location = {"lat": round(record["lat"], 6), "lon": round(record["lon"], 6)}
+        if record["category"] == "metro_station":
+            line_name = tags.get("line") or tags.get("colour") or tags.get("network")
+            out.entities.append(Entity("metro_station", rid, name, record["lat"], record["lon"],
+                                       attrs={"line": line_name}))
+            out.facts += [Fact("metro_station", rid, "name", name, "measured"),
+                          Fact("metro_station", rid, "line", line_name, "measured"),
+                          Fact("metro_station", rid, "status", "open", "measured"),
+                          Fact("metro_station", rid, "location", location, "measured")]
+            continue
+        out.entities.append(Entity("poi", rid, name, record["lat"], record["lon"], attrs={"category": record["category"]}))
+        out.facts += [Fact("poi", rid, "name", name, "measured"),
+                      Fact("poi", rid, "category", record["category"], "measured"),
+                      Fact("poi", rid, "location", location, "measured")]
+    return out
+
+
+MAPS = [
+    Mapping("tags.name:en or tags.name", "poi.name", "English name when present"),
+    Mapping("tags.amenity, shop, office, landuse", "poi.category", "Sorted into school, hospital, mall, dining, office"),
+    Mapping("node position or way centre", "poi.location", "Rounded to 6 decimals"),
+    Mapping("tags.name", "metro_station.name", "English name when present"),
+    Mapping("tags.line, colour, network", "metro_station.line", "First present"),
+    Mapping("station=subway", "metro_station.status", "Open: OSM maps stations in service"),
+    Mapping("node position", "metro_station.location", "Rounded to 6 decimals"),
+    Mapping("tags.name", "road.name", "As given"),
+    Mapping("tags.highway", "road.road_class", "Motorway, trunk or primary"),
+    Mapping("way geometry", "road.geometry", "Simplified to about 20 m"),
+]
+
+OSM_BENGALURU = Source(
+    id="osm_bengaluru", name="OpenStreetMap: Bengaluru", owner="OpenStreetMap contributors",
+    url=GEOFABRIK, licence="ODbL 1.0: attribution on the map, share-alike on the data",
+    access="Geofabrik daily extract, cut to Bengaluru", levels="Locality, project", cycle_hours=24 * 7,
+    status="active",
+    notes="Schools, hospitals, malls, dining, offices, metro stations and motorway, trunk and primary roads. "
+          "Areas mapped as relations are not included yet.",
+    maps=MAPS, fetch=_fetch_extract, parse=_parse, check=_check, to_schema=_to_schema)
+
+OSM_NEARBY = Source(
+    id="osm_nearby", name="OpenStreetMap: around one project", owner="OpenStreetMap contributors",
+    url="https://overpass-api.de", licence="ODbL 1.0: attribution on the map, share-alike on the data",
+    access="Overpass API, on demand", levels="Project", cycle_hours=None, status="active",
+    notes="Runs only when a project outside the loaded cities is opened. Covers 4 km around it.",
+    maps=MAPS, fetch=_fetch, parse=_parse, check=_check, to_schema=_to_schema, partial=True)

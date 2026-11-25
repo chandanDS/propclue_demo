@@ -220,6 +220,39 @@ erDiagram
   USERS ||--o{ AUDIT_LOGS : acts
 ```
 
+## Data pipelines
+
+`pipelines/` fetches every source, keeps the file as fetched, maps it onto one target schema and
+stores each value as a dated fact with its source and method. The plan behind it is the
+[PropClue data plan](https://claude.ai/artifact/Bn3iV5jnkMoPYUVG5tL9Tj); the live picture is the
+Data pipelines tab of the [map plan](https://claude.ai/artifact/LsNH4iuggvpLTqxp2d7YzJ).
+
+```bash
+python -m pipelines init                 # create the propclue_data database and tables
+python -m pipelines sources              # every source, its status and freshness
+python -m pipelines run catalogue_projects
+python -m pipelines run due              # every source whose cycle has passed
+python -m pipelines queue-missing        # queue nearby-places work for projects without it
+python -m pipelines worker               # take on-demand jobs (the app queues them)
+python -m pipelines status --out s.json  # what the dashboard shows
+```
+
+- **Target schema**: `pipelines/schema.py`. A field no source fills still appears, so coverage shows the gap.
+- **Sources**: `pipelines/sources/`. Running now: the PropClue catalogue (projects, localities,
+  builders), Area DNA, the builder portfolio editor, DataMeet boundaries and OpenStreetMap for
+  Bengaluru. Blocked or planned ones (Karnataka RERA, guidance values, RBI index, Census tables,
+  health and school registries, licensed market data) are registered so the gaps stay visible.
+- **Storage**: its own Postgres database, `PROPCLUE_DATA_DATABASE_URL` (locally `propclue_data` on
+  localhost:5433). Schemas `registry` (sources, runs, steps), `core` (entities), `obs` (facts, never
+  overwritten), `mart` (what the app reads) and `jobs` (the on-demand queue). Raw files go to
+  `PROPCLUE_RAW_ROOT` (`data/raw/` locally, not in git).
+- **On demand**: the project pop-up's Nearby tab queues a job when a project has no nearby places
+  yet. The worker fetches OpenStreetMap around it if needed and works out the nearest school,
+  hospital, office, mall, restaurant, metro station and main road. Travel times are estimates until
+  routing is added (T105).
+- **On the server**: `propclue-demo-pipelines.timer` runs due sources hourly and
+  `propclue-demo-worker` takes on-demand jobs. Logs: `journalctl -u propclue-demo-pipelines -u propclue-demo-worker`.
+
 ## Production: demo.propclue.com
 
 Production runs on PropFTX's shared Google Cloud VM (`shared-prod-vm1`, project

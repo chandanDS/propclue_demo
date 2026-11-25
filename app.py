@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import hashlib
 from collections import Counter
+
+from nearby import nearby_panel
 import html
 import hmac
 import os
@@ -3132,7 +3134,8 @@ def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, ci
         request_panel(db, user, listing, listing_id)
     tour_key = f"pd-tour-{listing_id}"
     sections = {"overview": ":material/info: Overview", "photos": ":material/photo_library: Photos",
-                "details": ":material/apartment: Project details", "area": ":material/insights: Area and legal"}
+                "details": ":material/apartment: Project details", "nearby": ":material/near_me: Nearby",
+                "area": ":material/insights: Area and legal"}
     section_key, last_key = f"pd-section-{listing_id}", f"pd-section-last-{listing_id}"
 
     def pick_tab() -> None:
@@ -3205,6 +3208,8 @@ def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, ci
             st.html(f"<div class='pc-facts'>{detail_rows}</div>")
         else:
             st.info("No further details for this project yet.", icon=":material/info:")
+    elif section == "nearby":
+        nearby_panel(listing_id, user.email if user is not None else None)
     elif section == "tour":
         with st.spinner("Loading the 3D floor plan…"):
             render_floorplan(key=f"fp3d-view-{int(listing['id'])}")
