@@ -11,6 +11,7 @@ on the map, and these tables stay separate from our own data.
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import requests
@@ -18,7 +19,9 @@ from shapely.geometry import LineString
 
 from ..runner import Entity, Fact, Mapping, Output, Source
 
-OVERPASS = "https://overpass-api.de/api/interpreter"
+OVERPASS_URLS = os.environ.get(
+    "PROPCLUE_OVERPASS_URLS",
+    "https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter").split(",")
 HEADERS = {"User-Agent": "propclue-data-pipeline/0.1"}
 BENGALURU = (12.80, 77.40, 13.20, 77.85)  # south, west, north, east
 
@@ -27,8 +30,8 @@ GEOFABRIK_ROOT = "https://download.geofabrik.de/"
 REGIONS = {
     "osm_india_south": ("asia/india/southern-zone-latest.osm.pbf", "South India: Bengaluru and Hyderabad", {
         "Bengaluru": BENGALURU, "Hyderabad": (17.20, 78.20, 17.60, 78.70)}),
-    "osm_india_west": ("asia/india/western-zone-latest.osm.pbf", "West India: Mumbai, Pune and Ahmedabad", {
-        "Mumbai": (18.88, 72.75, 19.35, 73.15), "Pune": (18.40, 73.70, 18.70, 74.05),
+    "osm_india_west": ("asia/india/western-zone-latest.osm.pbf", "West India: Mumbai region, Pune and Ahmedabad", {
+        "Mumbai region": (18.88, 72.75, 19.60, 73.20), "Pune": (18.40, 73.70, 18.70, 74.05),
         "Ahmedabad": (22.90, 72.45, 23.15, 72.70)}),
     "osm_india_north": ("asia/india/northern-zone-latest.osm.pbf", "North India: Delhi NCR", {
         "Delhi NCR": (28.40, 76.85, 28.90, 77.55)}),
@@ -60,16 +63,23 @@ def _area(params: dict) -> str:
 
 
 def _overpass(query: str) -> dict:
-    # Someone is waiting on the page, so retry briefly and fail clearly rather than wait minutes.
-    for attempt in range(3):
-        response = requests.post(OVERPASS, data={"data": query}, headers=HEADERS, timeout=120)
-        if response.status_code in (429, 502, 503, 504):
-            time.sleep(10 * (attempt + 1))
-            continue
-        response.raise_for_status()
-        return response.json()
-    response.raise_for_status()
-    return {}
+    """Ask each public Overpass instance in turn. Someone is waiting on the page, so retry briefly
+    and fail clearly rather than wait minutes. Some instances refuse cloud servers, hence the list."""
+    problems = []
+    for attempt in range(2):
+        for url in OVERPASS_URLS:
+            try:
+                response = requests.post(url, data={"data": query}, headers=HEADERS, timeout=120)
+            except requests.RequestException as error:
+                problems.append(f"{url.split('/')[2]}: {type(error).__name__}")
+                continue
+            if response.status_code in (429, 502, 503, 504):
+                problems.append(f"{url.split('/')[2]}: HTTP {response.status_code}")
+                continue
+            response.raise_for_status()
+            return response.json()
+        time.sleep(10 * (attempt + 1))
+    raise ConnectionError("No Overpass instance answered: " + "; ".join(problems[-4:]))
 
 
 def _fetch(params: dict) -> tuple[bytes, str]:
