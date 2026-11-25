@@ -145,6 +145,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS jobs_open_idx ON jobs.queue (kind, subject_id)
     WHERE status IN ('queued', 'running');
 """
 
+# One-off renames, safe to run every time.
+MIGRATIONS = """
+DO $$
+BEGIN
+  -- The Bengaluru map source became the south India region (Bengaluru and Hyderabad).
+  IF EXISTS (SELECT 1 FROM registry.sources WHERE id = 'osm_bengaluru') THEN
+    INSERT INTO registry.sources (id, name, status) VALUES ('osm_india_south', 'OpenStreetMap: South India', 'active')
+      ON CONFLICT (id) DO NOTHING;
+    UPDATE registry.runs SET source_id = 'osm_india_south' WHERE source_id = 'osm_bengaluru';
+    UPDATE obs.facts SET source_id = 'osm_india_south' WHERE source_id = 'osm_bengaluru';
+    UPDATE core.entities SET source_id = 'osm_india_south' WHERE source_id = 'osm_bengaluru';
+    DELETE FROM registry.sources WHERE id = 'osm_bengaluru';
+  END IF;
+END $$
+"""
+
 
 def data_url() -> str:
     return os.environ.get("PROPCLUE_DATA_DATABASE_URL", DEFAULT_URL)
@@ -173,3 +189,4 @@ def init(url: str | None = None) -> None:
         for statement in DDL.split(";\n"):
             if statement.strip():
                 connection.execute(text(statement))
+        connection.execute(text(MIGRATIONS))

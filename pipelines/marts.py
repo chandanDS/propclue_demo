@@ -17,7 +17,8 @@ from sqlalchemy.engine import Connection
 
 # When two sources give the same field, the first in this list wins on the card.
 PRECEDENCE = ["portfolio_listings", "project_context", "catalogue_projects", "catalogue_localities",
-              "area_dna", "catalogue_builders", "datameet_boundaries", "osm_bengaluru", "osm_nearby"]
+              "area_dna", "catalogue_builders", "datameet_boundaries", "osm_india_south", "osm_india_west",
+              "osm_india_north", "osm_gcc", "osm_nearby"]
 OUTSIDE = "outside-loaded-boundaries"
 
 

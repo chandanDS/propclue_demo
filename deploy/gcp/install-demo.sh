@@ -137,6 +137,7 @@ User=propclue-demo
 Group=propclue-demo
 WorkingDirectory=$APP
 EnvironmentFile=$CONF/app.env
+Environment=PYTHONUNBUFFERED=1
 StateDirectory=propclue-demo
 ExecStart=$APP/venv/bin/python -m pipelines run due
 ExecStart=$APP/venv/bin/python -m pipelines queue-missing
@@ -182,6 +183,7 @@ User=propclue-demo
 Group=propclue-demo
 WorkingDirectory=$APP
 EnvironmentFile=$CONF/app.env
+Environment=PYTHONUNBUFFERED=1
 StateDirectory=propclue-demo
 ExecStart=$APP/venv/bin/python -m pipelines worker
 Restart=always

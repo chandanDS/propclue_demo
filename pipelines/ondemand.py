@@ -196,7 +196,7 @@ def queue_missing(requested_by: str = "schedule", stale_days: int = 7) -> int:
             "WHERE e.entity_type = 'project' AND e.lat IS NOT NULL AND (c.project_id IS NULL "
             "OR c.computed_at < now() - make_interval(days => :d) "
             "OR c.computed_at < (SELECT max(finished_at) FROM registry.runs "
-            "                    WHERE source_id = 'osm_bengaluru' AND status = 'ok'))"), {"d": stale_days})]
+            "                    WHERE source_id LIKE 'osm_%' AND trigger <> 'on-demand' AND status = 'ok'))"), {"d": stale_days})]
     for project_id in ids:
         enqueue("project_context", project_id, requested_by)
     return len(ids)
