@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import hashlib
+from collections import Counter
+
+from nearby import nearby_panel
 import html
 import hmac
 import os
@@ -66,11 +69,26 @@ except AttributeError:
         database_module.DB_URL = fallback_url
         return str(fallback_path)
 
+import auth  # Registers the credential tables before boot_database() runs create_all.
+import map_pins  # Registers the map pin table too.
+import enquiries  # And the enquiry and notification tables.
+from builder_ui import ensure_portfolio, ensure_sample_requests, render_builder_enquiries, render_portfolio_header, render_portfolio_summary
+from campaign_studio import SocialCampaign, ensure_sample_campaigns, live_numbers as campaign_live_numbers, render_campaign_studio
+import builder_demand
+from portfolio_editor import render_portfolio_editor  # Also registers the listings table.
+import auth_ui
+from search_history import recent_searches, record_search
+from shell import apply_base_css, page_title, render_header
+from compare_ui import render_compare, render_project_compare
+from workarea_map import render_map_page
+from floorplan3d import render_floorplan
+from property_card import CARD_CSS, card_html, status_style
+from gallery import REPRESENTATIVE_NOTE, photo_carousel, photo_strip, project_photos
 from buyer_features import set_listing_favourite
 from buyer_workspace import render_dashboard, render_area_comparison
 from property_comparison import render_property_comparison
 from builder_workflow import campaign_audience
-from source_data import load_area_dna, load_catalog
+from source_data import load_area_dna, load_area_highlights, load_catalog, load_listing_photos
 try:
     from source_data import load_builder_directory
 except ImportError:
@@ -81,7 +99,7 @@ except ImportError:
 
 
 st.set_page_config(page_title="PropClue | Real estate intelligence", page_icon="⌂", layout="wide",
-                   initial_sidebar_state="collapsed")
+                   initial_sidebar_state="auto")
 
 
 DATABASE_FALLBACK_NOTICE = ""
@@ -105,6 +123,10 @@ def boot_database() -> bool:
             "The configured demo database is temporarily unavailable. "
             "This session is using temporary demo storage; changes may not persist."
         )
+    with SessionLocal() as session:
+        enquiries.ensure_demo_builder(session)
+        auth.ensure_demo_credentials(session, auth_ui.setting("PROPCLUE_DEMO_PASSWORD"),
+                                       auth_ui.setting("PROPCLUE_DEMO_ACCOUNTS"))
     return True
 
 
@@ -313,10 +335,10 @@ _HOVER_MAP_COMPONENT = st.components.v2.component(
     </section>
     """,
     css="""
-    .pc-hover-map-shell{position:relative;display:block;width:100%;height:610px;min-height:610px;border:1px solid #dce7ed;border-radius:20px;overflow:hidden;background:#fff;box-shadow:0 12px 34px rgba(12,33,60,.08);font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#102a43}
+    .pc-hover-map-shell{position:relative;display:block;width:100%;height:calc(100dvh - 132px);min-height:460px;border:1px solid #dce7ed;border-radius:20px;overflow:hidden;background:#fff;box-shadow:0 12px 34px rgba(12,33,60,.08);font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#102a43}
     .pc-hover-map-canvas{position:relative;display:block;height:100%;width:100%;min-width:0;background:#e9eef1}
     .pc-hover-map-canvas.leaflet-container{width:100%!important;height:100%!important;min-width:0!important;min-height:0!important}
-    .pc-hover-map-pane{position:absolute;z-index:500;top:0;right:0;width:min(36%,390px);height:100%;overflow-y:auto;padding:1.15rem 1rem;background:rgba(255,255,255,.97);box-shadow:-12px 0 30px rgba(12,33,60,.12);border-left:1px solid #e1e9ed;backdrop-filter:blur(10px)}
+    .pc-hover-map-pane{position:absolute;z-index:500;top:14px;right:14px;width:min(360px,calc(100% - 28px));max-height:calc(100% - 28px);overflow-y:auto;padding:1rem;background:rgba(255,255,255,.97);border:1px solid #e5eaee;border-radius:18px;box-shadow:0 18px 44px rgba(12,33,60,.18);backdrop-filter:blur(6px);opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity .15s,transform .15s,visibility .15s}.pc-hover-map-shell.pc-pane-open .pc-hover-map-pane{opacity:1;visibility:visible;transform:none}
     .pc-hover-map-kicker{font-size:.68rem;letter-spacing:.12em;font-weight:800;color:#0d9488;margin-bottom:.55rem}
     .pc-pane-title{font-size:1.08rem;font-weight:800;line-height:1.25;color:#102a43;margin-bottom:.25rem}
     .pc-pane-subtitle{font-size:.76rem;color:#647b8d;line-height:1.45;margin-bottom:.9rem}
@@ -335,7 +357,7 @@ _HOVER_MAP_COMPONENT = st.components.v2.component(
     .pc-pane-hover-title{font-weight:800;font-size:.85rem;color:#0b716b;line-height:1.3}
     .pc-pane-hover-detail{white-space:pre-line;font-size:.73rem;line-height:1.5;color:#38566b;margin-top:.35rem;overflow-wrap:anywhere}
     .pc-map-fallback{padding:1rem;color:#4a6478}
-    @media(max-width:850px){.pc-hover-map-shell{height:610px;min-height:610px}.pc-hover-map-canvas{height:100%;width:100%}.pc-hover-map-pane{top:auto;left:0;right:0;bottom:0;width:100%;height:42%;max-height:300px;padding:.85rem;background:rgba(255,255,255,.96);border-left:0;border-top:1px solid #e1e9ed}}
+    @media(max-width:850px){.pc-hover-map-shell{height:calc(100dvh - 150px);min-height:420px}.pc-hover-map-pane{top:auto;left:10px;right:10px;bottom:10px;width:auto;max-height:55%}}
     """,
     js="""
     export default function(component){
@@ -361,21 +383,27 @@ _HOVER_MAP_COMPONENT = st.components.v2.component(
         const note=d.note||'Hover a map pin to replace this area brief with its project or proximity details.';
         addText(pane,'div','pc-pane-note',note);
       };
+      const shell=parentElement.querySelector('.pc-hover-map-shell');
+      const openPane=()=>{clearTimeout(parentElement.__pcHide);shell.classList.add('pc-pane-open');};
+      const closePane=(delay=250)=>{clearTimeout(parentElement.__pcHide);parentElement.__pcHide=setTimeout(()=>shell.classList.remove('pc-pane-open'),delay);};
+      const paneBox=parentElement.querySelector('.pc-hover-map-pane');
+      if(paneBox&&!paneBox.__pcBound){paneBox.__pcBound=true;paneBox.addEventListener('mouseenter',openPane);paneBox.addEventListener('mouseleave',()=>closePane());}
       const renderFeature=(feature)=>{
         if(!feature){renderDefault();return;}
-        parentElement.__pcHasHovered=true;
+        parentElement.__pcHasHovered=true;openPane();
         pane.replaceChildren();
         addText(pane,'div','pc-pane-title',feature.name||feature.category||'Map detail');
         addText(pane,'div','pc-pane-subtitle',feature.category?feature.category+' · radius feature':(feature.kind==='project'?'Project listing · approximate map point':'Locality signal'));
         const box=addText(pane,'div','pc-pane-hover','');
-        addText(box,'div','pc-pane-hover-title','Selected by map hover');
+        
         addText(box,'div','pc-pane-hover-detail',safeDetail(feature.detail||feature.summary||'No additional source detail is available.'));
         if(feature.distance_km!==undefined&&feature.distance_km!==null){const grid=addText(pane,'div','pc-pane-grid','');const c=addText(grid,'div','pc-pane-metric','');addText(c,'div','pc-pane-label','Straight-line distance');addText(c,'div','pc-pane-value',Number(feature.distance_km).toFixed(1)+' km');}
         if(feature.building_age_demo!==undefined){const grid=pane.querySelector('.pc-pane-grid')||addText(pane,'div','pc-pane-grid','');const c=addText(grid,'div','pc-pane-metric','');addText(c,'div','pc-pane-label','Representative building age');addText(c,'div','pc-pane-value',feature.building_age_demo+' years · demo');}
         const d=data?.panel||{};
-        if(d.metrics?.length){const grid=addText(pane,'div','pc-pane-grid','');for(const item of d.metrics){const card=addText(grid,'div','pc-pane-metric','');addText(card,'div','pc-pane-label',item.label);addText(card,'div','pc-pane-value',item.value);}}
+        const own=feature.metrics||(feature.kind==='locality'?[]:d.metrics)||[];
+        if(own.length){const grid=addText(pane,'div','pc-pane-grid','');for(const item of own){const card=addText(grid,'div','pc-pane-metric','');addText(card,'div','pc-pane-label',item.label);addText(card,'div','pc-pane-value',item.value);}}
         if(d.amenities?.length){addText(pane,'div','pc-pane-section','Nearby radius signals');for(const item of d.amenities){const row=addText(pane,'div','pc-pane-row','');const left=addText(row,'div','','');addText(left,'div','pc-pane-place',item.name);addText(left,'div','pc-pane-category',item.category+' · intelligence_demo');addText(row,'div','pc-pane-distance',item.distance+' km');}}
-        addText(pane,'div','pc-pane-note','Map points and proximity estimates are approximate. Synthetic records carry the intelligence_demo label.');
+        addText(pane,'div','pc-pane-note','Most area figures are AI-generated estimates. Check them before you decide.');
       };
       const ensureLeaflet=(done)=>{
         const root=mapEl.getRootNode();
@@ -405,10 +433,11 @@ _HOVER_MAP_COMPONENT = st.components.v2.component(
         let map=parentElement.__pcHoverMap;
         if(parentElement.__pcContext!==data.context_id){parentElement.__pcContext=data.context_id;parentElement.__pcHasHovered=false;}
         const center=[Number(data.center_lat),Number(data.center_lon)];
+        if(map&&map.getContainer()!==mapEl){try{map.remove();}catch(e){}map=null;parentElement.__pcHoverMap=null;parentElement.__pcOverlay=null;parentElement.__pcBaseTileUrl=null;parentElement.__pcMapResizeObserver?.disconnect();parentElement.__pcMapResizeObserver=null;}
         if(!map){
           map=L.map(mapEl,{scrollWheelZoom:true}).setView(center,Number(data.zoom)||12);
           parentElement.__pcHoverMap=map;
-          map.on('mouseout',()=>{});
+          map.on('click',()=>shell&&shell.classList.remove('pc-pane-open'));
         }else if(parentElement.__pcCenter!==center.join(',')||parentElement.__pcZoom!==Number(data.zoom)){
           map.setView(center,Number(data.zoom)||12);
         }
@@ -437,6 +466,7 @@ _HOVER_MAP_COMPONENT = st.components.v2.component(
           const feature={...item,kind};
           marker.bindTooltip(String(item.name||item.category||'Map detail'),{direction:'top',opacity:.96,sticky:true});
           marker.on('mouseover',()=>renderFeature(feature));
+          marker.on('mouseout',()=>closePane());
           marker.on('click',()=>renderFeature(feature));
           marker.addTo(overlay);
         };
@@ -472,7 +502,7 @@ _HOVER_MAP_COMPONENT = st.components.v2.component(
 
 def render_hover_map(*, data: dict, key: str) -> None:
     """Render Leaflet map with in-component hover-to-side-pane details."""
-    _HOVER_MAP_COMPONENT(key=f"{key}-v13", data=data, width="stretch", height=610)
+    _HOVER_MAP_COMPONENT(key=f"{key}-v13", data=data, width="stretch", height="content")
 
 
 def track_buyer_data(db, user: User, module: str, items: list[dict], title: str = "") -> None:
@@ -593,20 +623,29 @@ def show_builder_portfolio(db, user: User, city: str):
     if not builder:
         st.error("This builder login is not linked to a demo builder account.")
         return
-    builder_workspace_banner(builder, city, "Your portfolio, at a glance", "Track project progress, prioritise follow-ups and turn buyer interest into the next conversation.")
+    try:
+        catalog_localities, catalog_listings = load_catalog()
+        labels, _ = available_market_labels(db)
+        ensure_portfolio(db, builder, catalog_listings, catalog_localities,
+                         lambda slug: "Bengaluru" if slug == "bangalore" else labels.get(slug, slug.title()))
+        ensure_sample_requests(db, builder, catalog_listings)
+        ensure_sample_campaigns(db, builder, catalog_listings, load_listing_photos())
+    except Exception:
+        db.rollback()  # The portfolio still shows whatever is already saved.
     projects = db.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city).order_by(Project.name)).all()
+    project_labels = {f"{p.name} · {p.locality.name}": p for p in projects}
+    with st.container(horizontal=True, vertical_alignment="center", key="ps-header"):
+        render_portfolio_header(builder.name, city, len(projects))
+        st.space("stretch")
+        selected_label = st.selectbox("Portfolio project", ["All projects", *project_labels], key="builder-mis-project",
+                                      label_visibility="collapsed", width=280) if projects else "All projects"
     if not projects:
-        st.info("No demo projects are assigned to this builder in the selected market.")
+        elsewhere = sorted(set(db.scalars(select(Project.city).where(Project.builder_id == builder.id)).all()))
+        st.info("You have no projects in this market." + (f" Your projects are in {', '.join(elsewhere)}. Switch the market at the top to see them." if elsewhere else ""))
         return
     booking_dates = builder_booking_history(projects)
-    project_labels = {f"{p.name} · {p.locality.name}": p for p in projects}
-    selected_label = st.selectbox("Portfolio project", ["All portfolio projects", *project_labels], key="builder-mis-project")
-    view_projects = projects if selected_label == "All portfolio projects" else [project_labels[selected_label]]
+    view_projects = projects if selected_label not in project_labels else [project_labels[selected_label]]
     selected_ids = [p.id for p in view_projects]
-    window_cols = st.columns(5)
-    for col, days, label in zip(window_cols, [1, 7, 30, 60, 90], ["Last day", "Last 7 days", "Last 30 days", "Last 60 days", "Last 90 days"]):
-        total = sum(sum((date.today() - dt).days < days for dt in booking_dates[p.id]) for p in view_projects)
-        col.metric(f"{label} · simulated bookings", f"{total:,}", help="Generated illustrative booking signals, not records from a booking or CRM system.", border=True)
     lead_records = builder_leads(db, builder.id, city)
     active_leads = [r for r in lead_records if r["Project record"].id in selected_ids and (datetime.utcnow() - r["Lead"].last_activity).days <= 30]
     followups = [r for r in lead_records if r["Project record"].id in selected_ids and lead_followup_due(r)]
@@ -615,42 +654,17 @@ def show_builder_portfolio(db, user: User, city: str):
         latest_obs = db.scalar(select(MarketObservation).where(MarketObservation.locality_id == project.locality_id).order_by(MarketObservation.month.desc()).limit(1))
         locality_project_count = max(1, db.scalar(select(func.count(Project.id)).where(Project.locality_id == project.locality_id)) or 1)
         total_inventory += int((latest_obs.available_units if latest_obs else 0) / locality_project_count)
-    avg_completion = round(sum(builder_completion(p) for p in view_projects) / len(view_projects))
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Engaged leads · 30d", len(active_leads), help="Builder-authorized demo leads with synthetic activity in the last 30 days.", border=True)
-    k2.metric("Follow-ups due", len(followups), help="Synthetic leads in New/Contact pending status or untouched for over 7 days.", border=True)
-    k3.metric("Inventory proxy", f"{total_inventory:,}", help="Locality availability divided across demo projects; this is not builder-held stock.", border=True)
-    k4.metric("Portfolio completion", f"{avg_completion}%", help="Synthetic project-status proxy; not an engineer-certified progress report.", border=True)
-    st.caption("Bookings, inventory allocation, engagement and completion are illustrative synthetic values. No actual booking register, builder inventory, construction reporting or CRM is connected.")
-    st.subheader("Project MIS")
-    rows = []
-    for p in view_projects:
-        latest_obs = db.scalar(select(MarketObservation).where(MarketObservation.locality_id == p.locality_id).order_by(MarketObservation.month.desc()).limit(1))
-        locality_project_count = max(1, db.scalar(select(func.count(Project.id)).where(Project.locality_id == p.locality_id)) or 1)
-        rows.append({"Project": p.name, "Locality": p.locality.name, "Stage": p.status,
-                     "Completion · demo": f"{builder_completion(p)}%", "Inventory · locality proxy": int((latest_obs.available_units if latest_obs else 0) / locality_project_count),
-                     "Bookings · 7d demo": sum((date.today() - dt).days < 7 for dt in booking_dates[p.id]),
-                     "Bookings · 30d demo": sum((date.today() - dt).days < 30 for dt in booking_dates[p.id]),
-                     "Engaged leads · 30d": sum(r["Project record"].id == p.id for r in active_leads),
-                     "Follow-up queue": sum(r["Project record"].id == p.id for r in followups),
-                     "Possession field": p.possession})
-    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True, alt="Builder portfolio management snapshot with synthetic bookings and inventory proxies")
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.markdown("#### Follow-up queue")
-        if followups:
-            st.dataframe(pd.DataFrame([{"Buyer": r["Buyer name"], "Project": r["Project"], "Status": r["Status"], "Last activity": r["Last activity"], "Next action": r["Next action"]} for r in followups[:12]]), width="stretch", hide_index=True)
-        else:
-            st.info("No follow-ups are due in this demo view.")
-    with right:
-        st.markdown("#### Launch pipeline")
-        launches = [p for p in view_projects if p.status.lower() == "new launch"]
-        if launches:
-            launch = launches[0]
-            st.write(f"**{launch.name}** · {launch.locality.name} · current project stage: {launch.status}")
-            st.caption("The model has no launch calendar. This is a current New Launch stage record, not a forecast date or committed launch plan.")
-        else:
-            st.write("Next launch: **not available**. No project is marked New Launch here, and no launch calendar or future-phase schedule is connected.")
+    view_names = {p.name for p in view_projects}
+    requests = [r for r in enquiries.builder_requests(db, builder) if selected_label not in project_labels or r.project_name in view_names]
+    campaigns = [c for c in db.scalars(select(SocialCampaign).where(SocialCampaign.builder_id == builder.id)).all()
+                 if c.status != "Draft" and (selected_label not in project_labels or c.project_name in view_names)]
+    render_portfolio_summary(
+        booking_dates=[d for p in view_projects for d in booking_dates[p.id]],
+        completion=[(p.name, builder_completion(p)) for p in view_projects],
+        engaged=len(active_leads), followups=len(followups), inventory=total_inventory,
+        stages=dict(Counter(p.status for p in view_projects)), requests=requests,
+        live_campaigns=sum(c.status == "Live" for c in campaigns),
+        campaign_enquiries=sum(int(campaign_live_numbers(c)["Enquiries"].sum()) for c in campaigns))
 
 
 def pricing_guidance(db, project: Project) -> dict:
@@ -908,114 +922,15 @@ def _public_landing_content(db) -> None:
 
 
 def login_screen(db):
-    auth_design.render_styles()
-    with st.container(key="auth-page", horizontal=True, horizontal_alignment="center"):
-        with st.container(key="auth-shell", width=480):
-            logo_col, home_col = st.columns([3, 1], vertical_alignment="center")
-            with logo_col:
-                auth_design.render_brand()
-            with home_col:
-                if st.button("Home", icon=":material/home:", key="auth-home", type="tertiary", width="stretch"):
-                    st.session_state["show_auth"] = False
-                    st.rerun()
-            with st.container(key="auth-card", border=True):
-                _login_form(db)
+    markets, _ = available_market_labels(db)
+    city_options = sorted(("Bengaluru" if slug == "bangalore" else label) for slug, label in markets.items())
 
-
-def _login_form(db):
-    if "login-mode" not in st.session_state:
-        st.session_state["login-mode"] = "Sign in"
-    mode = st.segmented_control("Account access", ["Sign in", "Create account"], key="login-mode", label_visibility="collapsed", width="stretch")
-    account_type = st.selectbox("Account type", ["Buyer", "Builder", "Channel partner"], key="login_account_type")
-    markets, has_live_market_data = available_market_labels(db)
-    if not has_live_market_data:
-        st.info("Live PropClue market data is unreachable right now. Showing demo market choices until the source database is available.")
-    if markets:
-        market_slugs = sorted(markets, key=lambda slug: markets[slug].casefold())
-        city_labels = {"Bengaluru" if slug == "bangalore" else markets[slug]: slug for slug in market_slugs}
-        city_options = list(city_labels)
-        preferred_city = "Bengaluru" if "Bengaluru" in city_labels else city_options[0]
-        city = st.selectbox("Market", city_options, index=city_options.index(preferred_city), key="login_market")
-        selected_market_slug = city_labels[city]
-    else:
-        st.warning("Live market options could not be loaded. You can still sign in to the demo.")
-        city = st.selectbox("Market", ["Bengaluru", "Delhi"], key="login_market-fallback")
-        selected_market_slug = "bangalore" if city == "Bengaluru" else "delhi"
-    builders = db.scalars(select(Builder).order_by(Builder.name)).all()
-    builder_by_name = {f"{x.name} · {x.city}": x for x in builders}
-    eligible_builders = {label: builder for label, builder in builder_by_name.items() if builder.city == city}
-    if account_type in {"Builder", "Channel partner"} and not eligible_builders:
-        st.info("This demo has no builder workspace linked to the selected live market. Choose Bengaluru or Delhi for a builder or channel-partner demo login.")
-    with st.form("demo_login_form", border=False):
-        username = st.text_input("Username or email", placeholder="you@example.com")
-        _password = st.text_input("Password", type="password", placeholder="Demo only; not validated")
-        selected_builder = None
-        if account_type in {"Builder", "Channel partner"} and eligible_builders:
-            selected_builder = st.selectbox("Builder company / requested partner affiliation", list(eligible_builders))
-        partner_company = st.text_input("Channel partner company", max_chars=120) if account_type == "Channel partner" else ""
-        record_interactions = st.checkbox("Record demo activity", value=True,
-                                          help="Hover and explore actions are stored as synthetic demo activity.")
-        action_label = "Create demo account" if mode == "Create account" else "Continue to demo"
-        submit = st.form_submit_button(action_label,
-                                       type="primary", width="stretch",
-                                       disabled=account_type in {"Builder", "Channel partner"} and not eligible_builders)
-    if submit:
-        raw_name = username.strip()
-        if not raw_name:
-            st.error("Enter a username to create or open a demo profile.")
-            st.stop()
-        if "@" in raw_name:
-            email = raw_name.lower()
-            display_name = raw_name.split("@", 1)[0]
-        else:
-            slug = re.sub(r"[^a-z0-9]+", ".", raw_name.lower()).strip(".") or "demo.user"
-            email = f"{slug}@propclue.test"
-            display_name = raw_name[:100]
-        role = account_type.lower()
-        role = {"channel partner": "channel_partner"}.get(role, role)
-        user = db.scalar(select(User).where(User.email == email))
-        if mode == "Create account" and user:
-            st.error("An account with this email already exists. Choose Sign in or use another email.")
-            st.stop()
-        if user and user.role != role:
-            st.error("That username already has a different demo role. Use another username or sign in with its saved role.")
-            st.stop()
-        selected_builder_row = builder_by_name.get(selected_builder) if selected_builder else None
-        builder_id = selected_builder_row.id if role == "builder" and selected_builder_row else None
-        if user:
-            user.name = display_name
-            user.city = city
-            user.role = role
-            user.builder_id = builder_id
-        else:
-            user = User(role=role, name=display_name, email=email, city=city,
-                        locality="Whitefield" if city == "Bengaluru" else "Dwarka", builder_id=builder_id)
-            db.add(user)
-            db.flush()
-        db.add(ConsentRecord(user_id=user.id, purpose="analytics", granted=record_interactions))
-        if role == "channel_partner":
-            profile = db.scalar(select(ChannelPartnerProfile).where(ChannelPartnerProfile.user_id == user.id))
-            if not profile:
-                profile = ChannelPartnerProfile(user_id=user.id)
-                db.add(profile)
-            profile.company_name = partner_company.strip() or display_name
-            profile.builder_id = selected_builder_row.id if selected_builder_row else None
-            profile.status = "Approved · demo"
-            profile.approved_at = datetime.utcnow()
-        db.add(AuditLog(actor_id=user.id, action="demo_login", detail=json.dumps({"role": role, "city": city})))
-        try:
-            db.commit()
-        except SQLAlchemyError as exc:
-            db.rollback()
-            st.error("Could not save the demo account. Refresh the app and try another email; if it continues, check the database connection.")
-            return
-        st.session_state.user_id = user.id
-        st.session_state.city_filter = city
-        st.session_state.market_slug = selected_market_slug
-        st.session_state.demo_session = str(uuid.uuid4())
-        st.session_state.auth_mode = "demo"
+    def go_home() -> None:
+        st.session_state["show_auth"] = False
+        st.query_params.clear()
         st.rerun()
 
+    auth_ui.render_auth(db, city_options, go_home)
 
 
 def brand_lockup(compact: bool = False):
@@ -1792,395 +1707,47 @@ def show_area_agent_report(db, user: User, area: pd.Series, doc: dict,
         status_col.caption("Review state: " + st.session_state.get(f"area_agent_review_{area['slug']}", "Pending human review"))
 
 
+def gis_prototype_toggle() -> None:
+    with st.sidebar:
+        st.divider()
+        st.toggle("GIS prototype", key="map-gis-prototype",
+                  help="The parcel and boundary prototype. It is separate from the live map.")
+
+
 def show_map(db, user: User, city: str, show_header: bool = True):
-    """Interactive locality map, isolated HSR building prototype, and area agent review."""
-    if show_header:
-        top_header("Map intelligence", "Explore a market spatially. Lock an area to see nearby signals, project context and an evidence-aware assistant.")
-        st.markdown("""
-        <style>
-        .pc-map-intro{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 1.2rem;margin:.25rem 0 1rem;border:1px solid rgba(14,116,109,.17);border-radius:18px;background:linear-gradient(115deg,rgba(13,148,136,.09),rgba(255,255,255,.96) 54%,rgba(245,158,11,.08));box-shadow:0 8px 26px rgba(15,35,58,.05)}
-        .pc-map-intro h3{margin:0;color:#102a43;font-size:1.12rem;letter-spacing:-.02em}.pc-map-intro p{margin:.25rem 0 0;color:#60758a;font-size:.88rem}
-        .pc-map-badges{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.45rem}.pc-map-badge{border:1px solid #dce8ed;border-radius:999px;background:rgba(255,255,255,.9);padding:.35rem .65rem;color:#38536b;font-size:.76rem;font-weight:700;white-space:nowrap}.pc-map-badge.live{color:#087e70;background:#e9f8f4;border-color:#c8ebe2}.pc-map-badge.demo{color:#9a5a06;background:#fff6e5;border-color:#f5dfae}
-        .pc-map-context{padding:.95rem 1.1rem;border-radius:16px;background:#0c213c;color:#f4f8fb;box-shadow:0 14px 35px rgba(12,33,60,.15);margin:.6rem 0 1rem}.pc-map-context small{display:block;color:#a9c4d4;letter-spacing:.08em;text-transform:uppercase;font-weight:700;font-size:.69rem}.pc-map-context strong{display:block;font-size:1.12rem;margin:.15rem 0}.pc-map-context span{color:#cfdae3;font-size:.86rem}
-        </style>
-        <div class="pc-map-intro"><div><h3>PropClue Spatial Intelligence</h3><p>Search a market, lock a locality, then explore projects and amenity signals around it.</p></div><div class="pc-map-badges"><span class="pc-map-badge live">● Live project catalogue</span><span class="pc-map-badge demo">● Approximate map points</span><span class="pc-map-badge demo">● Demo radius places</span></div></div>
-        """, unsafe_allow_html=True)
-    map_modes = ["Locality map", "Compare areas", "GIS intelligence"]
-    map_mode = st.segmented_control("Map workspace", map_modes, default=map_modes[0], required=True, key="map-layer-mode-v4")
-    if map_mode == "GIS intelligence":
+    """Drill-down map: India, state, district, area and project, one active work area at a time."""
+    if st.session_state.get("map-gis-prototype"):
+        gis_prototype_toggle()
         from gis_intelligence import render_gis_intelligence
         render_gis_intelligence()
         return
-    market_slug = st.session_state.get("market_slug", "")
     try:
-        all_localities, all_listings = load_catalog()
+        localities, listings = load_catalog()
     except Exception as exc:
-        st.error("Could not load live PropClue map data from PostgreSQL.", icon=":material/error:")
-        st.caption(f"Connection error type: {type(exc).__name__}.")
+        st.error("Map data isn't available right now. Try again in a minute.", icon=":material/cloud_off:")
+        st.caption(f"Connection detail: {type(exc).__name__}.")
         return
-    localities = all_localities[all_localities["city_slug"] == market_slug].copy()
-    listings = all_listings[all_listings["city_slug"] == market_slug].copy()
-    if map_mode == "Compare areas":
-        render_area_comparison(db, user, localities, listings, market_slug)
-        return
-    localities = localities.dropna(subset=["latitude", "longitude"])
-    if localities.empty:
-        st.info("The selected market has no mapped locality centroids in PostgreSQL.")
-        return
-
-    localities = localities.sort_values("name").reset_index(drop=True)
-    listing_counts_all = listings["locality_match_slug"].dropna().value_counts().to_dict()
-    price_low = listings["price_min"].fillna(listings["price_max"])
-    price_high = listings["price_max"].fillna(listings["price_min"])
-    price_values = pd.concat([price_low, price_high]).dropna().astype(float)
-    project_types = sorted(listings["project_type"].dropna().astype(str).unique().tolist())
-    localities["active_listings"] = localities["slug"].map(listing_counts_all).fillna(0).astype(int)
-    locality_slugs = localities["slug"].astype(str).tolist()
-    hsr_slug = "bangalore-hsr-layout"
-    zoomedin_demo_mode = False
-    requested_area = st.session_state.pop("map_open_area", None)
-    requested_query = st.session_state.pop("landing_locality_query", "")
-    if requested_query:
-        matches = localities[localities["name"].fillna("").str.casefold().str.contains(requested_query.casefold(), regex=False)]
-        if not matches.empty:
-            requested_area = str(matches.iloc[0]["slug"])
-        else:
-            st.info(f"No locality matched '{requested_query}' in this market. Choose a market or locality below.")
-    if requested_area in locality_slugs:
-        st.session_state["live-map-center-v3"] = requested_area
-        st.session_state.pop("locked_area_slug", None)
-    locked_slug = st.session_state.get("locked_area_slug")
-    if locked_slug in set(locality_slugs):
-        # Keep the selected locality, map center, radius layer and assistant context in sync.
-        st.session_state["live-map-center-v3"] = str(locked_slug)
-    preferred_center = max(locality_slugs, key=lambda slug: listing_counts_all.get(slug, 0))
-    property_labels: dict[int, str] = {}
-    if zoomedin_demo_mode:
-        center_slug = hsr_slug
-        st.caption("Demo map is centred on HSR Layout automatically. Generated parcels and buildings are separate from live listings.")
-        selected_property_id = None
-        selected_property = None
-    else:
-        map_filter_cols = st.columns([1.2, 1.8, 1, 1.15, 2.1, 1.4, .85, 1.45, .85], gap="small", vertical_alignment="bottom")
-        with map_filter_cols[0]:
-            center_slug = st.selectbox(
-                "Search locality", locality_slugs, index=locality_slugs.index(preferred_center),
-                format_func=lambda slug: str(localities.loc[localities["slug"] == slug, "name"].iloc[0]),
-                key="live-map-center-v3",
-                help="Choose the locality that anchors the search radius.",
-            )
-        locality_projects = listings[listings["locality_match_slug"].astype(str) == str(center_slug)].copy()
-        property_ids = [int(value) for value in locality_projects["id"].dropna().tolist()]
-        property_labels = {
-            int(row.id): f"{row.project_name} · {row.builder_name or 'Builder not provided'}"
-            for row in locality_projects.itertuples(index=False)
-        }
-        property_key = f"live-map-property-v1-{center_slug}"
-        if locked_slug == center_slug and st.session_state.get("locked_project_id") in property_ids:
-            st.session_state[property_key] = int(st.session_state["locked_project_id"])
-        with map_filter_cols[1]:
-            selected_property_id = st.selectbox(
-                "Search property · optional",
-                options=[None, *property_ids],
-                format_func=lambda project_id: "All properties in this locality" if project_id is None else property_labels.get(int(project_id), "Project"),
-                key=property_key,
-                help="Search projects in the selected locality. Selecting one filters the project pins; use Lock search to keep the radius focused on it.",
-            )
-        selected_property = locality_projects.loc[locality_projects["id"] == selected_property_id].iloc[0] if selected_property_id is not None else None
-        radius_km = map_filter_cols[2].slider("Radius (km)", 1, 50, 20, key="live-map-radius-v2")
-        zoom_label = map_filter_cols[3].selectbox("Map scale", ["District overview", "Locality", "Street / precinct"], index=1, key="live-map-scale-v2")
-        zoom = {"District overview": 9.5, "Locality": 12.5, "Street / precinct": 15.5}[zoom_label]
-        if not price_values.empty:
-            minimum_cr = max(0.0, round(float(price_values.min()) / 10_000_000, 1))
-            maximum_cr = max(minimum_cr + 0.1, round(float(price_values.max()) / 10_000_000, 1))
-            if maximum_cr <= minimum_cr:
-                maximum_cr = minimum_cr + 0.1
-            price_range = map_filter_cols[4].slider("Price (₹ Cr)", min_value=minimum_cr, max_value=maximum_cr,
-                value=(minimum_cr, maximum_cr), step=0.1, key="live-map-price-range")
-            include_unpriced = map_filter_cols[5].toggle("Unpriced", value=False, key="live-map-include-unpriced")
-            in_price = (price_high >= price_range[0] * 10_000_000) & (price_low <= price_range[1] * 10_000_000)
-            if include_unpriced:
-                in_price |= price_low.isna() & price_high.isna()
-            matching_listings = listings[in_price].copy()
-        else:
-            matching_listings = listings.copy()
-            price_range = None
-            include_unpriced = True
-            map_filter_cols[4].caption("Price unavailable")
-            map_filter_cols[5].caption("All prices")
-        selected_types = map_filter_cols[6].multiselect("Property type", project_types, default=project_types, key="live-map-project-types")
-        show_heatmap = map_filter_cols[7].toggle("Heatmap", value=True, key="live-map-show-heatmap")
-        heatmap_signal = map_filter_cols[8].selectbox("Heat signal", ["Project coverage", "Locality score"], key="live-map-heat-signal",
-            help="Coverage uses active catalogue rows; locality score uses its connected score field. Neither is a valuation.")
-    center = localities.loc[localities["slug"] == center_slug].iloc[0]
-    st.markdown("#### Lock a locality or a property radius")
-    lock_col, status_col = st.columns([1, 2], vertical_alignment="center")
-    if lock_col.button("Lock search & run analysis", key="lock-live-map-area-v2", type="primary"):
-        st.session_state["locked_area_slug"] = center_slug
-        st.session_state["locked_area_name"] = str(center["name"])
-        st.session_state["locked_project_id"] = int(selected_property_id) if selected_property_id is not None else None
-        st.session_state.pop("area_agent_review", None)
-    if lock_col.button("Unlock area", key="unlock-live-map-area"):
-        st.session_state.pop("locked_area_slug", None)
-        st.session_state.pop("locked_area_name", None)
-        st.session_state.pop("locked_project_id", None)
-        st.session_state.pop("area_agent_review", None)
-    locked_slug = st.session_state.get("locked_area_slug")
-    locked_in_market = bool(locked_slug and locked_slug in set(locality_slugs))
-    if locked_in_market:
-        locked_name = localities.loc[localities["slug"] == locked_slug, "name"]
-        locked_project_label = property_labels.get(int(st.session_state.get("locked_project_id")), "") if st.session_state.get("locked_project_id") else ""
-        status_col.success(f"Locked: {locked_project_label + ' · ' if locked_project_label else ''}{locked_name.iloc[0]} · radius and analysis follow this search")
-    else:
-        status_col.caption("Search a locality, optionally narrow to a project, then lock the radius. The supervisor report appears here.")
-
-    if zoomedin_demo_mode:
-        radius_km = st.session_state.get("live-map-radius-v2", 20)
-        zoom = 17.2
-        price_range = None
-        include_unpriced = True
-        selected_types = project_types
-        show_heatmap = True
-        heatmap_signal = "Project coverage"
-        matching_listings = listings.copy()
-    if selected_types:
-        matching_listings = matching_listings[matching_listings["project_type"].isin(selected_types)]
-    else:
-        matching_listings = matching_listings.iloc[0:0]
-    heatmap_listings = matching_listings.copy()
-    if selected_property_id is not None:
-        matching_listings = matching_listings[matching_listings["id"] == int(selected_property_id)]
-
-    map_center_lat = float(center["latitude"])
-    map_center_lon = float(center["longitude"])
-    if selected_property is not None:
-        selected_point_frame = property_map_points(pd.DataFrame([selected_property.to_dict()]), localities)
-        if not selected_point_frame.empty:
-            map_center_lat = float(selected_point_frame.iloc[0]["latitude"])
-            map_center_lon = float(selected_point_frame.iloc[0]["longitude"])
-
-    locked_row = None
-    if locked_in_market:
-        locked_row = localities.loc[localities["slug"] == locked_slug].iloc[0]
+    st.html("<style>@media(min-width:721px){.stMainBlockContainer,.block-container{padding-left:1.25rem!important;"
+            "padding-right:1.25rem!important;padding-top:76px!important;padding-bottom:0!important;max-width:none}}</style>")
+    def add_pin(kind, label, lat, lon):
         try:
-            locked_doc = load_area_dna(str(locked_row["slug"]), str(locked_row.get("mongodb_id") or "")) or {}
-        except Exception:
-            locked_doc = {}
-        locked_area_listings = listings[listings["locality_match_slug"] == locked_slug]
+            return map_pins.add_pin(db, user.id, kind, label, lat, lon)
+        except SQLAlchemyError:
+            db.rollback()
+            return "Your pin couldn't be saved just now. Try again in a moment."
 
-    hsr_demo_parcels = pd.DataFrame()
-    if zoomedin_demo_mode:
-        st.warning("SYNTHETIC ZOOM-IN DEMO · HSR Layout · Every parcel, building footprint, price, unit count and trend in this overlay is invented and labeled `zoomedin_demo`.")
-        hsr_demo_parcels = make_hsr_zoomin_demo(float(center["latitude"]), float(center["longitude"]))
-        demo_price_bounds = (
-            int(hsr_demo_parcels["asking_psf"].min() // 500 * 500),
-            int((hsr_demo_parcels["asking_psf"].max() + 499) // 500 * 500),
-        )
-        demo_asking_range = st.slider(
-            "Synthetic building ask filter (₹/sq ft) · zoomedin_demo",
-            min_value=demo_price_bounds[0], max_value=demo_price_bounds[1],
-            value=demo_price_bounds, step=500, key="hsr-zoomedin-demo-price-filter",
-        )
-        hsr_demo_parcels = hsr_demo_parcels[
-            hsr_demo_parcels["asking_psf"].between(*demo_asking_range)
-        ].copy()
-
-    localities["distance_km"] = localities.apply(
-        lambda row: distance_km(map_center_lat, map_center_lon, float(row["latitude"]), float(row["longitude"])),
-        axis=1,
-    )
-    nearby = localities[localities["distance_km"] <= radius_km].copy()
-    listing_counts = matching_listings["locality_match_slug"].dropna().value_counts().to_dict()
-    heatmap_counts = heatmap_listings["locality_match_slug"].dropna().value_counts().to_dict()
-    localities["matching_listings"] = localities["slug"].map(listing_counts).fillna(0).astype(int)
-    localities["heatmap_listings"] = localities["slug"].map(heatmap_counts).fillna(0).astype(int)
-    if heatmap_signal == "Project coverage":
-        maximum_count = max(heatmap_counts.values(), default=0)
-        localities["heat_weight"] = localities["heatmap_listings"].map(lambda count: float(count) / maximum_count if maximum_count else 0.0)
-    else:
-        score_values = pd.to_numeric(localities["composite_score"], errors="coerce")
-        score_scale = 100.0 if score_values.max(skipna=True) > 10 else 10.0
-        localities["heat_weight"] = (score_values / score_scale).clip(0, 1).fillna(0.0)
-    nearby = nearby.copy()
-    nearby["matching_listings"] = nearby["slug"].map(listing_counts).fillna(0).astype(int)
-    nearby["heat_weight"] = nearby["slug"].map(dict(zip(localities["slug"], localities["heat_weight"]))).fillna(0.0)
-    # Show every mapped locality inside the search radius, including areas with no exact listing.
-    map_points = nearby.copy()
-    map_points["point_radius_m"] = map_points.apply(lambda row: 280 if row["slug"] == center_slug else min(650, 130 + 55 * int(row["matching_listings"])), axis=1)
-    map_points["fill_color"] = map_points.apply(
-        lambda row: [245, 158, 11, 235] if row["slug"] == center_slug else ([13, 148, 136, 220] if row["matching_listings"] > 0 else [100, 116, 139, 155]), axis=1)
-    map_points["map_color"] = map_points.apply(lambda row: "#f59e0b" if row["slug"] == center_slug else ("#0d9488" if row["matching_listings"] > 0 else "#94a3b8"), axis=1)
-    map_points["map_size"] = map_points["matching_listings"].map(lambda count: min(55, 18 + int(count) * 8)).astype(float)
-    map_points["distance_display"] = map_points["distance_km"].map(lambda value: f"{value:.1f} km")
-    map_points["detail"] = map_points.apply(
-        lambda row: f"{row['distance_display']} from center · {row['matching_listings']} matched listings · locality score {float(row['composite_score']):.1f}/10" if pd.notna(row["composite_score"]) else f"{row['distance_display']} from center · {row['matching_listings']} matched listings · score not available",
-        axis=1,
-    )
-    listing_price_ranges = {}
-    for slug, group in matching_listings.dropna(subset=["locality_match_slug"]).groupby("locality_match_slug"):
-        values = pd.concat([group["price_min"], group["price_max"]]).dropna()
-        if not values.empty:
-            listing_price_ranges[str(slug)] = f" · listed {money(values.min(), True)}–{money(values.max(), True)}"
-    map_points["detail"] = map_points.apply(lambda row: row["detail"] + listing_price_ranges.get(str(row["slug"]), " · no listed price"), axis=1)
-    map_points["name"] = map_points["name"].astype(str)
-    project_map_source = matching_listings[matching_listings["locality_match_slug"].astype(str).isin(set(nearby["slug"].astype(str)))].copy()
-    project_points = property_map_points(project_map_source, nearby)
-    poi_points = pd.DataFrame()
-    if locked_in_market and locked_row is not None:
-        poi_points = intelligence_demo_pois(
-            map_center_lat, map_center_lon, radius_km, str(locked_row["slug"])
-        )
-    clicked_slug = None
-    clicked_demo_parcel = None
-    if zoomedin_demo_mode:
-        if not hsr_demo_parcels.empty:
-            valid_ids = set(hsr_demo_parcels["parcel_id"])
-            selected_demo_id = st.session_state.get("hsr-zoomedin-demo-selected-parcel")
-            if selected_demo_id not in valid_ids:
-                selected_demo_id = hsr_demo_parcels.iloc[0]["parcel_id"]
-            hsr_fig = hsr_demo_figure(hsr_demo_parcels, float(center["latitude"]), float(center["longitude"]), str(selected_demo_id))
-            st.plotly_chart(hsr_fig, width="stretch", key="hsr-zoomedin-demo-map-v2",
-                            config={"displayModeBar": True, "scrollZoom": True},
-                            alt="Zoomable HSR synthetic building-block map with hover details for each sample parcel")
-            st.caption("Land use colors: residential (teal), mixed use (orange), commercial (blue). Each parcel is a generated polygon; the smaller gold inset is a sample building footprint. Hover for asking price, floors, units, absorption and trend. Drag to zoom and use the toolbar to reset.")
-    else:
-        st.markdown(
-            f'<div class="pc-map-context"><small>Area lens · {radius_km} km radius</small><strong>{html.escape(str(locked_row["name"] if locked_in_market and locked_row is not None else center["name"]))}</strong><span>{"Area locked · hover a property or amenity to open its detail in the side pane." if locked_in_market else "Lock this locality to reveal nearby signals. Hover map pins for details."}</span></div>',
-            unsafe_allow_html=True,
-        )
-        focus = locked_row if locked_in_market and locked_row is not None else center
+    def remove_pin(pin_id):
         try:
-            focus_doc = (locked_doc if locked_in_market else load_area_dna(str(focus["slug"]), str(focus.get("mongodb_id") or ""))) or {}
-        except Exception:
-            focus_doc = {}
-        real = focus_doc.get("real_estate", {}) if isinstance(focus_doc, dict) else {}
-        quality_label = focus_doc.get("meta", {}).get("data_quality", "not specified") if isinstance(focus_doc, dict) else "not specified"
-        poi_panel = intelligence_demo_pois(map_center_lat, map_center_lon, radius_km, str(focus["slug"])) if locked_in_market else pd.DataFrame()
-        demo_identity = f"project:{int(selected_property['id'])}" if selected_property is not None else f"locality:{focus['slug']}"
-        age_seed = int(hashlib.sha256(f"{demo_identity}:representative-age:intelligence_demo".encode()).hexdigest()[:8], 16)
-        building_age = 1 + age_seed % 35
-        def score_text(value, fallback):
-            try:
-                score = float(value) if pd.notna(value) else fallback
-                score = score / 10 if score > 10 else score
-                return f"{max(0, min(10, score)):.1f}/10" + ("" if pd.notna(value) else " · demo")
-            except (TypeError, ValueError):
-                return f"{fallback:.1f}/10 · demo"
-        panel_metrics = [
-            {"label": "Lifestyle score", "value": score_text(focus.get("lifestyle_score"), 6.5)},
-            {"label": "Commute score · proxy", "value": score_text(focus.get("connectivity_score"), 6.2)},
-            {"label": "Building age", "value": f"{building_age} years · demo"},
-            {"label": "Locality score", "value": f"{float(focus['composite_score']):.1f}/10" if pd.notna(focus.get("composite_score")) else "Not stored"},
-        ]
-        if isinstance(real, dict):
-            panel_metrics += [
-                {"label": "Apartment ask", "value": f"₹{float(real['avg_sale_psf_apartment']):,.0f}/sq ft" if real.get("avg_sale_psf_apartment") else "Not stored"},
-                {"label": "6-month price trend", "value": f"{float(real['price_trend_pct_6m']):+.1f}%" if real.get("price_trend_pct_6m") is not None else "Not stored"},
-            ]
-        def component_records(frame, kind):
-            if frame is None or frame.empty:
-                return []
-            result = json.loads(frame.to_json(orient="records", date_format="iso"))
-            for item in result:
-                item["kind"] = kind
-            return result
-        poi_records = component_records(poi_panel, "amenity")
-        map_payload = {
-            "center_lat": map_center_lat, "center_lon": map_center_lon, "zoom": zoom,
-            "radius_km": radius_km if locked_in_market else 0,
-            "show_heatmap": show_heatmap,
-            "context_id": f"{market_slug}:{center_slug}:{locked_slug or ''}:{getattr(selected_property, 'id', '')}",
-            "localities": component_records(map_points, "locality"),
-            "projects": component_records(project_points, "project"),
-            "pois": poi_records,
-            "panel": {
-                "title": str(focus["name"]),
-                "subtitle": f"{'Area locked' if locked_in_market else 'Area preview'} · {radius_km:g} km radius · source quality: {quality_label}",
-                "metrics": panel_metrics,
-                "amenities": [{"category": str(row.category), "name": str(row.name), "distance": f"{float(row.distance_km):.1f}"} for row in poi_panel.itertuples(index=False)],
-                "note": "Hover over any locality, project or radius point to show its details here. Distances and places labeled intelligence_demo are synthetic, straight-line estimates.",
-            },
-        }
-        render_hover_map(data=map_payload, key=f"hover-map-v5-{market_slug}-{center_slug}")
-        radius_anchor = str(selected_property["project_name"]) if selected_property is not None else str(center["name"])
-        st.caption(f"Radius centered on {radius_anchor}. Project coordinates are approximate locality offsets. Map hover updates the adjacent detail pane; base map attribution: © OpenStreetMap contributors.")
-        st.session_state["assistant_map_context"] = {"name": str(focus["name"]), "project_name": str(selected_property["project_name"]) if selected_property is not None else "", "slug": str(focus["slug"]), "latitude": map_center_lat, "longitude": map_center_lon, "radius_km": float(radius_km)}
-        assistant_launcher(db, user, city, context_label=radius_anchor)
+            map_pins.remove_pin(db, user.id, int(pin_id))
+        except (SQLAlchemyError, ValueError):
+            db.rollback()
+
+    render_map_page(localities=localities, listings=listings, market_slug=st.session_state.get("market_slug", ""),
+                    highlights_loader=load_area_highlights, project_points=property_map_points, money=money,
+                    pins=map_pins.list_pins(db, user.id), on_pin_add=add_pin, on_pin_remove=remove_pin)
+    gis_prototype_toggle()
 
 
-    nearby_slugs = set(nearby["slug"].astype(str))
-    radius_listings = matching_listings[matching_listings["locality_match_slug"].astype(str).isin(nearby_slugs)].copy()
-    focus_slug = str(locked_slug) if locked_in_market else str(center_slug)
-    focus = localities.loc[localities["slug"].astype(str) == focus_slug].iloc[0]
-    unlocated_count = int(matching_listings["locality_match_slug"].isna().sum())
-    stats = st.columns(4)
-    stats[0].metric("Localities in radius", f"{len(nearby):,}", border=True)
-    stats[1].metric("Listings in radius", f"{len(radius_listings):,}", border=True)
-    stats[2].metric("Listings without exact area match", f"{unlocated_count:,}", border=True)
-    stats[3].metric("Center locality score", f"{float(center['composite_score']):.1f}/10" if pd.notna(center["composite_score"]) else "Not scored", border=True)
-    st.markdown("**Map legend**　🟠 selected area　🟢 locality with matching active projects　⚪ no exact project match")
-    st.markdown("### Area Intelligence")
-    if locked_in_market and locked_row is not None:
-        with st.container(border=True):
-            show_area_agent_report(db, user, locked_row, locked_doc, locked_area_listings)
-    else:
-        st.info("Choose a locality or property, lock the radius, and its area intelligence will appear here.", icon=":material/lock_open:")
-    st.session_state["map_compare_context"] = {
-        "market_slug": market_slug, "center_slug": center_slug, "radius_km": float(radius_km),
-        "listing_ids": [int(value) for value in radius_listings["id"].dropna().tolist()],
-        "locality_slugs": list(nearby_slugs), "selected_types": list(selected_types),
-    }
-
-    if zoomedin_demo_mode:
-        st.divider()
-        st.subheader("HSR Layout parcel/building prototype · zoomedin_demo")
-        st.caption("This isolated synthetic layer demonstrates the analytics possible after verified building/parcel GIS is onboarded. All labels carry the `zoomedin_demo` suffix; none are real project or land records.")
-        if hsr_demo_parcels.empty:
-            st.info("No mock parcels fall in the selected synthetic price band.")
-        else:
-            if clicked_demo_parcel in set(hsr_demo_parcels["parcel_id"]):
-                st.session_state["hsr-zoomedin-demo-selected-parcel"] = clicked_demo_parcel
-            parcel_ids = hsr_demo_parcels["parcel_id"].tolist()
-            default_parcel = st.session_state.get("hsr-zoomedin-demo-selected-parcel")
-            if default_parcel not in parcel_ids:
-                default_parcel = parcel_ids[0]
-            selected_parcel_id = st.selectbox(
-                "Inspect mock building / parcel",
-                parcel_ids, index=parcel_ids.index(default_parcel),
-                format_func=lambda parcel_id: str(hsr_demo_parcels.loc[hsr_demo_parcels["parcel_id"] == parcel_id, "name"].iloc[0]),
-                key="hsr-zoomedin-demo-selected-parcel",
-            )
-            selected_parcel = hsr_demo_parcels.loc[hsr_demo_parcels["parcel_id"] == selected_parcel_id].iloc[0]
-            demo_metrics = st.columns(4)
-            demo_metrics[0].metric("Mock parcels", f"{len(hsr_demo_parcels):,}", border=True)
-            demo_metrics[1].metric("Median synthetic ask", f"₹{hsr_demo_parcels['asking_psf'].median():,.0f}/sq ft", border=True)
-            demo_metrics[2].metric("Sample available units", f"{int(hsr_demo_parcels['available_units'].sum()):,}", border=True)
-            demo_metrics[3].metric("Median mock absorption", f"{hsr_demo_parcels['absorption_pct'].median():.1f}%/month", border=True)
-            detail_cols = st.columns(4)
-            detail_cols[0].metric("Land use · mock", selected_parcel["land_use"], border=True)
-            detail_cols[1].metric("Floors · mock", str(int(selected_parcel["floors"])), border=True)
-            detail_cols[2].metric("Mock homes", str(int(selected_parcel["units"])), border=True)
-            detail_cols[3].metric("Mock YoY change", f"{selected_parcel['yoy_pct']:+.1f}%", border=True)
-            above_baseline = int((hsr_demo_parcels["asking_psf"] > 12_000).sum())
-            strongest = hsr_demo_parcels.sort_values("absorption_pct", ascending=False).iloc[0]
-            st.info(
-                f"Synthetic insight: {above_baseline} of {len(hsr_demo_parcels)} mock parcels are above the ₹12,000/sq ft demo reference; "
-                f"{strongest['name']} has the highest modeled absorption at {strongest['absorption_pct']:.1f}%/month. These are invented scenario values."
-            )
-            land_use_summary = hsr_demo_parcels.groupby("land_use", as_index=False).agg(
-                median_asking_psf=("asking_psf", "median"), sample_parcels=("parcel_id", "count"),
-            )
-            land_use_summary = land_use_summary.rename(columns={"land_use": "Land use · mock", "median_asking_psf": "Median mock ask · ₹/sq ft", "sample_parcels": "Mock parcels"})
-            st.dataframe(land_use_summary, width="stretch", hide_index=True,
-                         alt="Synthetic HSR Layout parcel counts and median asking price by mock land-use category")
-            st.caption(f"Selected mock IDs: {selected_parcel['parcel_id']} / {selected_parcel['building_id']}. Suffix `zoomedin_demo` marks all generated geometry and insight values.")
-
-    if st.button("Record this map search", key="live-map-record-search"):
-        add_event(db, user.id, "Map area searched", locality=str(center["name"]),
-                  context={"market_slug": market_slug, "radius_km": radius_km,
-                           "price_range_cr": price_range if not price_values.empty else None,
-                           "matched_listings": len(matching_listings), "source": "live PropClue database"})
-        st.success("Map search saved to this demo profile's interaction history.")
 def builder_leads(db, builder_id: int, city: str | None = None):
     stmt = select(Lead, User, Project).join(User, Lead.buyer_id == User.id).join(Project, Lead.project_id == Project.id).where(Lead.builder_id == builder_id)
     rows = db.execute(stmt).all()
@@ -2743,12 +2310,17 @@ def assistant_answer(db, user: User, city: str, question: str) -> str:
     return "Ask about a project’s USP or demo legal checklist, a locality’s QoQ/YoY trend, nearby highlights, or select a project to get a focused answer."
 
 
+@st.dialog("Ask PropClue AI", width="large", icon=":material/auto_awesome:")
+def ai_dialog(db, user: User, city: str, context_label: str = "") -> None:
+    show_assistant(db, user, city, with_header=False, context_label=context_label, in_dialog=True)
+
+
 def assistant_launcher(db, user: User, city: str, context_label: str = "") -> None:
     with st.popover("Ask PropClue", icon=":material/chat_bubble:", type="primary", key="propclue-launcher", help="Open your property research assistant"):
         show_assistant(db, user, city, with_header=False, floating=True, context_label=context_label)
 
 
-def show_assistant(db, user: User, city: str, with_header: bool = True, floating: bool = False, context_label: str = ""):
+def show_assistant(db, user: User, city: str, with_header: bool = True, floating: bool = False, context_label: str = "", in_dialog: bool = False):
     if with_header:
         top_header("Ask PropClue", "A little clarity for your next property decision.")
     conv_key = f"conversation_id_{user.id}"
@@ -2765,7 +2337,8 @@ def show_assistant(db, user: User, city: str, with_header: bool = True, floating
     with st.container(key="propclue-chat"):
         chat_eyebrow = "YOUR BUILDER COMPANION" if is_builder else "YOUR PROPERTY COMPANION"
         chat_subtitle = "Clear priorities for your next buyer conversation." if is_builder else "A little clarity. A more confident next step."
-        st.html(f"<div class='pc-chat-heading'><div class='pc-chat-mark'>P<span>✦</span></div><div><div class='pc-chat-eyebrow'>{chat_eyebrow}</div><h3>Ask PropClue</h3><p>{chat_subtitle}</p></div></div>")
+        if not in_dialog:
+            st.html(f"<div class='pc-chat-heading'><div class='pc-chat-mark'>P<span>✦</span></div><div><div class='pc-chat-eyebrow'>{chat_eyebrow}</div><h3>Ask PropClue</h3><p>{chat_subtitle}</p></div></div>")
         st.caption(f":material/location_on: {city} · Builder workspace" if is_builder else f":material/location_on: {context_label or city} · Property research")
         if is_builder and messages:
             with st.expander("Suggested questions"):
@@ -2805,7 +2378,7 @@ def show_assistant(db, user: User, city: str, with_header: bool = True, floating
             answer = assistant_answer(db, user, city, question.strip())
             db.add_all([AIMessage(conversation_id=cid, role="user", content=question.strip()), AIMessage(conversation_id=cid, role="assistant", content=answer)])
             db.commit()
-        st.rerun()
+        st.rerun(scope="fragment" if in_dialog else "app")
 
 
 def show_activity(db, user: User):
@@ -2952,11 +2525,56 @@ def show_admin(db, user: User):
 
 
 def show_buyer_dashboard(db, user: User, city: str):
+    render_my_requests(db, user)
     render_dashboard(db, user, city, load_catalog, show_buyer_requests)
 
 
+def show_compare(db, user: User, city: str):
+    page_title("Compare")
+    market_slug = st.session_state.get("market_slug", "")
+    try:
+        all_localities, all_listings = load_catalog()
+    except Exception as exc:
+        st.error("Area data isn't available right now. Try again in a minute.", icon=":material/cloud_off:")
+        st.caption(f"Connection detail: {type(exc).__name__}.")
+        return
+    localities = all_localities[all_localities["city_slug"] == market_slug]
+    listings = all_listings[all_listings["city_slug"] == market_slug]
+    if localities.empty:
+        st.info("This city has no published areas yet. Choose another city at the top.")
+        return
+
+    tray_key = f"catalog-tray-{market_slug}"
+    mode_key = "compare-mode"
+    if mode_key not in st.session_state:
+        st.session_state[mode_key] = "Projects" if st.session_state.get(tray_key) else "Areas"
+    with st.container(key="pd-tabs-row"):
+        mode = st.segmented_control("Compare", ["Projects", "Areas"], key=mode_key, required=True,
+                                    format_func=lambda m: {"Projects": ":material/apartment: Projects",
+                                                           "Areas": ":material/location_on: Areas"}[m],
+                                    label_visibility="collapsed")
+    if mode == "Projects":
+        st.caption("Pick up to four projects. The highlight in each row shows a fact, like the lowest price. Which one suits you depends on what you need.")
+        render_project_compare(listings, localities, load_area_highlights, tray_key)
+        if user.role == "buyer" and len(st.session_state.get(tray_key, [])) >= 2:
+            if st.button("Score these against my family's needs", icon=":material/family_restroom:", type="primary",
+                         key="compare-needs-btn"):
+                st.session_state["compare-dialog-opened"] = True
+                compare_dialog(db, user, market_slug, listings.copy(), localities)
+        return
+
+    st.caption("Pick up to three areas to see them side by side.")
+
+    def save(slugs: list[str]) -> None:
+        db.add(AreaComparison(user_id=user.id, city_slug=market_slug, area_slugs_json=json.dumps(slugs)))
+        db.commit()
+
+    render_compare(localities, listings, load_area_dna, on_save=save)
+
+
 def show_market_workspace(db, user: User, city: str):
-    top_header("Search Property", "Search the live project catalogue and open a focused Area / Project Brief.")
+    page_title("Search property")
+    st.html(f"<style>{CARD_CSS}</style>")
     show_source_catalog(db, st.session_state.get("market_slug"), city, user=user)
     previous = db.scalars(select(SavedProperty).where(SavedProperty.user_id == user.id)).all()
     if previous:
@@ -3332,6 +2950,317 @@ def show_builder_score_panel(city_listings: pd.DataFrame, listing: pd.Series, ci
         st.caption("Google Maps · rating and rating count fetched live for this view. Data is not stored. Verify the profile match before use.")
 
 
+@st.dialog("Score against your family's needs", width="large", icon=":material/family_restroom:")
+def compare_dialog(db, user: User, city_slug: str, listings: pd.DataFrame, localities: pd.DataFrame) -> None:
+    widget_key, tray_key = f"property-compare-{city_slug}", f"catalog-tray-{city_slug}"
+    if st.session_state.pop("compare-dialog-opened", False) or widget_key not in st.session_state:
+        st.session_state[widget_key] = list(st.session_state.get(tray_key, []))
+    render_property_comparison(db, user, city_slug, listings, localities, load_area_dna)
+    st.session_state[tray_key] = list(st.session_state.get(widget_key, []))
+
+
+def request_panel(db, user: User, listing: dict, listing_id: int) -> None:
+    """Send enquiry and Schedule a site visit, with the form, inside the project pop-up."""
+    mode_key, done_key = f"pd-req-{listing_id}", f"pd-req-done-{listing_id}"
+    builder = str(listing.get("builder_name") or "the builder")
+    active = [r for r in enquiries.buyer_requests(db, user.id, listing_id) if enquiries.is_open(r) or r.status == "Booked"]
+
+    def pick(mode: str) -> None:
+        st.session_state[mode_key] = None if st.session_state.get(mode_key) == mode else mode
+        st.session_state.pop(done_key, None)
+
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"pd-req-row-{listing_id}"):
+        st.button("Schedule a site visit", icon=":material/event_available:", key=f"pd-req-visit-{listing_id}",
+                  type="primary", on_click=pick, args=("visit",))
+        st.button("Send enquiry", icon=":material/forum:", key=f"pd-req-enquiry-{listing_id}", on_click=pick, args=("enquiry",))
+        for r in active[:2]:
+            label = "Visit" if r.kind == "visit" else "Enquiry"
+            st.badge(f"{label}: {r.status}", icon=":material/schedule:", color="orange" if r.status in {"New", "Requested"} else "green")
+    if st.session_state.get(done_key):
+        st.success(st.session_state[done_key], icon=":material/check_circle:")
+    mode = st.session_state.get(mode_key)
+    if not mode:
+        return
+    with st.form(f"pd-req-form-{listing_id}", border=True):
+        st.markdown("**Book a site visit**" if mode == "visit" else "**Ask the builder**")
+        a, b = st.columns(2)
+        name = a.text_input("Your name", value=user.name, max_chars=100)
+        phone = b.text_input("Mobile number", placeholder="98765 43210", max_chars=16)
+        email = st.text_input("Email", value=user.email, max_chars=180)
+        visit_date, slot, people, topics = None, "", 1, []
+        if mode == "visit":
+            c, d, e = st.columns([2, 3, 1])
+            visit_date = c.date_input("Date", value=enquiries.earliest_visit_date(), min_value=enquiries.earliest_visit_date(),
+                                      max_value=date.today() + timedelta(days=60), format="DD/MM/YYYY")
+            slot = d.selectbox("Time", enquiries.SLOTS)
+            people = e.number_input("People", 1, 10, 2)
+            message = st.text_area("Anything the site team should know? (optional)", max_chars=1000, height=80,
+                                   placeholder="For example: we'd like to see a 3 BHK show flat and the clubhouse.")
+        else:
+            topics = st.pills("What would you like?", ["Price sheet", "Floor plans", "Payment plan", "Loan offers",
+                                                      "Possession date", "Unit availability"], selection_mode="multi")
+            message = st.text_area("Your question", max_chars=2000, height=90,
+                                   placeholder="For example: is a 3 BHK on a higher floor available?")
+        consent = st.checkbox(f"Share my name, mobile number and email with {builder} for this request.")
+        sent = st.form_submit_button("Request the visit" if mode == "visit" else "Send enquiry", type="primary")
+    if sent:
+        problems = []
+        if not name.strip():
+            problems.append("Add your name.")
+        if (issue := enquiries.phone_problem(phone)):
+            problems.append(issue)
+        if "@" not in email:
+            problems.append("Add an email address.")
+        if mode == "enquiry" and not (message.strip() or topics):
+            problems.append("Pick what you'd like, or type a question.")
+        if not consent:
+            problems.append(f"Tick the box so {builder} can contact you.")
+        if problems:
+            st.error(" ".join(problems))
+            return
+        text = message.strip()
+        if topics:
+            text = ("Interested in: " + ", ".join(topics) + ".\n" + text).strip()
+        try:
+            enquiries.submit(db, user, listing, mode, name=name, phone=phone, email=email, message=text,
+                             visit_date=visit_date, visit_slot=slot, visitors=int(people))
+        except SQLAlchemyError:
+            db.rollback()
+            st.error("Your request couldn't be sent just now. Try again in a moment.")
+            return
+        st.session_state[mode_key] = None
+        st.session_state[done_key] = (f"Visit requested for {visit_date:%a %d %b}, {slot.split(',')[0].lower()}. "
+                                      if mode == "visit" else "Enquiry sent. ") + \
+            f"{builder} will get back to you, and you'll see updates under the bell at the top."
+        st.rerun(scope="fragment")
+
+
+def render_my_requests(db, user: User) -> None:
+    items = enquiries.buyer_requests(db, user.id)
+    if not items:
+        return
+    st.markdown("#### Your enquiries and site visits")
+    for r in items[:12]:
+        flow = [step.status for step in enquiries.FLOWS[r.kind]]
+        reached = flow.index(r.status) + 1 if r.status in flow else len(flow)
+        when = f" · {enquiries.when_text(r)}" if r.kind == "visit" else ""
+        with st.container(border=True):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.markdown(f"**{r.project_name}** · {'Site visit' if r.kind == 'visit' else 'Enquiry'}{when}")
+                st.space("stretch")
+                st.badge(r.status, color="green" if r.status == "Booked" else "gray" if r.status == enquiries.CLOSED else "blue")
+            st.progress(reached / len(flow), text=f"{r.builder_name} · updated {enquiries.age_text(r.updated_at)}")
+
+
+def show_builder_demand(db, user: User) -> None:
+    """Where buyer demand comes from, on the same map as Analyse."""
+    try:
+        localities, listings = load_catalog()
+    except Exception as exc:
+        st.error("Map data isn't available right now. Try again in a minute.", icon=":material/cloud_off:")
+        st.caption(f"Connection detail: {type(exc).__name__}.")
+        return
+    st.html("<style>@media(min-width:721px){.stMainBlockContainer,.block-container{padding-left:1.25rem!important;"
+            "padding-right:1.25rem!important;padding-top:76px!important;padding-bottom:0!important;max-width:none}}</style>")
+    loading = st.empty()
+    loading.html("<div style='height:calc(100dvh - 150px);min-height:420px;border:1px solid #dce7ed;border-radius:18px;"
+                 "display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;background:#f1f5f4'>"
+                 "<div style='width:38px;height:38px;border-radius:50%;border:3.5px solid #cfe9df;border-top-color:#1D9E75;"
+                 "animation:pcspin .8s linear infinite'></div><div style='font:700 13px Inter,sans-serif;color:#0f7a5c'>"
+                 "Mapping buyer demand…</div><style>@keyframes pcspin{to{transform:rotate(360deg)}}</style></div>")
+    real = builder_demand.real_demand(db, listings)
+    filters = builder_demand.current_filters()
+
+    def demand_loader(slugs: tuple[str, ...]) -> dict:
+        base = load_area_highlights(slugs) or {}
+        num = lambda v: float(v) if v not in (None, "") else None  # noqa: E731
+        areas = tuple((s, num(base.get(s, {}).get("price_psf")), num(base.get(s, {}).get("lifestyle")),
+                       num(base.get(s, {}).get("connectivity"))) for s in slugs)
+        demand = builder_demand.demand_figures(areas, real, filters)
+        return {s: {**base.get(s, {}), **demand.get(s, {})} for s in slugs}
+
+    render_map_page(localities=localities, listings=listings, market_slug=st.session_state.get("market_slug", ""),
+                    highlights_loader=demand_loader, project_points=property_map_points, money=money,
+                    metrics=builder_demand.METRICS, default_metric="interest", metric_key="dm-metric",
+                    area_sections=builder_demand.area_sections, region_sections=builder_demand.region_sections,
+                    region_subtitle="Buyer demand across the areas inside", sidebar=builder_demand.sidebar_filters,
+                    assistant=False, on_ready=loading.empty,
+                    note="Demand combines real enquiries and site visits made on PropClue with a sample of buyer interest "
+                         "(searches, saves, enquiries and visits) for this demo. Buyer details are shown only as totals.")
+
+
+def show_portfolio_page(db, user: User, city: str) -> None:
+    """Portfolio stats, then the listings the builder maintains for buyers."""
+    show_builder_portfolio(db, user, city)
+    builder = db.get(Builder, user.builder_id) if user.builder_id else None
+    if builder is None:
+        return
+    try:
+        _, listings = load_catalog()
+        photos = load_listing_photos()
+    except Exception:
+        listings, photos = pd.DataFrame(columns=["id", "project_name", "builder_name"]), {}
+    st.divider()
+    render_portfolio_editor(db, builder, listings, photos)
+
+
+def show_builder_enquiries(db, user: User) -> None:
+    try:
+        _, listings = load_catalog()
+    except Exception:
+        listings = pd.DataFrame(columns=["id", "project_name", "builder_name"])
+    render_builder_enquiries(db, user, listings, page_title)
+
+
+def show_builder_campaigns(db, user: User) -> None:
+    try:
+        _, listings = load_catalog()
+        photos = load_listing_photos()
+    except Exception:
+        st.error("Project data isn't available right now. Try again in a minute.", icon=":material/cloud_off:")
+        return
+    render_campaign_studio(db, user, listings, photos, page_title)
+
+
+@st.dialog("Project details", width="large", icon=":material/apartment:", on_dismiss="rerun")
+def property_details_dialog(db, listing: dict, city_localities: pd.DataFrame, city_label: str, user: User | None = None) -> None:
+    def shown(value, fallback="Not provided"):
+        return str(value) if value is not None and not (isinstance(value, float) and pd.isna(value)) and str(value).strip() else fallback
+
+    st.markdown(f"### {html.escape(str(listing['project_name']))}")
+    st.caption(f"{shown(listing.get('builder_name'), 'Builder not provided')} · {listing['Type']} · {listing['Locality']}, {city_label}")
+    listing_id = int(listing["id"])
+    if user is not None and user.role == "buyer":
+        request_panel(db, user, listing, listing_id)
+    tour_key = f"pd-tour-{listing_id}"
+    sections = {"overview": ":material/info: Overview", "photos": ":material/photo_library: Photos",
+                "details": ":material/apartment: Project details", "nearby": ":material/near_me: Nearby",
+                "area": ":material/insights: Area and legal"}
+    section_key, last_key = f"pd-section-{listing_id}", f"pd-section-last-{listing_id}"
+
+    def pick_tab() -> None:
+        chosen = st.session_state.get(section_key)
+        if chosen is None:  # clicking the active tab again shouldn't clear it
+            st.session_state[section_key] = st.session_state.get(last_key, "overview")
+        else:
+            st.session_state[last_key] = chosen
+        st.session_state[tour_key] = False
+
+    def pick_tour() -> None:
+        st.session_state[tour_key] = True
+        st.session_state[section_key] = None  # the 3D button is the active "tab" now
+
+    with st.container(horizontal=True, vertical_alignment="center", key="pd-tabs-row"):
+        section = st.segmented_control("Section", list(sections), format_func=sections.get, default="overview",
+                                       key=section_key, label_visibility="collapsed", width="content", on_change=pick_tab)
+        st.space("stretch")
+        touring = st.session_state.get(tour_key, False)
+        st.button("3D floor plan", icon=":material/view_in_ar:", type="primary" if touring else "secondary",
+                  key=f"pd-tour-btn-{listing_id}", on_click=pick_tour, help="Walk through a sample 2 BHK in 3D.")
+    if st.session_state.get(tour_key, False):
+        section = "tour"
+    section = section or "overview"
+    if section == "overview":
+        demo_fields = set(listing.get("demo_fields") or [])
+        facts = [
+            ("Price", listing["Price range"], {"price_min", "price_max"}),
+            ("Units", f"{int(listing['units']):,}" if pd.notna(listing.get("units")) else "Not provided", {"units"}),
+            ("Construction", listing["Construction status"], {"construction_status"}),
+            ("Possession", shown(listing.get("possession_date")), {"possession_date"}),
+            ("RERA registration", listing["RERA"], {"rera_number"}),
+            ("Address", shown(listing.get("address")), {"address"}),
+        ]
+        rows = "".join(
+            f"<div class='pc-fact'><span>{html.escape(label)}</span><b class='{'muted' if value in ('Not provided', 'Price on request') else ''}'>"
+            f"{html.escape(str(value))}{'<i>sample</i>' if fields & demo_fields else ''}</b></div>" for label, value, fields in facts)
+        st.html(f"<div class='pc-facts'>{rows}</div>")
+        links = [(label, listing.get(field)) for label, field in
+                 [("Project page", "project_url"), ("Brochure", "brochure_url"), ("Floor plan", "floor_plan_url")]]
+        links = [(label, url) for label, url in links if isinstance(url, str) and url.startswith("https://")]
+        if links:
+            with st.container(horizontal=True, gap="small"):
+                for label, url in links:
+                    st.link_button(label, url, icon=":material/open_in_new:")
+        st.caption(f"Last updated {listing['Updated']}. Bank approval isn't verified yet. Confirm prices and documents with the builder.")
+    elif section == "photos":
+        photos, representative = project_photos(listing_id, load_listing_photos().get(listing_id, []))
+        photo_carousel(f"carousel-{listing_id}", photos, int(st.session_state.get(f"pd-photo-start-{listing_id}", 0)))
+        if representative:
+            st.caption(REPRESENTATIVE_NOTE + " PropClue's own photos for this project will show here once they're available.")
+    elif section == "details":
+        extra = listing.get("demo_details")
+        if isinstance(extra, str):
+            try:
+                extra = json.loads(extra)
+            except ValueError:
+                extra = None
+        if isinstance(extra, dict) and extra:
+            labels = {"configurations": "Configurations", "carpet_area_sqft": "Carpet area (sq ft)", "plot_sizes_sqft": "Plot sizes (sq ft)",
+                      "office_sizes_sqft": "Office sizes (sq ft)", "price_per_sqft": "Price per sq ft", "towers": "Towers", "floors": "Floors",
+                      "total_plots": "Total plots", "total_land_acres": "Land (acres)", "open_space": "Open space", "facing": "Facing",
+                      "launch_date": "Launched", "maintenance_per_sqft": "Maintenance per sq ft", "parking": "Parking",
+                      "water_supply": "Water supply", "power_backup": "Power backup", "approved_banks": "Loans from", "amenities": "Amenities"}
+            def text_of(value):
+                return ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            detail_rows = "".join(f"<div class='pc-fact'><span>{html.escape(labels.get(k, k.replace('_', ' ').capitalize()))}</span>"
+                                  f"<b>{html.escape(text_of(v))}</b></div>" for k, v in extra.items() if k in labels)
+            st.caption("These details are sample values for the demo. Real figures will come from the builder and RERA.")
+            st.html(f"<div class='pc-facts'>{detail_rows}</div>")
+        else:
+            st.info("No further details for this project yet.", icon=":material/info:")
+    elif section == "nearby":
+        nearby_panel(listing_id, user.email if user is not None else None)
+    elif section == "tour":
+        with st.spinner("Loading the 3D floor plan…"):
+            render_floorplan(key=f"fp3d-view-{int(listing['id'])}")
+    else:
+        with st.spinner("Loading the area brief, legal checks and returns…"):
+            matched_slug = str(listing.get("locality_match_slug") or "")
+            listing_area = city_localities[city_localities["slug"].astype(str) == matched_slug]
+            area_note = None
+            if listing_area.empty and not city_localities.empty:
+                # Not linked to a PropClue area: use the closest area name, else the city's averages,
+                # so the brief still shows and says what it's based on.
+                import difflib
+                wanted = str(listing.get("locality_slug") or "").replace("-", " ").casefold()
+                located = city_localities.dropna(subset=["latitude", "longitude"])
+                names = {str(n).casefold(): i for i, n in zip(located.index, located["name"])}
+                close = difflib.get_close_matches(wanted, list(names), n=1, cutoff=0.75) if wanted else []
+                if close:
+                    listing_area = located.loc[[names[close[0]]]]
+                    matched_slug = str(listing_area.iloc[0]["slug"])
+                    area_note = f"This project isn't linked to a PropClue area yet. Showing {listing_area.iloc[0]['name']}, the closest area name."
+                elif not located.empty:
+                    average = located[["lifestyle_score", "connectivity_score", "latitude", "longitude"]].apply(pd.to_numeric, errors="coerce").median()
+                    listing_area = pd.DataFrame([{**average.to_dict(), "slug": "", "name": f"{city_label} average"}])
+                    area_note = f"This project isn't linked to a PropClue area yet. Showing {city_label} averages instead."
+            listing_doc = {}
+            if matched_slug:
+                try:
+                    listing_doc = load_area_dna(matched_slug) or {}
+                except Exception:
+                    listing_doc = {}
+            real_estate = listing_doc.get("real_estate", {}) if isinstance(listing_doc, dict) else {}
+            if not listing_area.empty:
+                area_row = listing_area.iloc[0]
+                if area_note:
+                    st.caption(area_note)
+                demo_pois = intelligence_demo_pois(float(area_row["latitude"]), float(area_row["longitude"]), 10, matched_slug or str(listing["id"]))
+                age = 1 + int(hashlib.sha256(f"listing-map:{int(listing['id'])}".encode()).hexdigest()[12:16], 16) % 35
+                render_area_project_brief(str(listing["project_name"]), area_row.get("lifestyle_score"), area_row.get("connectivity_score"),
+                                          age, demo_pois, scope_label="Area / Project Brief · final demo rating")
+                gap_analysis = listing_doc.get("gap_analysis", {}) if isinstance(listing_doc, dict) else {}
+                buyer_note = gap_analysis.get("b2c_recommendation") if isinstance(gap_analysis, dict) else None
+                if buyer_note:
+                    st.info(f"**Buyer insight**\n\n{buyer_note}", icon=":material/lightbulb:")
+            else:
+                st.info("Area scores aren't available for this city yet.", icon=":material/lightbulb:")
+            render_property_legal_and_returns(
+                str(listing["project_name"]), listing.get("price_min"), listing.get("price_max"),
+                real_estate.get("rental_yield") if isinstance(real_estate, dict) else None, db=db,
+                locality_name=str(listing_area.iloc[0]["name"]) if not listing_area.empty else None, city_name=city_label)
+
+
 def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Bengaluru", user: User | None = None):
     """Read-only live view of the real PropClue PostgreSQL and MongoDB stores."""
     try:
@@ -3409,7 +3338,7 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     favourites_only = False
     flash = st.session_state.pop('favourite-save-message', None)
     if flash:
-        st.success(flash)
+        st.toast(flash, icon=":material/favorite:")
     if user is not None and user.role == "buyer":
         favourite_ids = {row.listing_id for row in db.scalars(select(ListingFavourite).where(ListingFavourite.user_id == user.id, ListingFavourite.city_slug == chosen_city_slug)).all()}
         def clear_filters_for_favourites():
@@ -3417,38 +3346,63 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
                 for state_key in list(st.session_state):
                     if state_key.startswith(f'catalog-filter-{chosen_city_slug}-'):
                         del st.session_state[state_key]
-        favourites_only = st.toggle(f"Show favourites only · {len(favourite_ids)} saved in this market", key="catalog-favourites-only", on_change=clear_filters_for_favourites)
-    st.caption(f"Selected market: **{city_label}** · {chosen_city_slug}")
     if city_listings.empty:
         st.info("This market has published locality records but no active project listings in the connected PostgreSQL catalogue.")
-    st.caption("Source catalogue · Prices, documents and availability require independent verification.")
-    st.markdown("### Find your next property")
-    st.caption("Refine the catalogue, then select a project to explore its details alongside the results.")
     filter_prefix = f"catalog-filter-{chosen_city_slug}-"
+    search_key = filter_prefix + "search"
+    pending_search = st.session_state.pop("pending_catalog_search", None)
+    if pending_search is not None:
+        st.session_state[search_key] = pending_search
+    budget_options = {"Any budget": (0, 0), "Under ₹1 Cr": (0, 1), "₹1 Cr to ₹2 Cr": (1, 2), "₹2 Cr to ₹3 Cr": (2, 3),
+                      "₹3 Cr to ₹5 Cr": (3, 5), "Above ₹5 Cr": (5, 0)}
+    locality_filter_names = {str(row.locality_slug): locality_names.get(row.locality_match_slug, str(row.locality_slug).replace("-", " ").title())
+                             for row in city_listings.itertuples()}
+    def options_for(field):
+        return sorted(city_listings[field].dropna().astype(str).loc[lambda x: x.str.strip().ne("")].unique())
+    def pretty(value):
+        return str(value).replace("_", " ").capitalize()
+    selections = {}
     with st.container(border=True, key="catalog-filters"):
-        search = st.text_input("Search project, builder or locality", placeholder="Search by project, builder or address…", key=filter_prefix + "search", icon=":material/search:")
-        filter_cols = st.columns(4)
-        locality_filter_names = {str(row.locality_slug): locality_names.get(row.locality_match_slug, str(row.locality_slug).replace("-", " ").title()) for row in city_listings.itertuples()}
-        filter_fields = [("Locality", "locality_slug"), ("Builder", "builder_name"),
-                         ("Property type", "project_type"), ("Construction status", "construction_status")]
-        selections = {}
-        for col, (label, field) in zip(filter_cols, filter_fields):
-            options = sorted(city_listings[field].dropna().astype(str).loc[lambda x: x.str.strip().ne("")].unique())
-            with col:
-                selections[field] = st.multiselect(label, options, key=filter_prefix + field,
-                    format_func=lambda value, field=field: locality_filter_names.get(value, value) if field == "locality_slug" else value.replace("_", " ").title(),
-                    placeholder={"Locality": "All localities", "Builder": "All builders", "Property type": "All property types", "Construction status": "All statuses"}[label])
-        budget_cols = st.columns([1.2, 1.2, 1.6, 1.6], vertical_alignment="bottom")
-        min_budget = budget_cols[0].number_input("Min budget (₹ Cr)", min_value=0.0, value=0.0, step=0.25, key=filter_prefix + "min")
-        max_budget = budget_cols[1].number_input("Max budget (₹ Cr)", min_value=0.0, value=0.0, step=0.25, key=filter_prefix + "max", help="Leave at 0 for no upper limit.")
-        documents = budget_cols[2].multiselect("Source documents", ["RERA reference", "Brochure", "Floor plan"], key=filter_prefix + "documents", placeholder="Any documentation")
-        sort_order = budget_cols[3].selectbox("Sort projects", ["Recently updated", "Price: low to high", "Price: high to low", "Project name"], key=filter_prefix + "sort")
-        include_unpriced = st.checkbox("Include projects without a listed price", value=True, key=filter_prefix + "unpriced")
-        if st.button("Reset filters", icon=":material/filter_alt_off:", key="catalog-reset"):
-            for state_key in list(st.session_state):
-                if state_key.startswith(filter_prefix):
-                    del st.session_state[state_key]
-            st.rerun()
+        with st.container(horizontal=True, vertical_alignment="bottom", key="catalog-search-row"):
+            search = st.text_input("Search project, builder or locality", placeholder="Search a project, builder or area",
+                                   key=search_key, icon=":material/search:", label_visibility="collapsed")
+            if user is not None and st.button("Ask AI", icon=":material/auto_awesome:", type="primary", key="catalog-ask-ai",
+                                              help="Ask anything in your own words, like which area suits a family with school kids."):
+                ai_dialog(db, user, demo_city, context_label=city_label)
+        if user is not None:
+            if search.strip():
+                record_search(db, user.id, chosen_city_slug, search)
+            recents = [query for query in recent_searches(db, user.id, chosen_city_slug) if query.casefold() != search.strip().casefold()]
+            if recents:
+                with st.container(horizontal=True, vertical_alignment="center", gap="small", key="catalog-recent"):
+                    st.caption("Recent", width="content")
+                    for index, query in enumerate(recents):
+                        if st.button(query, key=f"catalog-recent-{index}", icon=":material/history:"):
+                            st.session_state["pending_catalog_search"] = query
+                            st.rerun()
+        with st.container(horizontal=True, vertical_alignment="bottom", gap="small", key="catalog-quick-filters"):
+            selections["locality_slug"] = st.multiselect("Area", options_for("locality_slug"), key=filter_prefix + "locality_slug",
+                                                         format_func=lambda v: locality_filter_names.get(v, v), placeholder="Any area")
+            budget_label = st.selectbox("Budget", list(budget_options), key=filter_prefix + "budget")
+            selections["project_type"] = st.multiselect("Type", options_for("project_type"), key=filter_prefix + "project_type",
+                                                        format_func=pretty, placeholder="Any type")
+            selections["construction_status"] = st.multiselect("Status", options_for("construction_status"), key=filter_prefix + "construction_status",
+                                                               format_func=pretty, placeholder="Any status")
+            sort_order = st.selectbox("Sort by", ["Recently updated", "Price: low to high", "Price: high to low", "Project name"], key=filter_prefix + "sort")
+            with st.popover("More filters", icon=":material/tune:", key="catalog-more"):
+                selections["builder_name"] = st.multiselect("Builder", options_for("builder_name"), key=filter_prefix + "builder_name", placeholder="Any builder")
+                documents = st.multiselect("Must have", ["RERA reference", "Brochure", "Floor plan"], key=filter_prefix + "documents", placeholder="Anything")
+                include_unpriced = st.checkbox("Include projects without a listed price", value=True, key=filter_prefix + "unpriced")
+                if user is not None and user.role == "buyer":
+                    favourites_only = st.toggle(f"Favourites only ({len(favourite_ids)})", key="catalog-favourites-only",
+                                                on_change=clear_filters_for_favourites)
+                if st.button("Clear all filters", icon=":material/filter_alt_off:", key="catalog-reset", width="stretch"):
+                    for state_key in list(st.session_state):
+                        if state_key.startswith(filter_prefix):
+                            del st.session_state[state_key]
+                    st.session_state.pop("catalog-favourites-only", None)
+                    st.rerun()
+    min_budget, max_budget = budget_options[budget_label]
     total_projects = len(city_listings)
     if search.strip():
         query = search.strip().casefold()
@@ -3471,9 +3425,6 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
     for label, field in [("RERA reference", "rera_number"), ("Brochure", "brochure_url"), ("Floor plan", "floor_plan_url")]:
         if label in documents:
             city_listings = city_listings[city_listings[field].fillna("").astype(str).str.strip().ne("")]
-    if max_budget and max_budget < min_budget:
-        st.warning("Set a maximum budget greater than or equal to the minimum budget.")
-        city_listings = city_listings.iloc[:0]
     sort_field = {"Recently updated": "updated_at", "Project name": "project_name"}.get(sort_order)
     if sort_field:
         city_listings = city_listings.sort_values(sort_field, ascending=sort_order != "Recently updated", na_position="last", kind="stable")
@@ -3483,166 +3434,110 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
         city_listings = city_listings[city_listings["id"].isin(favourite_ids)]
     display_listings = city_listings.copy()
     display_listings["Price range"] = display_listings.apply(
-        lambda row: "–".join(money(v, True) for v in [row["price_min"], row["price_max"]] if pd.notna(v)) or "Not listed",
-        axis=1,
-    )
+        lambda row: " to ".join(dict.fromkeys(money(v, True) for v in [row["price_min"], row["price_max"]] if pd.notna(v))) or "Price on request", axis=1)
     display_listings["RERA"] = display_listings["rera_number"].replace("", pd.NA).fillna("Not provided")
-    display_listings["Updated"] = pd.to_datetime(display_listings["updated_at"], errors="coerce").dt.strftime("%d %b %Y").fillna("—")
+    display_listings["Updated"] = pd.to_datetime(display_listings["updated_at"], errors="coerce").dt.strftime("%d %b %Y").fillna("not recorded")
     display_listings["Locality"] = display_listings["locality_match_slug"].map(locality_names)
     display_listings["Locality"] = display_listings["Locality"].fillna(
-        "Unmatched: " + display_listings["locality_slug"].fillna("not provided")
-    )
-    display_listings["Type"] = display_listings["project_type"].fillna("Not provided").str.replace("_", " ").str.title()
-    display_listings["Construction status"] = display_listings["construction_status"].fillna("Not provided").str.replace("_", " ").str.title()
-    display_listings["Bank approval"] = "Not verified"
-    listing_columns = ["project_name", "Locality", "Price range", "Construction status"]
-    listing_display = display_listings[listing_columns].rename(columns={"project_name": "Project"})
-    if user is not None and user.role == "buyer":
-        listing_display.insert(0, "Favourite", display_listings["id"].map(lambda pid: "Remove saved" if int(pid) in favourite_ids else "Save favourite"))
-    results_pane, details_pane = st.columns([1.15, 1], gap="large")
-    listing_key_hash = hashlib.sha1("|".join(display_listings["id"].astype(str)).encode("utf-8")).hexdigest()[:10]
-    listing_event = None
-    selected_id = None
-    listing = None
-    with results_pane:
-        st.markdown(f"#### {len(display_listings):,} projects found")
-        st.caption(f"From {total_projects:,} active projects in {city_label}")
-        if not display_listings.empty:
-            favourite_config = {}
-            if user is not None and user.role == "buyer":
-                action_key = f'catalog-favourite-action-{chosen_city_slug}'
-                visible_records = display_listings.reset_index(drop=True).to_dict('records')
-                buyer_id = user.id
-                def save_favourite_from_row():
-                    click = st.session_state.get(action_key)
-                    if click is None:
-                        return
-                    position = click['row']
-                    if not isinstance(position, int) or not 0 <= position < len(visible_records):
-                        return
-                    record = visible_records[position]
-                    try:
-                        # Callbacks run before the next script body; use a fresh
-                        # session instead of the previous render's closed session.
-                        with SessionLocal() as favourite_db:
-                            exists = favourite_db.scalar(select(ListingFavourite.id).where(ListingFavourite.user_id == buyer_id, ListingFavourite.city_slug == chosen_city_slug, ListingFavourite.listing_id == int(record['id']))) is not None
-                            set_listing_favourite(favourite_db, buyer_id, int(record['id']), chosen_city_slug, str(record['project_name']), not exists)
-                        st.session_state['favourite-save-message'] = 'Removed from favourites.' if exists else f"Saved {record['project_name']} to your favourites."
-                    except SQLAlchemyError:
-                        st.session_state['favourite-save-error'] = True
-                favourite_config['Favourite'] = st.column_config.ButtonColumn('Favourite', key=action_key, on_click=save_favourite_from_row, width=130)
-            if st.session_state.pop('favourite-save-error', False):
-                st.error('Could not update the favourite. Please retry.')
-            listing_event = st.dataframe(listing_display.reset_index(drop=True), width="stretch", hide_index=True, height=560,
-                     column_config=favourite_config,
-                     alt="Active PropClue project listing records read from PostgreSQL",
-                     on_select="rerun", selection_mode="multi-row",
-                     selection_default={"selection": {"rows": [0]}}, key=f"live-listing-row-selection-{chosen_city_slug}-{listing_key_hash}")
-            selected_rows = listing_event.selection.rows if hasattr(listing_event, "selection") else []
-            selected_row = selected_rows[0] if selected_rows else 0
-            selected_id = int(display_listings.reset_index(drop=True).iloc[selected_row]["id"])
-            listing = display_listings.loc[display_listings["id"] == selected_id].iloc[0]
-            if user is not None and user.role == 'buyer':
-                if st.button('Add selected rows to comparison', key='compare-selected-properties', icon=':material/compare_arrows:'):
-                    compare_key = f'property-compare-{chosen_city_slug}'
-                    existing = st.session_state.get(compare_key, [])
-                    selected_ids = [int(display_listings.iloc[index]['id']) for index in (selected_rows or [0]) if 0 <= index < len(display_listings)]
-                    combined = list(dict.fromkeys(existing + selected_ids))
-                    st.session_state[compare_key] = combined[:4]
-                    if len(combined) > 4:
-                        st.session_state['comparison-tray-message'] = 'The tray holds four properties. Remove one below before adding another.'
-                    st.rerun()
-        else:
-            st.info("No project listings match this search.")
-        st.caption("Use Save favourite in a row to save it. Select rows to compare; the first selected property opens on the right.")
-    with details_pane:
-        st.markdown("#### Property overview")
-        if listing is not None:
-            with st.container(border=True, key="catalog-property-detail"):
-                st.markdown(f"#### {listing['project_name']}")
-                st.caption(f"{listing['builder_name'] or 'Builder not provided'} · {listing['Type']} · {listing['Locality']}")
-                if user is not None and user.role == "buyer":
-                    is_favourite = selected_id in favourite_ids
-                    if st.button("Remove from favourites" if is_favourite else "Add to favourites", icon=":material/favorite:" if is_favourite else ":material/favorite_border:", key=f"favourite-listing-{chosen_city_slug}-{selected_id}", width="stretch"):
+        display_listings["locality_slug"].fillna("Area not provided").astype(str).str.replace("-", " ").str.title())
+    display_listings["Type"] = display_listings["project_type"].fillna("Not provided").str.replace("_", " ").str.capitalize()
+    display_listings["Construction status"] = display_listings["construction_status"].fillna("Not provided").str.replace("_", " ").str.capitalize()
+
+    # The tray lives in its own key. The comparison's multiselect state disappears whenever
+    # its dialog is closed, so the dialog copies the tray in and writes changes back.
+    compare_key = f"catalog-tray-{chosen_city_slug}"
+    tray = st.session_state.get(compare_key, [])
+    with st.container(horizontal=True, vertical_alignment="center", key="catalog-result-bar"):
+        count = len(display_listings)
+        st.markdown(f"**{count:,} {'project' if count == 1 else 'projects'}** in {city_label}"
+                    + (f" · out of {total_projects:,}" if count != total_projects else ""), width="content")
+        st.space("stretch")
+        if user is not None and user.role == "buyer":
+            reopening = "pending_property_comparison" in st.session_state
+            if tray and st.button(f"Compare {len(tray)} {'project' if len(tray) == 1 else 'projects'}", type="primary",
+                                  icon=":material/compare_arrows:", key="catalog-open-compare") or reopening:
+                st.session_state["compare-dialog-opened"] = not reopening
+                compare_dialog(db, user, chosen_city_slug, listings[listings["city_slug"] == chosen_city_slug].copy(), city_localities)
+    if "demo_fields" in display_listings and display_listings["demo_fields"].map(lambda v: bool(v) if isinstance(v, (list, tuple)) else False).any():
+        st.caption("Some prices, unit counts and dates are sample data for this demo. Details are marked where that's the case.")
+    if st.session_state.pop("favourite-save-error", False):
+        st.error("Could not update the favourite. Please retry.")
+    if display_listings.empty:
+        with st.container(border=True):
+            st.markdown("**No projects match these filters.**")
+            st.caption("Try a wider budget, another area, or clear the filters under More filters.")
+    is_buyer = user is not None and user.role == "buyer"
+    records = display_listings.to_dict("records")
+    try:
+        listing_photos = load_listing_photos()
+    except Exception:
+        listing_photos = {}
+    for start in range(0, len(records), 3):
+        columns = st.columns(3, gap="medium")
+        for column, record in zip(columns, records[start:start + 3]):
+            listing_id = int(record["id"])
+            with column, st.container(border=False, key=f"catalog-card-{listing_id}"):
+                photos, representative = project_photos(listing_id, listing_photos.get(listing_id, []))
+                opened = photo_strip(f"strip-{chosen_city_slug}-{listing_id}", photos, status_style(record["Construction status"]),
+                                     note="Representative photos" if representative else "")
+                st.html(card_html(record, media=False))
+                if opened is not None:
+                    st.session_state[f"pd-section-{listing_id}"] = "photos"
+                    st.session_state[f"pd-tour-{listing_id}"] = False
+                    st.session_state[f"pd-photo-start-{listing_id}"] = opened
+                    property_details_dialog(db, record, city_localities, city_label, user)
+                if is_buyer:
+                    saved = listing_id in favourite_ids
+                    with st.container(key=f"fav-{'on' if saved else 'off'}-{listing_id}", width="content"):
+                        clicked = st.button("♥" if saved else "♡", type="tertiary", key=f"fav-card-{chosen_city_slug}-{listing_id}",
+                                            help="Remove from favourites" if saved else "Save to favourites")
+                    if clicked:
                         try:
-                            set_listing_favourite(db, user.id, selected_id, chosen_city_slug, str(listing["project_name"]), not is_favourite)
-                            st.session_state['favourite-save-message'] = 'Removed from favourites.' if is_favourite else f"Saved {listing['project_name']} to your favourites."
-                            st.rerun()
+                            set_listing_favourite(db, user.id, listing_id, chosen_city_slug, str(record["project_name"]), not saved)
+                            st.session_state["favourite-save-message"] = "Removed from favourites." if saved else f"Saved {record['project_name']} to your favourites."
                         except SQLAlchemyError:
                             db.rollback()
-                            st.error('Could not update the favourite. Please retry.')
-                    compare_key = f'property-compare-{chosen_city_slug}'
-                    tray = st.session_state.get(compare_key, [])
-                    if st.button('In comparison' if selected_id in tray else 'Add to comparison', icon=':material/compare_arrows:', key=f'compare-listing-{chosen_city_slug}-{selected_id}', disabled=selected_id in tray or len(tray) >= 4, width='stretch'):
-                        st.session_state[compare_key] = tray + [selected_id]
+                            st.session_state["favourite-save-error"] = True
                         st.rerun()
-                details = st.columns(2)
-                details[0].metric("Stored price range", listing["Price range"], border=True)
-                details[1].metric("Units stated", str(int(listing["units"])) if pd.notna(listing["units"]) else "Not provided", border=True)
-                st.write(f"**Construction:** {listing['Construction status']}")
-                st.write(f"**RERA reference:** {listing['RERA']}")
-                st.write(f"**Address:** {listing['address'] or 'Not provided'}")
-                st.caption(f"Source: {listing['source'] or 'Not specified'} · confidence label: {listing['data_confidence'] or 'Not specified'} · last updated: {listing['Updated']}")
-                links = st.columns(3)
-                for col, label, field in zip(links, ["Project page", "Brochure", "Floor plan"], ["project_url", "brochure_url", "floor_plan_url"]):
-                    url = listing.get(field)
-                    if isinstance(url, str) and url.startswith("https://"):
-                        col.link_button(label, url, width="stretch")
-                st.caption(f"Possession stated: {listing.get('possession_date') or 'Not provided'} · Bank approval: Not verified")
-                with st.expander("Area intelligence, legal checks & returns"):
-                    matched_slug = str(listing.get("locality_match_slug") or "")
-                    listing_area = city_localities[city_localities["slug"].astype(str) == matched_slug]
-                    listing_doc = {}
-                    if matched_slug:
-                        try:
-                            listing_doc = load_area_dna(matched_slug) or {}
-                        except Exception:
-                            listing_doc = {}
-                    real_estate = listing_doc.get("real_estate", {}) if isinstance(listing_doc, dict) else {}
-                    if not listing_area.empty:
-                        area_row = listing_area.iloc[0]
-                        demo_pois = intelligence_demo_pois(float(area_row["latitude"]), float(area_row["longitude"]), 10, matched_slug)
-                        age = 1 + int(hashlib.sha256(f"listing-map:{int(listing['id'])}".encode()).hexdigest()[12:16], 16) % 35
-                        render_area_project_brief(
-                            str(listing["project_name"]), area_row.get("lifestyle_score"), area_row.get("connectivity_score"),
-                            age, demo_pois, scope_label="Area / Project Brief · final demo rating",
-                        )
-                        if user is not None and user.role == "buyer":
-                            gap_analysis = listing_doc.get("gap_analysis", {}) if isinstance(listing_doc, dict) else {}
-                            buyer_note = gap_analysis.get("b2c_recommendation") if isinstance(gap_analysis, dict) else None
-                            if not buyer_note:
-                                score_value = area_row.get("composite_score")
-                                score_summary = f"The linked locality score is {float(score_value):.1f}/10" if pd.notna(score_value) else "The linked locality has no stored composite score"
-                                price_summary = f"The source lists {listing['Price range']}" if listing.get("Price range") != "Not listed" else "No price range is stored for this project"
-                                rera_summary = "A RERA reference is present but has not been verified" if listing.get("RERA") != "Not provided" else "No RERA reference is stored"
-                                buyer_note = f"{score_summary}. {price_summary}; {rera_summary}. Compare the source date, title documents, bank letter and actual unit availability before deciding."
-                            st.info(f"**Buyer insight**\n\n{buyer_note}", icon=":material/lightbulb:")
-                    elif user is not None and user.role == "buyer":
-                        st.info(
-                            "**Buyer insight**\n\nThis project does not have a unique locality match in the published catalogue. Treat nearby locality scores and price context as unlinked until the source mapping is corrected; verify documents, bank approval and unit availability directly.",
-                            icon=":material/lightbulb:",
-                        )
-                    render_property_legal_and_returns(
-                        str(listing["project_name"]), listing.get("price_min"), listing.get("price_max"),
-                        real_estate.get("rental_yield") if isinstance(real_estate, dict) else None, db=db,
-                        locality_name=str(listing_area.iloc[0]["name"]) if not listing_area.empty else None,
-                        city_name=city_label,
-                    )
-        else:
-            st.info("Adjust your filters to find a property. Its details will appear here.")
+                with st.container(horizontal=True, gap="small", vertical_alignment="center", key=f"card-actions-{listing_id}"):
+                    if st.button("View details", key=f"details-{chosen_city_slug}-{listing_id}", width="stretch"):
+                        property_details_dialog(db, record, city_localities, city_label, user)
+                    if is_buyer:
+                        added = listing_id in tray
+                        if st.button("Added" if added else "Compare", icon=":material/check:" if added else ":material/compare_arrows:",
+                                     key=f"compare-card-{chosen_city_slug}-{listing_id}", type="tertiary",
+                                     help="Remove from comparison" if added else "Add to comparison"):
+                            if added:
+                                st.session_state[compare_key] = [i for i in tray if i != listing_id]
+                            elif len(tray) >= 4:
+                                st.session_state["comparison-tray-message"] = "You can compare up to four projects. Remove one first."
+                            else:
+                                st.session_state[compare_key] = tray + [listing_id]
+                                st.session_state["compare-mode"] = "Projects"
+                            st.rerun()
     if user is not None and user.role == 'buyer':
         tray_message = st.session_state.pop('comparison-tray-message', None)
         if tray_message:
-            st.info(tray_message)
-        render_property_comparison(db, user, chosen_city_slug,
-            listings[listings['city_slug'] == chosen_city_slug].copy(), city_localities, load_area_dna)
+            st.toast(tray_message, icon=":material/info:")
 
 
 def main():
+    apply_base_css()
     with SessionLocal() as db:
         user = current_user(db)
+        if user and st.session_state.get("show_landing"):
+            # A signed-in person opened the landing page from the logo. Any landing action that
+            # leads into the app (log in, create account or a feature link) brings them back in.
+            if st.session_state.get("show_auth") or st.session_state.get("post_login_route"):
+                st.session_state["show_landing"] = False
+                st.session_state["show_auth"] = False
+                st.session_state.pop("login-mode", None)
+            else:
+                st.html("<style>section[data-testid='stSidebar'],[data-testid='stExpandSidebarButton']{display:none!important}</style>")
+                public_landing(db)
+                return
         if not user:
-            if st.session_state.get("show_auth", False):
+            if st.session_state.get("show_auth", False) or st.query_params.get("reset"):
                 login_screen(db)
             else:
                 public_landing(db)
@@ -3650,7 +3545,6 @@ def main():
 
         st.markdown("""
         <style>
-        section[data-testid="stSidebar"],button[data-testid="stSidebarCollapsedControl"]{display:none!important}
         .pc-dashboard-title span{color:#0d9488;font-size:.68rem;letter-spacing:.12em;font-weight:750}.pc-dashboard-title h1{font-size:2rem;letter-spacing:-.04em;margin:.4rem 0;padding:0;color:#0c213c}.pc-dashboard-title p{color:#6d8090;margin:0 0 1.5rem}
         .pc-profile-avatar{display:flex;align-items:center;justify-content:center;margin:.6rem auto 1rem;width:58px;height:58px;border-radius:50%;background:#e5f5f0;color:#0f8f7f;font-weight:750;font-size:1.2rem}
         .st-key-dashboard-profile{background:white;border-radius:20px}.st-key-dashboard-profile [role="radiogroup"]{gap:.8rem}
@@ -3665,81 +3559,70 @@ def main():
         .st-key-builder-workspace [role="tab"][aria-selected="true"] {background:#fff;color:#0f766e;box-shadow:0 2px 8px #0c213c0d}
         .st-key-builder-workspace [role="tabpanel"] {padding-top:1rem}
         @media(max-width:640px){.pc-builder-hero{padding:1.3rem}.st-key-builder-workspace [role="tab"]{padding:.5rem;font-size:.8rem}}
-        .st-key-primary-navigation {background:#edf3f6;border:1px solid #dbe6ec;border-radius:16px;padding:6px;box-shadow:0 3px 12px rgba(15,35,55,.04)}
-        .st-key-primary-navigation a {justify-content:center!important;border-radius:11px!important;padding:.7rem .65rem!important;color:#476176!important;font-weight:650!important;white-space:nowrap!important;transition:background .15s,box-shadow .15s}
-        .st-key-primary-navigation a p {font-size:.9rem!important;font-weight:650!important;letter-spacing:-.02em}
-        .st-key-primary-navigation a:hover {background:#fff!important;color:#0f766e!important}
-        .st-key-primary-navigation a[aria-current="page"] {background:linear-gradient(120deg,#0c213c,#155e66)!important;color:white!important;box-shadow:0 3px 10px #123a4926}
-        .pc-account {display:flex;align-items:center;gap:.6rem;padding:.45rem .7rem;background:white;border:1px solid #deE8ed;border-radius:14px;min-width:0}
-        .pc-avatar {display:flex;align-items:center;justify-content:center;flex-shrink:0;width:34px;height:34px;border-radius:50%;background:#e2f5ef;color:#087e70;font-size:.8rem;font-weight:800}
-        .pc-account-copy {min-width:0;line-height:1.25}.pc-account-label {display:block;font-size:.62rem;color:#688095;letter-spacing:.06em;text-transform:uppercase}
-        .pc-account-copy strong {display:block;font-size:.86rem;color:#102b43;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-        .pc-account-role {display:inline-block;font-size:.65rem;color:#087e70;font-weight:650}
         .st-key-catalog-filters {background:white;box-shadow:0 4px 18px #123a4906;border-radius:18px}
         .st-key-catalog-property-detail {background:white;border-top:3px solid #0d9488;border-radius:16px;box-shadow:0 6px 24px #123a4909}
-        @media(max-width:760px){.st-key-primary-navigation a {white-space:normal!important;padding:.5rem .3rem!important}.st-key-primary-navigation a p{font-size:.78rem!important}}
         </style>
         """, unsafe_allow_html=True)
         city = st.session_state.get("city_filter", user.city)
-        page_groups = {
-            "buyer": [
-                st.Page(lambda: show_buyer_dashboard(db, user, city), title="Dashboard", url_path="dashboard", icon=":material/space_dashboard:"),
-                st.Page(lambda: show_market_workspace(db, user, city), title="Search Property", url_path="market-overview", icon=":material/monitoring:"),
-                st.Page(lambda: show_map(db, user, city), title="Map Intelligence", url_path="map-explorer", icon=":material/map:"),
-            ],
-            "builder": [
-                st.Page(lambda: show_builder_portfolio(db, user, city), title="Portfolio MIS", url_path="portfolio-overview", icon=":material/monitoring:"),
-                st.Page(lambda: show_leads(db, user, city), title="Buyer demand & campaigns", url_path="buyer-demand-leads", icon=":material/group:"),
-            ],
-            "channel_partner": [
-                st.Page(lambda: show_channel_partner(db, user), title="Partner workspace", url_path="partner-workspace", icon=":material/handshake:")
-            ],
-            "admin": [
-                st.Page(lambda: show_admin(db, user), title="Platform overview", url_path="platform-overview", icon=":material/space_dashboard:"),
-                st.Page(lambda: show_coverage(db), title="Data coverage & licensing", url_path="data-coverage-licensing", icon=":material/database:"),
-                st.Page(lambda: show_map(db, user, city), title="Map Intelligence", url_path="admin-map", icon=":material/map:"),
-                st.Page(lambda: show_market(db, city, user_role=user.role), title="Market intelligence", url_path="admin-market", icon=":material/trending_up:"),
-            ],
-        }
-        role_pages = page_groups.get(user.role, page_groups["buyer"])
-        navigation = st.navigation({user.role.title(): role_pages}, position="hidden")
+        page = lambda render, title, path, icon: st.Page(render, title=title, url_path=path, icon=icon)
+        privacy_page = page(lambda: show_privacy(db, user), "Privacy", "privacy", ":material/shield_person:")
+        if user.role == "builder":
+            nav_pages = [
+                (page(lambda: show_builder_enquiries(db, user), "Enquiries", "builder-enquiries", ":material/inbox:"), "Enquiries"),
+                (page(lambda: show_builder_campaigns(db, user), "Campaigns", "builder-campaigns", ":material/campaign:"), "Campaigns"),
+                (page(lambda: show_builder_demand(db, user), "Buyer demand", "buyer-demand", ":material/travel_explore:"), "Buyer demand"),
+                (page(lambda: show_portfolio_page(db, user, city), "Portfolio", "portfolio-overview", ":material/monitoring:"), "Portfolio"),
+            ]
+        elif user.role == "channel_partner":
+            nav_pages = [(page(lambda: show_channel_partner(db, user), "Partner workspace", "partner-workspace", ":material/handshake:"), "Partner workspace")]
+        elif user.role == "admin":
+            nav_pages = [
+                (page(lambda: show_admin(db, user), "Platform", "platform-overview", ":material/space_dashboard:"), "Platform"),
+                (page(lambda: show_coverage(db), "Data coverage", "data-coverage-licensing", ":material/database:"), "Data coverage"),
+                (page(lambda: show_map(db, user, city), "Analyse", "admin-map", ":material/map:"), "Analyse"),
+                (page(lambda: show_market(db, city, user_role=user.role), "Markets", "admin-market", ":material/trending_up:"), "Markets"),
+            ]
+        else:
+            nav_pages = [
+                (page(lambda: show_map(db, user, city), "Analyse", "map-explorer", ":material/map:"), "Analyse"),
+                (page(lambda: show_market_workspace(db, user, city), "Search", "market-overview", ":material/search:"), "Search"),
+                (page(lambda: show_compare(db, user, city), "Compare", "compare", ":material/compare_arrows:"), "Compare"),
+            ]
+        menu_pages = []
+        if user.role == "builder":
+            menu_pages.append((page(lambda: show_leads(db, user, city), "Lead records", "buyer-demand-leads", ":material/group:"),
+                               "Lead records", ":material/group:"))
+        if user.role == "buyer":
+            profile_page = page(lambda: show_buyer_dashboard(db, user, city), "Profile", "profile", ":material/person:")
+            menu_pages.append((profile_page, "Profile", ":material/person:"))
+        menu_pages.append((privacy_page, "Privacy", ":material/shield_person:"))
+        all_pages = [p for p, _ in nav_pages] + [p for p, _, _ in menu_pages]
+        navigation = st.navigation(all_pages, position="hidden")
         pending_route = st.session_state.pop("post_login_route", None)
-        buyer_targets = {"dashboard": role_pages[0], "market-overview": role_pages[1], "map-explorer": role_pages[2]} if user.role == "buyer" else {}
-        if pending_route in buyer_targets:
-            st.switch_page(buyer_targets[pending_route])
+        if user.role == "buyer":
+            route_targets = {"map-explorer": nav_pages[0][0], "market-overview": nav_pages[1][0],
+                             "compare": nav_pages[2][0], "dashboard": menu_pages[0][0], "profile": menu_pages[0][0]}
+            if pending_route in route_targets:
+                st.switch_page(route_targets[pending_route])
 
-        header_left, header_center, market_header, header_right = st.columns([1.4, 4.8, 2.1, 2.8], vertical_alignment="center")
-        with header_left:
-            brand_lockup(compact=True)
-        with header_center, st.container(key="primary-navigation"):
-            module_cols = st.columns(len(role_pages), gap="small")
-            labels_by_role = {
-                "buyer": ["Dashboard", "Search Property", "Map Intelligence"],
-                "builder": ["Portfolio overview", "Buyer demand & campaigns"],
-                "channel_partner": ["Partner workspace"],
-                "admin": ["Platform", "Data coverage", "Map Intelligence", "Markets"],
-            }
-            nav_labels = labels_by_role.get(user.role, labels_by_role["buyer"])
-            for col, page, label in zip(module_cols, role_pages, nav_labels):
-                with col:
-                    nav_icon = {"Dashboard": ":material/space_dashboard:", "Search Property": ":material/search:", "Map Intelligence": ":material/map:", "Compare & save": ":material/bookmarks:", "Portfolio overview": ":material/space_dashboard:", "Buyer demand & campaigns": ":material/groups:"}.get(label, ":material/dashboard:")
-                    st.page_link(page, label=label, icon=nav_icon, width="stretch")
-        with market_header:
-            city = get_city_filter(db, user)
-        with header_right:
-            user_col, signout_col = st.columns([1.55, .9], vertical_alignment="center")
-            initials = html.escape("".join(part[0] for part in user.name.split()[:2]).upper() or "U")
-            user_col.markdown(f"<div class='pc-account'><div class='pc-avatar'>{initials}</div><div class='pc-account-copy'><span class='pc-account-label'>Logged in</span><strong>{html.escape(user.name)}</strong><span class='pc-account-role'>{html.escape(user.role.replace('_', ' ').title())}</span></div></div>", unsafe_allow_html=True)
-            if signout_col.button("Sign out", key="top-sign-out", width="stretch", icon=":material/logout:"):
-                st.session_state.pop("user_id", None)
-                st.session_state["show_auth"] = False
-                st.rerun()
+        def sign_out() -> None:
+            st.session_state.pop("user_id", None)
+            st.session_state.pop("show_landing", None)
+            st.session_state["show_auth"] = False
+            st.rerun()
+
+        def go_home() -> None:
+            st.session_state["show_landing"] = True
+            st.rerun()
+
+        unread, notes = enquiries.notifications(db, user.id)
+        bell = {"unread": unread, "on_read": lambda: enquiries.mark_all_read(db, user.id),
+                "items": [(n.title, n.body, enquiries.age_text(n.created_at), n.read_at is None, n.page) for n in notes]}
+        city = render_header(user, nav_pages, menu_pages, lambda: get_city_filter(db, user), sign_out,
+                             current_path=navigation.url_path, on_home=go_home, notifications=bell)
 
         if DATABASE_FALLBACK_NOTICE:
             st.warning(DATABASE_FALLBACK_NOTICE, icon=":material/cloud_off:")
-        current_path = "/" + navigation.url_path.strip("/")
-        map_route = current_path.endswith(("/map-explorer", "/admin-map"))
-        market_route = current_path.endswith(("/market-overview", "/market-intelligence", "/admin-market"))
         st.html("""
         <style>
         .st-key-propclue-launcher {position:fixed;right:1.5rem;bottom:1.4rem;z-index:9999;width:auto!important}
@@ -3764,13 +3647,12 @@ def main():
         @media(max-width:640px){.st-key-propclue-launcher {right:12px;bottom:12px}.st-key-propclue-chat-messages {max-height:42dvh}}
         </style>
         """)
-        if not map_route and not market_route:
+        if user.role != "buyer":
             assistant_launcher(db, user, city)
         if user.role == "builder":
             with st.container(key="builder-workspace"):
                 navigation.run()
         else:
             navigation.run()
-
 
 main()

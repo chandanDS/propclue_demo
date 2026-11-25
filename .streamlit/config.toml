@@ -14,11 +14,17 @@ buttonRadius = "large"
 chartCategoricalColors = ["#0D9488", "#3B82F6", "#03B1AC", "#F59E0B", "#8B5CF6", "#64748B"]
 
 [theme.sidebar]
-backgroundColor = "#0C213C"
-secondaryBackgroundColor = "#0A2832"
-textColor = "#F5F8FC"
-primaryColor = "#5FE3B3"
-borderColor = "#234356"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8FAFC"
+textColor = "#0C213C"
+primaryColor = "#0D9488"
+borderColor = "#E2E8F0"
 
 [server]
 headless = true
+# Builders upload photos, floor plans and 3D models. Keep in step with client_max_body_size in deploy/gcp/propclue-demo.nginx.conf.
+maxUploadSize = 25
+
+[client]
+# Hides the Deploy button and developer menu items, so local runs look like production.
+toolbarMode = "minimal"

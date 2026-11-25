@@ -6,7 +6,7 @@ PropClue is a Streamlit product demo for Indian real-estate discovery and buyer 
 
 ## Buyer shortlist and property comparisons
 
-In **Search Property**, each catalogue row has a working **Save favourite** button. Use row selection and **Add selected rows to comparison**, the details pane's **Add to comparison**, or the comparison selector below the results to choose 2–4 properties. The comparison tray survives changes to search filters.
+In **Search**, each project card has a heart to save it as a favourite and a **Compare** toggle. Once you add projects, **Compare N projects** above the results opens the comparison. **View details** opens the project, including a sample 3D floor plan you can walk through. The comparison tray survives changes to search filters.
 
 Set budget, workplace locality, commute limit, family needs, and school/hospital/transit/mall distance limits. Available source distances feed the comparison automatically; absent distances remain unknown. Commute can use locality-centroid straight-line distance, explicitly labelled as an approximation. Stored locality metro distance is used only when present. Manual distance-entry dropdowns have been removed; buyer-supplied measurements in older saved comparisons retain their provenance. Synthetic map POIs never feed the comparison score.
 
@@ -14,16 +14,87 @@ The generated decision brief is an explainable rules model, not a hosted LLM or 
 
 ## Run locally
 
-Use Python 3.11 or newer.
+You need Python 3.11 or newer and PostgreSQL 17. MongoDB is not needed: the area profiles are
+in PostgreSQL too.
+
+### 1. Load the catalogue database
+
+`seed/propclue_catalogue.sql.gz` holds the PropClue catalogue: 13 cities, 1,782 areas,
+56 projects, 59 top builders and 1,077 area profiles. It has no user accounts or other
+personal data. Empty project fields are filled with sample values for demos, and the app
+marks them as sample data (see "Sample project data" below).
+
+On macOS:
+
+```sh
+brew install postgresql@17
+# Run it on port 5433, the app's default, so it doesn't clash with another PostgreSQL.
+sed -i '' 's/^#\{0,1\}port = .*/port = 5433/' /opt/homebrew/var/postgresql@17/postgresql.conf
+brew services start postgresql@17
+export PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH"
+psql -p 5433 -d postgres -c "CREATE ROLE postgres LOGIN SUPERUSER PASSWORD 'postgres'"
+deploy/scripts/load_local_seed.sh
+```
+
+On Windows, install PostgreSQL 17 from postgresql.org and choose port 5433 during setup (or
+set `PROPCLUE_SOURCE_DATABASE_URL` to your port). Then, in PowerShell:
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+createdb -U postgres -p 5433 propcluev1
+# Use 7-Zip or Git Bash to unzip the seed, then load it:
+psql -U postgres -p 5433 -d propcluev1 -f seed\propclue_catalogue.sql
+```
+
+### 2. Run the app
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate            # Windows: .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Open <http://localhost:8501>. On first run, the app creates `data/propclue_demo.db` and seeds synthetic buyer-builder workflow records. The **Live database** views connect read-only to local PropClue PostgreSQL (`localhost:5433/propcluev1`) and MongoDB (`localhost:27017/propcluev1`). Override these with `PROPCLUE_SOURCE_DATABASE_URL` and `PROPCLUE_SOURCE_MONGODB_URI` when needed. The demo workflow seed may take a little while on first startup.
+Open <http://localhost:8501>. On first run, the app creates `data/propclue_demo.db` and seeds
+the synthetic buyer, builder and campaign records; this can take a minute. The app reads the
+catalogue from `postgresql+psycopg://postgres:postgres@localhost:5433/propcluev1`. Set
+`PROPCLUE_SOURCE_DATABASE_URL` to use another address.
+
+To sign in with the seeded demo accounts (`demo.buyer@propclue.test`,
+`demo.builder@propclue.test`, `demo.admin@propclue.test`), set a password for them in
+`.streamlit/secrets.toml`, which Git ignores:
+
+```toml
+PROPCLUE_DEMO_PASSWORD = "choose-a-local-password"
+PROPCLUE_SHOW_RESET_LINKS = "1"   # show password reset links on screen, since email isn't connected
+```
+
+Or create your own account from the sign-up screen.
+
+### Sample project data
+
+`deploy/scripts/fill_demo_listings.py` fills empty project fields with plausible sample
+values: prices from the area's price per sq ft, units, construction status, possession,
+address and a `DEMO-` RERA number. It also adds sample details the catalogue has no columns
+for (configurations, carpet area, towers, floors, amenities, approved banks and more). Real
+values are never changed, and the fields it filled are listed in `listings.demo_fields`.
+It leaves project, brochure and floor plan links empty, because invented links would lead
+nowhere. The seed already includes this; run the script only against a fresh catalogue.
+
+### Project photos
+
+Project cards show each project's cover photo from `listing_images`. Those files are in
+PropClue's Supabase storage, which some Indian internet providers block, and the app
+falls back to a generated skyline illustration when a photo can't load. To serve the photos
+from somewhere else, copy the `listing-assets` files to your own storage and set
+`PROPCLUE_MEDIA_BASE_URL` to its base address; the app swaps the Supabase host for it.
+
+### Rebuilding the seed
+
+The seed is a copy of the local catalogue with personal data removed: user accounts,
+profiles, events, chat sessions, match runs, saved areas, waitlist sign-ups and LLM logs are
+emptied, and `listings.builder_id` is cleared. The empty embeddings table and the pgvector
+extension are dropped, so plain PostgreSQL can load it. Repeat those steps before
+committing a new seed.
 
 For Streamlit Cloud, add reachable database endpoints as app secrets. A database on your laptop is not reachable from Streamlit Cloud, so use a secured hosted endpoint or keep the live data view local.
 
@@ -34,9 +105,13 @@ PROPCLUE_SOURCE_MONGODB_URI = "mongodb+srv://USER:PASSWORD@HOST/propcluev1"
 
 For a self-hosted deployment that runs the app and both source databases together, see [deploy/README.md](deploy/README.md). It keeps database ports on loopback, separates demo workflow records from the read-only PropClue source, and includes local-only backup/restore steps.
 
-### Demo personas
+### Accounts
 
-The start screen has **Sign in** and **Create account** modes for Buyer, Builder, and Channel partner personas. Enter any username/email and password; passwords are not checked or stored. Signup creates the demo account immediately, including the selected builder workspace for builder and channel partner personas. This intentionally open mode is only for the app's synthetic data and is not suitable for real customer information.
+People sign up with their name, email and a password, and choose Buyer, Builder or Channel partner. Builders and partners also pick their builder company. Passwords are hashed with bcrypt, the scheme the earlier PropClue backend used. After sign-up, a short step asks for the buyer's market and an opt-in (unticked by default) for activity tracking. Admin accounts cannot be created from the sign-up screen.
+
+Forgot password creates a single-use link that expires after 30 minutes. Email is not connected yet, so the link is written to the server log. Set `PROPCLUE_SHOW_RESET_LINKS = "1"` to also show it on screen for local testing.
+
+The seeded accounts `demo.buyer@propclue.test`, `demo.builder@propclue.test` and `demo.admin@propclue.test` can sign in only when `PROPCLUE_DEMO_PASSWORD` is set in `.streamlit/secrets.toml` or the environment. Keep that file out of Git.
 
 ### Persistence
 
@@ -49,14 +124,16 @@ DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST:5432/propclue"
 
 ## What works in this demo
 
-- Buyer, Builder, and Channel partner demo sign-in/signup on local and hosted deployments. Buyer navigation has three focused pages: **Search Property**, **Map Intelligence**, and **Compare & save**. Buyer enquiries and visits are grouped inside Compare & save.
+- Email and password sign-up and sign-in for Buyer, Builder, and Channel partner accounts, with password reset. Signed-in pages share one header fixed to the top, with the account menu at the top right. Buyers get three pages: **Map** (filters and an area checklist in the sidebar, hover cards on the map), **Search** (catalogue filters, recent searches and an Ask AI panel) and **Compare** (up to three areas, colour-coded). Profile and Privacy sit in the account menu.
+- Area research data (area_dna) can live in PostgreSQL instead of MongoDB. Load it with `deploy/scripts/load_area_dna_to_postgres.py`. The app reads PostgreSQL first and falls back to MongoDB.
+- The Map drills from India to a state, district, area and project. One place is the active work area at a time; everything outside it is greyed. A breadcrumb on the map shows the zoom level and goes back to any earlier level. The panel shows the active area's averages, or the shape under the pointer, with a template that changes by level. State and district shapes come from DataMeet (CC BY 4.0), built by `deploy/scripts/build_boundaries.py` into `assets/geo/`. Area shapes are approximate: each district is divided by nearest area centre.
 - The public landing page shows four compact connected-catalogue cards for projects, localities, stated units, and RERA-reference presence, plus three sign-in gated links into the buyer workspace.
 - The selected live project detail includes an explainable, partial **Builder evidence score** using observed completed catalogue records, RERA-reference coverage, and a verified city-directory rank where available. It reports evidence coverage and does not infer lifetime project count or completed square footage. If `GOOGLE_PLACES_API_KEY` is configured, users can make an explicit one-time Google Places request; exact-name average rating can contribute to that view's score. Google data is not cached or persisted. Google API usage may be billable; public Terms of Use and a Privacy Policy are required before public use.
 - Buyer enquiry form creates a project-scoped builder lead with a request ID, buyer-visible status, preferred follow-up channel, optional per-enquiry contact-email sharing, document requests, site-visit preference, and a 24-hour response target. The builder sees the routed request, can assign an owner, set follow-up deadlines, record contact attempts, schedule or complete visits, and mark booked or closed-lost outcomes. Both sides see the activity timeline.
 - Builder lead outcome metrics separate buyer-submitted workflow requests from seeded sample leads. Response time, visits, bookings, and closed-lost counts use only workflow requests. Campaign delivery receipts remain explicitly unconnected.
 - Builder inventory workspace separates Available, Reserved, and Sold sample units. Every row shows source, update time, and verification status; buyers see the same unit-level demo register on the project profile.
 - Project evidence register shows source, source reference, check time, and verification status for RERA, title/EC, Khata, tax, technical/occupancy, bank approval, and price. All current rows are `Not connected` and `Unverified` until an authorized provider is integrated.
-- Demo sign-in is intentionally open on hosted and local deployments. Passwords are ignored. This mode is for synthetic demonstration only and does not provide identity verification or production access controls.
+- Sign-in checks passwords, but there is no email verification, sign-in persistence across browser refreshes, or production access control review yet. Use synthetic data only.
 - First-time users can immediately create a Buyer, Builder, or Channel partner demo account. Builders and partners select a demo builder workspace at signup; no admin review is required.
 - Channel partner workspace supports consent-confirmed referrals into the assigned builder's project pipeline. Buyers can later sign in with the referred email to track the request. Partner referrals appear in the builder's lead queue with partner attribution and activity history.
 - Live database view with active listings and published localities from PostgreSQL plus a matching locality intelligence document from MongoDB. Remaining demo market and builder workflow modules are marked as demo data.
@@ -143,9 +220,74 @@ erDiagram
   USERS ||--o{ AUDIT_LOGS : acts
 ```
 
+## Data pipelines
+
+`pipelines/` fetches every source, keeps the file as fetched, maps it onto one target schema and
+stores each value as a dated fact with its source and method. The plan behind it is the
+[PropClue data plan](https://claude.ai/artifact/Bn3iV5jnkMoPYUVG5tL9Tj); the live picture is the
+Data pipelines tab of the [map plan](https://claude.ai/artifact/LsNH4iuggvpLTqxp2d7YzJ).
+
+```bash
+python -m pipelines init                 # create the propclue_data database and tables
+python -m pipelines sources              # every source, its status and freshness
+python -m pipelines run catalogue_projects
+python -m pipelines run due              # every source whose cycle has passed
+python -m pipelines queue-missing        # queue nearby-places work for projects without it
+python -m pipelines worker               # take on-demand jobs (the app queues them)
+python -m pipelines status --out s.json  # what the dashboard shows
+```
+
+- **Target schema**: `pipelines/schema.py`. A field no source fills still appears, so coverage shows the gap.
+- **Sources**: `pipelines/sources/`. Running now: the PropClue catalogue (projects, localities,
+  builders), Area DNA, the builder portfolio editor, DataMeet boundaries and OpenStreetMap for
+  Bengaluru. Blocked or planned ones (Karnataka RERA, guidance values, RBI index, Census tables,
+  health and school registries, licensed market data) are registered so the gaps stay visible.
+- **Storage**: its own Postgres database, `PROPCLUE_DATA_DATABASE_URL` (locally `propclue_data` on
+  localhost:5433). Schemas `registry` (sources, runs, steps), `core` (entities), `obs` (facts, never
+  overwritten), `mart` (what the app reads) and `jobs` (the on-demand queue). Raw files go to
+  `PROPCLUE_RAW_ROOT` (`data/raw/` locally, not in git).
+- **On demand**: the project pop-up's Nearby tab queues a job when a project has no nearby places
+  yet. The worker fetches OpenStreetMap around it if needed and works out the nearest school,
+  hospital, office, mall, restaurant, metro station and main road. Travel times are estimates until
+  routing is added (T105).
+- **On the server**: `propclue-demo-pipelines.timer` runs due sources hourly and
+  `propclue-demo-worker` takes on-demand jobs. Logs: `journalctl -u propclue-demo-pipelines -u propclue-demo-worker`.
+
+## Production: demo.propclue.com
+
+Production runs on PropFTX's shared Google Cloud VM (`shared-prod-vm1`, project
+`propftx-prod-508711`) behind Cloudflare. Local runs are unaffected: they keep reading the
+Postgres on your own machine.
+
+To ship the committed code, run this from the repository root (you need gcloud access to the
+project):
+
+```bash
+CLOUDSDK_ACTIVE_CONFIG_NAME=propftx bash deploy/gcp/deploy-demo.sh
+```
+
+Add `--reload-seed` to also replace the hosted catalogue with `seed/propclue_catalogue.sql.gz`.
+
+What the script sets up on the VM:
+
+- The app runs as the `propclue-demo` user under systemd on 127.0.0.1:8601, with the same
+  sandbox as the PropClue API. There's no Docker.
+- It reads projects and areas from `propclue_demo_catalogue`, a copy of the seed, through a
+  role that is read-only there. Accounts, favourites and saved comparisons go to
+  `propclue_demo_app`. PropClue's live `propcluev1` database is never touched.
+- Settings, including the generated database password, live in `/etc/propclue-demo/app.env`
+  on the VM, readable by root and the service only. They never go in git.
+- nginx serves the site on 443 with the propclue.com Cloudflare origin certificate. The
+  firewall only admits Cloudflare's addresses.
+- The demo buyer and builder accounts get their own password, generated once and kept in
+  `/etc/propclue-demo/demo-password` on the VM. The demo admin account stays switched off
+  there (`PROPCLUE_DEMO_ACCOUNTS` lists the accounts to switch on).
+- Visitors see a short error message, never a traceback. Read the service log with
+  `sudo journalctl -u propclue-demo` on the VM.
+
 ## Deploy to Streamlit Community Cloud
 
-Community Cloud deploys from a GitHub repository. Create or select a private repository for this demo, push this folder, connect GitHub to Community Cloud, then choose `app.py` as the entry point. Add `DATABASE_URL` under the app's Secrets settings if you want persistent cloud writes. Keep `.streamlit/secrets.toml`, database credentials, and other secrets out of Git. Signup and sign-in use demo personas with no password verification. Use only synthetic data; do not add real buyer contact or financial information.
+Community Cloud deploys from a GitHub repository. Create or select a private repository for this demo, push this folder, connect GitHub to Community Cloud, then choose `app.py` as the entry point. Add `DATABASE_URL` under the app's Secrets settings if you want persistent cloud writes. Keep `.streamlit/secrets.toml`, database credentials, and other secrets out of Git. Set `PROPCLUE_DEMO_PASSWORD` there too if the seeded demo accounts should be able to sign in. Use only synthetic data; do not add real buyer contact or financial information.
 
 ### Optional Twilio test delivery
 

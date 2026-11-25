@@ -1,0 +1,212 @@
+"""On-demand work: facts the app needs that no scheduled run has produced yet.
+
+The app queues a job when a project page lacks its location facts. A worker takes jobs one at
+a time: it fetches OpenStreetMap places around the project if none are loaded there, works out
+the nearest place in each category, and writes the facts and the mart row. Each step is a
+normal recorded run, marked as triggered on demand, with the job id.
+"""
+from __future__ import annotations
+
+import json
+import math
+import time
+
+from shapely.geometry import LineString, Point
+from sqlalchemy import text
+
+from . import db, runner
+from .runner import Fact, Mapping, Output, Source
+from .sources.osm import OSM_NEARBY
+
+CATEGORIES = ["school", "hospital", "mall", "dining", "office"]
+RADIUS_DEG = 0.08     # about 9 km of latitude; enough to find the nearest of each kind
+ROAD_FACTOR = 1.35    # roads are longer than the straight line
+CITY_SPEED_KMPH = 22  # a typical Bengaluru daytime average; replaced by routing later (T105)
+METHOD_NOTE = f"Straight line x {ROAD_FACTOR} at {CITY_SPEED_KMPH} km/h. An estimate until routing replaces it."
+
+
+def enqueue(kind: str, subject_id: str, requested_by: str | None = None) -> int | None:
+    """Queue a job unless the same one is already waiting or running. Returns its id."""
+    with db.engine().begin() as conn:
+        job_id = conn.execute(text(
+            "INSERT INTO jobs.queue (kind, subject_id, requested_by) VALUES (:k, :s, :r) "
+            "ON CONFLICT (kind, subject_id) WHERE status IN ('queued', 'running') DO NOTHING RETURNING id"),
+            {"k": kind, "s": subject_id, "r": requested_by}).scalar()
+        if job_id is None:
+            job_id = conn.execute(text(
+                "SELECT id FROM jobs.queue WHERE kind = :k AND subject_id = :s AND status IN ('queued', 'running')"),
+                {"k": kind, "s": subject_id}).scalar()
+    return job_id
+
+
+def project_context(project_id: str) -> dict | None:
+    """The mart row for a project, or None when it has not been worked out yet."""
+    with db.engine().connect() as conn:
+        row = conn.execute(text("SELECT context, method, computed_at FROM mart.project_context WHERE project_id = :p"),
+                           {"p": project_id}).first()
+    return {"context": row.context, "method": row.method, "computed_at": row.computed_at} if row else None
+
+
+def _km(lat1, lon1, lat2, lon2) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(a))
+
+
+def _minutes(km: float) -> int:
+    return max(1, round(km * ROAD_FACTOR / CITY_SPEED_KMPH * 60))
+
+
+def _nearby(conn, lat: float, lon: float, types: tuple[str, ...]):
+    return conn.execute(text(
+        "SELECT entity_type, entity_id, name, lat, lon, geometry, attrs FROM core.entities "
+        "WHERE entity_type = ANY(:t) AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e"),
+        {"t": list(types), "s": lat - RADIUS_DEG, "n": lat + RADIUS_DEG,
+         "w": lon - RADIUS_DEG, "e": lon + RADIUS_DEG}).all()
+
+
+def compute(conn, project_id: str) -> dict:
+    project = conn.execute(text("SELECT name, lat, lon FROM core.entities WHERE entity_type = 'project' "
+                                "AND entity_id = :p"), {"p": project_id}).first()
+    if project is None or project.lat is None:
+        raise ValueError(f"{project_id} has no location, so nothing nearby can be worked out")
+    nearest: dict[str, dict] = {}
+    for row in _nearby(conn, project.lat, project.lon, ("poi", "metro_station")):
+        kind = "metro" if row.entity_type == "metro_station" else (row.attrs or {}).get("category")
+        if kind is None or (kind == "metro" and (row.attrs or {}).get("status") == "planned"):
+            continue  # the nearest metro means one you can ride today
+        km = _km(project.lat, project.lon, row.lat, row.lon)
+        if kind not in nearest or km < nearest[kind]["km"]:
+            nearest[kind] = {"name": row.name or "Unnamed", "km": round(km, 2), "minutes": _minutes(km),
+                             "osm_id": row.entity_id}
+    # Distance to a road line, in km, on a local flat projection.
+    scale = math.cos(math.radians(project.lat))
+    here = Point(project.lon * scale * 111.32, project.lat * 110.57)
+    for row in _nearby(conn, project.lat, project.lon, ("road",)):
+        coords = (row.geometry or {}).get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        km = LineString([(x * scale * 111.32, y * 110.57) for x, y in coords]).distance(here)
+        if "major_road" not in nearest or km < nearest["major_road"]["km"]:
+            nearest["major_road"] = {"name": row.name or (row.attrs or {}).get("class", "Major road"),
+                                     "km": round(km, 2), "road_class": (row.attrs or {}).get("class"),
+                                     "osm_id": row.entity_id}
+    return {"project_id": project_id, "project": project.name, "lat": project.lat, "lon": project.lon,
+            "nearest": nearest, "method": METHOD_NOTE}
+
+
+def _to_schema(records: list[dict], _params: dict) -> Output:
+    out = Output()
+    for record in records:
+        for kind, item in record["nearest"].items():
+            out.facts.append(Fact("project", record["project_id"], f"nearest_{kind}", item, "estimated", "km"))
+    return out
+
+
+CONTEXT = Source(
+    id="project_context", name="On demand: nearest places to a project", owner="PropClue pipeline",
+    url="Worked out from loaded OpenStreetMap places", licence="Ours, built on ODbL data",
+    access="Runs when a project page asks", levels="Project", cycle_hours=None, status="active",
+    notes=METHOD_NOTE,
+    maps=[Mapping(f"nearest {kind}", f"project.nearest_{kind}", "Name, km and estimated minutes")
+          for kind in CATEGORIES + ["metro"]]
+    + [Mapping("nearest motorway, trunk or primary road", "project.nearest_major_road", "Name and km")],
+    fetch=lambda params: (json.dumps(params["computed"], sort_keys=True).encode(), "json"),
+    parse=lambda payload, _p: [json.loads(payload)], check=None, to_schema=_to_schema, partial=True)
+
+
+def handle(job) -> dict:
+    if job.kind != "project_context":
+        raise ValueError(f"Unknown job kind {job.kind}")
+    with db.engine().connect() as conn:
+        project = conn.execute(text("SELECT lat, lon FROM core.entities WHERE entity_type = 'project' "
+                                    "AND entity_id = :p"), {"p": job.subject_id}).first()
+        if project is None or project.lat is None:
+            raise ValueError(f"{job.subject_id} has no location yet")
+        loaded = len(_nearby(conn, project.lat, project.lon, ("poi",)))
+    steps = []
+    if loaded < 10:
+        result = runner.run(OSM_NEARBY, trigger="on-demand", job_id=job.id,
+                            params={"lat": project.lat, "lon": project.lon, "radius_m": 4000})
+        steps.append(f"fetched OpenStreetMap around it: {result.get('facts_new', 0)} new facts")
+    with db.engine().connect() as conn:
+        computed = compute(conn, job.subject_id)
+    result = runner.run(CONTEXT, trigger="on-demand", job_id=job.id,
+                        params={"project_id": job.subject_id, "computed": computed})
+    with db.engine().begin() as conn:
+        conn.execute(text("""
+            INSERT INTO mart.project_context (project_id, context, method, computed_at, job_id)
+            VALUES (:p, CAST(:c AS jsonb), :m, now(), :j)
+            ON CONFLICT (project_id) DO UPDATE SET context = EXCLUDED.context, method = EXCLUDED.method,
+                computed_at = now(), job_id = EXCLUDED.job_id
+        """), {"p": job.subject_id, "c": json.dumps(computed["nearest"]), "m": METHOD_NOTE, "j": job.id})
+    steps.append(f"worked out {len(computed['nearest'])} nearest places")
+    return {"steps": steps, "nearest": len(computed["nearest"]), "run": result.get("run_id")}
+
+
+def take_one() -> bool:
+    """Run the oldest queued job. Returns False when the queue is empty."""
+    with db.engine().begin() as conn:
+        job = conn.execute(text("""
+            UPDATE jobs.queue SET status = 'running', started_at = now()
+            WHERE id = (SELECT id FROM jobs.queue WHERE status = 'queued' ORDER BY requested_at
+                        FOR UPDATE SKIP LOCKED LIMIT 1)
+            RETURNING id, kind, subject_id
+        """)).first()
+    if job is None:
+        return False
+    try:
+        result = handle(job)
+        status, message = "done", "; ".join(result["steps"])
+    except Exception as error:
+        result, status, message = {}, "failed", f"{type(error).__name__}: {error}"[:500]
+    with db.engine().begin() as conn:
+        conn.execute(text("UPDATE jobs.queue SET status = :s, finished_at = now(), message = :m, "
+                          "result = CAST(:r AS jsonb) WHERE id = :id"),
+                     {"s": status, "m": message, "r": json.dumps(result, default=str), "id": job.id})
+    return True
+
+
+def recover() -> int:
+    """After a restart, put back jobs a previous worker left half done, and close its runs."""
+    # One worker takes on-demand jobs, so when it starts nothing on demand can still be running.
+    with db.engine().begin() as conn:
+        jobs = conn.execute(text("UPDATE jobs.queue SET status = 'queued', started_at = NULL "
+                                 "WHERE status = 'running'")).rowcount
+        conn.execute(text("UPDATE registry.runs SET status = 'failed', finished_at = now(), "
+                          "message = 'Stopped: the worker restarted before the run finished' "
+                          "WHERE status = 'running' AND (trigger = 'on-demand' "
+                          "OR started_at < now() - interval '3 hours')"))
+    return jobs
+
+
+def work(once: bool = False, poll_seconds: float = 3.0) -> None:
+    recover()
+    while True:
+        busy = take_one()
+        if once and not busy:
+            return
+        if not busy:
+            time.sleep(poll_seconds)
+
+
+def queue_missing(requested_by: str = "schedule", stale_days: int = 7) -> int:
+    """Queue every located project with no context, or one older than the places it was worked out from."""
+    with db.engine().connect() as conn:
+        ids = [row.entity_id for row in conn.execute(text(
+            "SELECT e.entity_id FROM core.entities e LEFT JOIN mart.project_context c ON c.project_id = e.entity_id "
+            "WHERE e.entity_type = 'project' AND e.lat IS NOT NULL AND (c.project_id IS NULL "
+            "OR c.computed_at < now() - make_interval(days => :d) "
+            "OR c.computed_at < (SELECT max(finished_at) FROM registry.runs "
+            "                    WHERE source_id LIKE 'osm_%' AND trigger <> 'on-demand' AND status = 'ok'))"), {"d": stale_days})]
+    for project_id in ids:
+        enqueue("project_context", project_id, requested_by)
+    return len(ids)
+
+
+def latest_job(kind: str, subject_id: str) -> dict | None:
+    with db.engine().connect() as conn:
+        row = conn.execute(text("SELECT id, status, message, requested_at, finished_at FROM jobs.queue "
+                                "WHERE kind = :k AND subject_id = :s ORDER BY requested_at DESC LIMIT 1"),
+                           {"k": kind, "s": subject_id}).first()
+    return dict(row._mapping) if row else None

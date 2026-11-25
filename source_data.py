@@ -69,12 +69,18 @@ def _load_catalog_rows(schema_version: str) -> tuple[pd.DataFrame, pd.DataFrame]
             WHERE l.is_published = true
             ORDER BY c.name, l.name
         """), connection)
+        # Sample-data columns exist only where deploy/scripts/fill_demo_listings.py has run.
+        demo_columns = connection.execute(text("""
+            SELECT count(*) = 2 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'listings' AND column_name IN ('demo_fields', 'demo_details')
+        """)).scalar()
+        demo_select = ", demo_fields, demo_details" if demo_columns else ", NULL AS demo_fields, NULL AS demo_details"
         listings = pd.read_sql(text("""
             SELECT id, slug, source, builder_name, project_name, project_type,
                    project_url, rera_number, price_min, price_max, units,
                    construction_status, possession_date, address, locality_slug,
                    city_slug, brochure_url, floor_plan_url, data_confidence,
-                   listing_status, tier, created_at, updated_at, is_top_builder
+                   listing_status, tier, created_at, updated_at, is_top_builder""" + demo_select + """
             FROM public.listings
             WHERE listing_status = 'active'
             ORDER BY city_slug, locality_slug, project_name
@@ -124,7 +130,7 @@ def _with_locality_matches(localities: pd.DataFrame, listings: pd.DataFrame) -> 
 def load_catalog() -> tuple[pd.DataFrame, pd.DataFrame]:
     # Bump this key if the cached row shape changes again. The wrapper also
     # repairs a legacy cache that predates `locality_match_slug`.
-    localities, listings = _load_catalog_rows("catalog-v4")
+    localities, listings = _load_catalog_rows("catalog-v5")
     return _with_locality_matches(localities, listings)
 
 
@@ -146,8 +152,103 @@ def load_builder_directory(city_slug: str) -> pd.DataFrame:
             return pd.DataFrame(columns=["rank", "builder_name", "founded_year", "segment", "notable_projects", "presence_note", "website", "data_confidence", "city_slug"])
 
 
+def _area_dna_from_postgres(slug: str, mongodb_id: str) -> tuple[bool, dict[str, Any] | None]:
+    """Read area_dna from PostgreSQL. Returns (table_exists, document)."""
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        exists = connection.execute(text("SELECT to_regclass('public.area_dna_documents') IS NOT NULL")).scalar()
+        if not exists:
+            return False, None
+        row = None
+        if mongodb_id:
+            row = connection.execute(text("SELECT doc FROM public.area_dna_documents WHERE mongo_id = :id"),
+                                     {"id": mongodb_id}).first()
+        if row is None:
+            row = connection.execute(text("SELECT doc FROM public.area_dna_documents WHERE slug = :slug LIMIT 1"),
+                                     {"slug": slug}).first()
+        return True, (dict(row[0]) if row else None)
+
+
+LEGACY_MEDIA_BASE = "https://ggzfneotvssigzdycuhf.supabase.co"
+
+
+@st.cache_data(ttl=300)
+def load_cover_images() -> dict[int, str]:
+    """One photo per listing: the cover if marked, else the first. Empty if the table is missing.
+
+    The URLs point at PropClue's Supabase storage. Set PROPCLUE_MEDIA_BASE_URL to serve the
+    same paths from somewhere else, for example after moving the files to your own bucket.
+    """
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        if not connection.execute(text("SELECT to_regclass('public.listing_images') IS NOT NULL")).scalar():
+            return {}
+        rows = connection.execute(text("""
+            SELECT DISTINCT ON (listing_id) listing_id, image_url FROM public.listing_images
+            WHERE coalesce(image_url, '') <> '' ORDER BY listing_id, is_cover DESC, sort_order, id
+        """)).all()
+    base = _secret_or_env("PROPCLUE_MEDIA_BASE_URL", "").rstrip("/")
+    return {int(r.listing_id): (r.image_url.replace(LEGACY_MEDIA_BASE, base) if base else r.image_url) for r in rows}
+
+
+@st.cache_data(ttl=300)
+def load_listing_photos() -> dict[int, list[str]]:
+    """Every photo per listing, cover first. Empty if the table is missing."""
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        if not connection.execute(text("SELECT to_regclass('public.listing_images') IS NOT NULL")).scalar():
+            return {}
+        rows = connection.execute(text("""
+            SELECT listing_id, image_url FROM public.listing_images WHERE coalesce(image_url, '') <> ''
+            ORDER BY listing_id, is_cover DESC, sort_order, id
+        """)).all()
+    base = _secret_or_env("PROPCLUE_MEDIA_BASE_URL", "").rstrip("/")
+    photos: dict[int, list[str]] = {}
+    for r in rows:
+        photos.setdefault(int(r.listing_id), []).append(r.image_url.replace(LEGACY_MEDIA_BASE, base) if base else r.image_url)
+    return photos
+
+
+@st.cache_data(ttl=300)
+def load_area_highlights(slugs: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+    """A few headline figures per area, for map hover cards. One query for all areas."""
+    if not slugs:
+        return {}
+    engine = _pg_engine(_pg_url())
+    with engine.connect() as connection:
+        if not connection.execute(text("SELECT to_regclass('public.area_dna_documents') IS NOT NULL")).scalar():
+            return {}
+        rows = connection.execute(text("""
+            SELECT slug,
+                   doc->'composite_scores'->>'overall' AS overall,
+                   doc->'composite_scores'->>'lifestyle' AS lifestyle,
+                   doc->'composite_scores'->>'connectivity' AS connectivity,
+                   doc->'real_estate'->>'avg_sale_psf_apartment' AS price_psf,
+                   doc->'real_estate'->>'price_trend_pct_6m' AS trend_6m,
+                   doc->'social_signals'->>'safety_score' AS safety,
+                   doc->'real_estate'->>'rental_yield' AS rental_yield,
+                   doc->'real_estate'->>'avg_rent_2bhk_inr' AS rent_2bhk,
+                   doc->'connectivity'->>'nearest_metro_station' AS metro_station,
+                   doc->'connectivity'->>'nearest_metro_distance_km' AS metro_km,
+                   doc->'infrastructure'->>'flood_risk' AS flood_risk,
+                   doc->'future_potential'->>'appreciation_forecast_pct_3yr' AS growth_3yr,
+                   doc->'gap_analysis'->>'overall_investment_grade' AS grade,
+                   doc->'meta'->'data_sources' AS data_sources,
+                   doc->'meta'->>'last_updated' AS last_updated
+            FROM public.area_dna_documents WHERE slug = ANY(:slugs)
+        """), {"slugs": list(slugs)}).mappings().all()
+    return {row["slug"]: dict(row) for row in rows}
+
+
 @st.cache_data(ttl=120)
 def load_area_dna(slug: str, mongodb_id: str = "") -> dict[str, Any] | None:
+    # Prefer the PostgreSQL copy (deploy/scripts/load_area_dna_to_postgres.py). MongoDB is the fallback.
+    try:
+        has_table, document = _area_dna_from_postgres(slug, mongodb_id)
+        if has_table:
+            return document
+    except Exception:
+        pass
     uri = _secret_or_env("PROPCLUE_SOURCE_MONGODB_URI", "mongodb://localhost:27017/propcluev1")
     client = _mongo_client(uri)
     client.admin.command("ping")
