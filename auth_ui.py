@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 import auth
 import auth_design
+import session_cookie
 from database import Builder, User
 
 VIEW_KEY = "auth_view"
@@ -50,9 +51,21 @@ def _go(view: str) -> None:
     st.rerun()
 
 
-def _start_session(user: User) -> None:
+def _start_session(db, user: User, keep: bool = True) -> None:
+    """Sign in on this connection and, unless the person opted out, keep this device signed in."""
+    resume_session(user, None)
+    if keep:
+        token = auth.start_session(db, user, session_cookie.user_agent())
+        st.session_state.session_token = token
+        session_cookie.remember(token)
+
+
+def resume_session(user: User, token: str | None) -> None:
+    """Set up the signed-in state, either after a sign-in or from a remembered device."""
     for key in ("signin_failures", "signin_locked_until", "pending_onboarding_user", VIEW_KEY):
         st.session_state.pop(key, None)
+    if token:
+        st.session_state.session_token = token
     st.session_state.user_id = user.id
     st.session_state.city_filter = user.city
     st.session_state.pop("market_slug", None)  # The header resolves the market from city_filter.
@@ -72,6 +85,8 @@ def _sign_in(db) -> None:
     with st.form("signin-form", border=False):
         email = st.text_input("Email", placeholder="you@gmail.com", autocomplete="email")
         password = st.text_input("Password", type="password", autocomplete="current-password")
+        keep = st.checkbox("Keep me signed in on this device", value=True,
+                           help="For 14 days. Untick this on a shared computer.")
         submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
     if submitted and wait > 0:
         st.error(f"Too many attempts. Try again in {wait} seconds.")
@@ -86,7 +101,7 @@ def _sign_in(db) -> None:
                 st.session_state.signin_failures = 0
             st.error(str(exc))
         else:
-            _start_session(user)
+            _start_session(db, user, keep)
             st.rerun()
     if st.button("Forgot password?", key="auth-forgot", type="tertiary"):
         _go("forgot")
@@ -153,7 +168,7 @@ def _onboarding(db, market_options: list[str]) -> None:
         submitted = st.form_submit_button("Start exploring", type="primary", width="stretch")
     if submitted:
         auth.record_onboarding(db, user, city, analytics)
-        _start_session(user)
+        _start_session(db, user)
         st.rerun()
 
 
@@ -207,7 +222,7 @@ def _reset(db, token: str) -> None:
             st.error(str(exc))
             return
         st.query_params.clear()
-        _start_session(user)
+        _start_session(db, user)
         st.rerun()
 
 
