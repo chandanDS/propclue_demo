@@ -245,7 +245,8 @@ python -m pipelines status --out s.json  # what the dashboard shows
 - **Storage**: its own Postgres database, `PROPCLUE_DATA_DATABASE_URL` (locally `propclue_data` on
   localhost:5433). Schemas `registry` (sources, runs, steps), `core` (entities), `obs` (facts, never
   overwritten), `mart` (what the app reads) and `jobs` (the on-demand queue). Raw files go to
-  `PROPCLUE_RAW_ROOT` (`data/raw/` locally, not in git).
+  `PROPCLUE_RAW_ROOT` (`data/raw/` locally, not in git). On the server the database is
+  `propclue_demo_data` and raw files are in `/var/lib/propclue-demo/raw/<source>/<date>/`.
 - **On demand**: the project pop-up's Nearby tab queues a job when a project has no nearby places
   yet. The worker fetches OpenStreetMap around it if needed and works out the nearest school,
   hospital, office, mall, restaurant, metro station and main road. Travel times are estimates until
@@ -275,6 +276,9 @@ What the script sets up on the VM:
 - It reads projects and areas from `propclue_demo_catalogue`, a copy of the seed, through a
   role that is read-only there. Accounts, favourites and saved comparisons go to
   `propclue_demo_app`. PropClue's live `propcluev1` database is never touched.
+- The data pipelines write to `propclue_demo_data` and keep each fetched file under
+  `/var/lib/propclue-demo/raw/`. Builder uploads have no storage yet; a Cloud Storage bucket is
+  planned (T90).
 - Settings, including the generated database password, live in `/etc/propclue-demo/app.env`
   on the VM, readable by root and the service only. They never go in git.
 - nginx serves the site on 443 with the propclue.com Cloudflare origin certificate. The
