@@ -169,12 +169,14 @@ def take_one() -> bool:
 
 def recover() -> int:
     """After a restart, put back jobs a previous worker left half done, and close its runs."""
+    # One worker takes on-demand jobs, so when it starts nothing on demand can still be running.
     with db.engine().begin() as conn:
         jobs = conn.execute(text("UPDATE jobs.queue SET status = 'queued', started_at = NULL "
-                                 "WHERE status = 'running' AND started_at < now() - interval '15 minutes'")).rowcount
+                                 "WHERE status = 'running'")).rowcount
         conn.execute(text("UPDATE registry.runs SET status = 'failed', finished_at = now(), "
-                          "message = 'Stopped: the process ended before the run finished' "
-                          "WHERE status = 'running' AND started_at < now() - interval '3 hours'"))
+                          "message = 'Stopped: the worker restarted before the run finished' "
+                          "WHERE status = 'running' AND (trigger = 'on-demand' "
+                          "OR started_at < now() - interval '3 hours')"))
     return jobs
 
 
