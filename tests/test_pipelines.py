@@ -17,7 +17,7 @@ from pipelines import db, marts, ondemand, runner, status  # noqa: E402
 from pipelines.runner import Entity, Fact, Mapping, Output, Source  # noqa: E402
 from pipelines.schema import TARGET, is_target  # noqa: E402
 from pipelines.sources import ALL  # noqa: E402
-from pipelines.sources.osm import _wanted, category  # noqa: E402
+from pipelines.sources.osm import _wanted, category, station_status  # noqa: E402
 
 
 class PureTests(unittest.TestCase):
@@ -35,6 +35,8 @@ class PureTests(unittest.TestCase):
       assert _wanted({"highway": "residential"}) is None
       assert _wanted({"amenity": "restaurant"}) is None  # unnamed restaurants are skipped
       assert _wanted({"amenity": "restaurant", "name": "Meghana Foods"}) == "place"
+      assert station_status({"station": "subway", "name": "Nagawara (Proposed)"}) == "planned"
+      assert station_status({"station": "subway", "name": "MG Road"}) == "open"
 
 
   def test_freshness_states(self):

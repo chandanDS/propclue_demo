@@ -181,6 +181,15 @@ def _fetch_extract(params: dict) -> tuple[bytes, str]:
     return payload, "json"
 
 
+def station_status(tags: dict) -> str:
+    """OpenStreetMap maps some future stations too. Treat those as planned, not open."""
+    name = " ".join(str(tags.get(key, "")) for key in ("name", "name:en")).casefold()
+    if any(key in tags for key in ("proposed", "construction", "proposed:railway", "construction:railway")) \
+            or tags.get("railway") in ("proposed", "construction") or "proposed" in name or "under construction" in name:
+        return "planned"
+    return "open"
+
+
 def category(tags: dict) -> str | None:
     amenity, shop, office = tags.get("amenity"), tags.get("shop"), tags.get("office")
     if tags.get("station") == "subway" or tags.get("subway") == "yes":
@@ -241,11 +250,12 @@ def _to_schema(records: list[dict], _params: dict) -> Output:
         location = {"lat": round(record["lat"], 6), "lon": round(record["lon"], 6)}
         if record["category"] == "metro_station":
             line_name = tags.get("line") or tags.get("colour") or tags.get("network")
+            status = station_status(tags)
             out.entities.append(Entity("metro_station", rid, name, record["lat"], record["lon"],
-                                       attrs={"line": line_name}))
+                                       attrs={"line": line_name, "status": status}))
             out.facts += [Fact("metro_station", rid, "name", name, "measured"),
                           Fact("metro_station", rid, "line", line_name, "measured"),
-                          Fact("metro_station", rid, "status", "open", "measured"),
+                          Fact("metro_station", rid, "status", status, "measured"),
                           Fact("metro_station", rid, "location", location, "measured")]
             continue
         out.entities.append(Entity("poi", rid, name, record["lat"], record["lon"], attrs={"category": record["category"]}))
@@ -261,7 +271,8 @@ MAPS = [
     Mapping("node position or way centre", "poi.location", "Rounded to 6 decimals"),
     Mapping("tags.name", "metro_station.name", "English name when present"),
     Mapping("tags.line, colour, network", "metro_station.line", "First present"),
-    Mapping("station=subway", "metro_station.status", "Open: OSM maps stations in service"),
+    Mapping("station=subway with proposed or construction tags", "metro_station.status",
+            "Open, or planned when tagged or named as proposed or under construction"),
     Mapping("node position", "metro_station.location", "Rounded to 6 decimals"),
     Mapping("tags.name", "road.name", "As given"),
     Mapping("tags.highway", "road.road_class", "Motorway, trunk or primary"),

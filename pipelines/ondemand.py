@@ -73,8 +73,8 @@ def compute(conn, project_id: str) -> dict:
     nearest: dict[str, dict] = {}
     for row in _nearby(conn, project.lat, project.lon, ("poi", "metro_station")):
         kind = "metro" if row.entity_type == "metro_station" else (row.attrs or {}).get("category")
-        if kind is None:
-            continue
+        if kind is None or (kind == "metro" and (row.attrs or {}).get("status") == "planned"):
+            continue  # the nearest metro means one you can ride today
         km = _km(project.lat, project.lon, row.lat, row.lon)
         if kind not in nearest or km < nearest[kind]["km"]:
             nearest[kind] = {"name": row.name or "Unnamed", "km": round(km, 2), "minutes": _minutes(km),
@@ -167,7 +167,19 @@ def take_one() -> bool:
     return True
 
 
+def recover() -> int:
+    """After a restart, put back jobs a previous worker left half done, and close its runs."""
+    with db.engine().begin() as conn:
+        jobs = conn.execute(text("UPDATE jobs.queue SET status = 'queued', started_at = NULL "
+                                 "WHERE status = 'running' AND started_at < now() - interval '15 minutes'")).rowcount
+        conn.execute(text("UPDATE registry.runs SET status = 'failed', finished_at = now(), "
+                          "message = 'Stopped: the process ended before the run finished' "
+                          "WHERE status = 'running' AND started_at < now() - interval '3 hours'"))
+    return jobs
+
+
 def work(once: bool = False, poll_seconds: float = 3.0) -> None:
+    recover()
     while True:
         busy = take_one()
         if once and not busy:
@@ -176,12 +188,15 @@ def work(once: bool = False, poll_seconds: float = 3.0) -> None:
             time.sleep(poll_seconds)
 
 
-def queue_missing(requested_by: str = "schedule") -> int:
-    """Queue every located project that has no context yet."""
+def queue_missing(requested_by: str = "schedule", stale_days: int = 7) -> int:
+    """Queue every located project with no context, or one older than the places it was worked out from."""
     with db.engine().connect() as conn:
         ids = [row.entity_id for row in conn.execute(text(
             "SELECT e.entity_id FROM core.entities e LEFT JOIN mart.project_context c ON c.project_id = e.entity_id "
-            "WHERE e.entity_type = 'project' AND e.lat IS NOT NULL AND c.project_id IS NULL"))]
+            "WHERE e.entity_type = 'project' AND e.lat IS NOT NULL AND (c.project_id IS NULL "
+            "OR c.computed_at < now() - make_interval(days => :d) "
+            "OR c.computed_at < (SELECT max(finished_at) FROM registry.runs "
+            "                    WHERE source_id = 'osm_bengaluru' AND status = 'ok'))"), {"d": stale_days})]
     for project_id in ids:
         enqueue("project_context", project_id, requested_by)
     return len(ids)
