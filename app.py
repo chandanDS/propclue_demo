@@ -5,6 +5,7 @@ import hashlib
 from collections import Counter
 
 from nearby import nearby_panel
+import session_cookie
 import html
 import hmac
 import os
@@ -2474,6 +2475,15 @@ def show_privacy(db, user: User):
         db.commit()
         st.success("Your preferences were saved with a timestamp.")
     rows = db.scalars(select(ConsentRecord).where(ConsentRecord.user_id == user.id).order_by(ConsentRecord.recorded_at.desc())).all()
+    st.subheader("Signed-in devices")
+    st.caption("PropClue keeps you signed in for 14 days on each device where you ticked \"Keep me signed in\". "
+               "If you used a shared or lost device, sign out everywhere. You'll need to sign in again here too.")
+    if st.button("Sign out on all devices", icon=":material/devices:", key="privacy-sign-out-all"):
+        auth.end_all_sessions(db, user.id)
+        session_cookie.forget()
+        st.session_state.pop("session_token", None)
+        st.session_state.pop("user_id", None)
+        st.rerun()
     st.subheader("Consent history")
     st.dataframe(pd.DataFrame([{"Purpose": r.purpose.replace("_", " ").title(), "Granted": "Yes" if r.granted else "No",
                                 "Recorded at": r.recorded_at.strftime("%d %b %Y · %H:%M UTC"), "Source": r.source} for r in rows]), width="stretch", hide_index=True, alt="Timestamped privacy and marketing consent history")
@@ -3524,6 +3534,8 @@ def show_source_catalog(db, market_slug: str | None = None, demo_city: str = "Be
 def main():
     apply_base_css()
     with SessionLocal() as db:
+        session_cookie.restore(db)  # a refresh or a restart keeps the person signed in
+        session_cookie.render()
         user = current_user(db)
         if user and st.session_state.get("show_landing"):
             # A signed-in person opened the landing page from the logo. Any landing action that
@@ -3606,6 +3618,8 @@ def main():
                 st.switch_page(route_targets[pending_route])
 
         def sign_out() -> None:
+            auth.end_session(db, st.session_state.pop("session_token", None))
+            session_cookie.forget()
             st.session_state.pop("user_id", None)
             st.session_state.pop("show_landing", None)
             st.session_state["show_auth"] = False

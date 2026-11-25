@@ -119,6 +119,39 @@ class AuthTests(unittest.TestCase):
             db.commit()
             self.assertFalse(auth.reset_token_is_valid(db, token))
 
+    def test_device_session_signs_back_in_until_signed_out(self):
+        with Session(self.engine) as db:
+            user = auth.create_account(db, details())
+            token = auth.start_session(db, user, "Safari on iPhone")
+            stored = db.scalar(select(auth.UserSession)).token_hash
+            self.assertNotEqual(stored, token)  # only the hash is kept
+            self.assertEqual(auth.session_user(db, token).id, user.id)
+            self.assertIsNone(auth.session_user(db, "not-a-real-token"))
+            self.assertIsNone(auth.session_user(db, ""))
+            auth.end_session(db, token)
+            self.assertIsNone(auth.session_user(db, token))
+
+    def test_device_session_expires(self):
+        with Session(self.engine) as db:
+            user = auth.create_account(db, details())
+            token = auth.start_session(db, user)
+            row = db.scalar(select(auth.UserSession))
+            row.expires_at = datetime.utcnow() - timedelta(seconds=1)
+            db.commit()
+            self.assertIsNone(auth.session_user(db, token))
+
+    def test_sign_out_everywhere_and_password_reset_end_every_device(self):
+        with Session(self.engine) as db:
+            user = auth.create_account(db, details())
+            phone, laptop = auth.start_session(db, user), auth.start_session(db, user)
+            self.assertEqual(auth.end_all_sessions(db, user.id), 2)
+            self.assertIsNone(auth.session_user(db, phone))
+            self.assertIsNone(auth.session_user(db, laptop))
+            tablet = auth.start_session(db, user)
+            reset = auth.start_password_reset(db, user.email)
+            auth.complete_password_reset(db, reset, "a-new-long-password")
+            self.assertIsNone(auth.session_user(db, tablet))
+
     def test_demo_credentials_only_when_configured(self):
         with Session(self.engine) as db:
             db.add(User(role="admin", name="Admin", email="demo.admin@propclue.test"))

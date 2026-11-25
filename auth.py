@@ -23,6 +23,9 @@ from database import AuditLog, Base, Builder, ChannelPartnerProfile, ConsentReco
 
 MIN_PASSWORD_LENGTH = 8
 RESET_TOKEN_LIFETIME = timedelta(minutes=30)
+# How long "keep me signed in" lasts on a device, and how often a visit is recorded.
+SESSION_LIFETIME = timedelta(days=14)
+SESSION_TOUCH_EVERY = timedelta(minutes=10)
 SIGNUP_ROLES = {"Buyer": "buyer", "Builder": "builder", "Channel partner": "channel_partner"}
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Reserved test domains (RFC 2606 and 6761) and common throwaway inboxes. Favourites and search
@@ -51,6 +54,19 @@ class PasswordResetToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class UserSession(Base):
+    """One signed-in device. The browser keeps the raw token in a cookie; only its hash is stored."""
+    __tablename__ = "user_sessions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class AuthError(ValueError):
@@ -202,7 +218,55 @@ def complete_password_reset(db, token: str, new_password: str) -> User:
     row.used_at = datetime.utcnow()
     db.add(AuditLog(actor_id=row.user_id, action="password_reset_completed", detail="{}"))
     db.commit()
+    # A new password signs the account out everywhere, in case the old one was known to someone else.
+    end_all_sessions(db, row.user_id, reason="password_reset")
     return db.get(User, row.user_id)
+
+
+def start_session(db, user: User, user_agent: str = "") -> str:
+    """Record a signed-in device and return the raw token for its cookie."""
+    token = secrets.token_urlsafe(32)
+    now = datetime.utcnow()
+    db.add(UserSession(user_id=user.id, token_hash=_token_digest(token), created_at=now, last_seen_at=now,
+                       expires_at=now + SESSION_LIFETIME, user_agent=(user_agent or "")[:200] or None))
+    db.commit()
+    return token
+
+
+def session_user(db, token: str) -> User | None:
+    """The account a cookie belongs to, or None when it is unknown, expired or signed out."""
+    if not isinstance(token, str) or not token or len(token) > 200:
+        return None
+    row = db.scalar(select(UserSession).where(UserSession.token_hash == _token_digest(token)))
+    now = datetime.utcnow()
+    if not row or row.revoked_at or row.expires_at < now:
+        return None
+    if now - row.last_seen_at > SESSION_TOUCH_EVERY:
+        row.last_seen_at = now
+        db.commit()
+    return db.get(User, row.user_id)
+
+
+def end_session(db, token: str) -> None:
+    """Sign this device out. The cookie may linger in the browser, but it no longer works."""
+    if not token:
+        return
+    row = db.scalar(select(UserSession).where(UserSession.token_hash == _token_digest(token)))
+    if row and not row.revoked_at:
+        row.revoked_at = datetime.utcnow()
+        db.commit()
+
+
+def end_all_sessions(db, user_id: int, reason: str = "signed_out_everywhere") -> int:
+    """Sign the account out on every device. Returns how many sessions were open."""
+    now = datetime.utcnow()
+    rows = db.scalars(select(UserSession).where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None),
+                                                UserSession.expires_at > now)).all()
+    for row in rows:
+        row.revoked_at = now
+    db.add(AuditLog(actor_id=user_id, action="sessions_ended", detail=json.dumps({"reason": reason, "count": len(rows)})))
+    db.commit()
+    return len(rows)
 
 
 def ensure_demo_credentials(db, password: str, only: str = "") -> None:
