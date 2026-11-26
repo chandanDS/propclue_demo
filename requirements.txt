@@ -12,3 +12,6 @@ pyshp>=2.3,<4
 h3>=4,<5
 osmium>=4,<5
 numpy>=1.26,<3
+fastapi==0.118.0
+uvicorn[standard]==0.37.0
+httpx==0.28.1

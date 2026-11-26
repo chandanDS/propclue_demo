@@ -1,0 +1,179 @@
+"""PropClue API for the map-first React app.
+
+    .venv/bin/uvicorn api.main:app --port 8700 --reload
+
+Read endpoints for the map live under /api. The React app in web/ calls them through the Vite
+proxy in development and through nginx in production. See docs/map-first-app.md.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from . import accounts, builder, buyer, geo
+from .deps import CSRF_HEADER
+
+app = FastAPI(title="PropClue API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+_origins = [o for o in os.environ.get("PROPCLUE_API_ORIGINS", "http://localhost:5173").split(",") if o]
+app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_credentials=True,
+                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-PropClue"])
+
+
+def _json(value, max_age: int = 300) -> Response:
+    """JSON with an ETag. Browsers revalidate every time and get a quick 304 when the data is
+    unchanged, so a pipeline run shows up at once instead of after a cache expires.
+    `max_age` is kept for call sites; revalidation makes it unnecessary today."""
+    body = geo.dumps(value)
+    tag = '"' + hashlib.blake2b(body.encode(), digest_size=12).hexdigest() + '"'
+    return Response(body, media_type="application/json", headers={"Cache-Control": "no-cache", "ETag": tag})
+
+
+@app.middleware("http")
+async def _csrf(request: Request, call_next):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
+            and request.headers.get(CSRF_HEADER) != "1":
+        return JSONResponse({"error": "This request is missing its PropClue header. Reload the page and try again."},
+                            status_code=403)
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def _not_modified(request: Request, call_next):
+    response = await call_next(request)
+    tag = response.headers.get("etag")
+    if tag and request.method == "GET" and request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers={"ETag": tag, "Cache-Control": "no-cache"})
+    return response
+
+
+def _missing(what: str) -> HTTPException:
+    return HTTPException(404, f"We couldn't find that {what}. It may have been renamed or removed.")
+
+
+@app.exception_handler(HTTPException)
+async def _error(_request, exc: HTTPException):
+    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+
+
+app.include_router(accounts.router)
+app.include_router(buyer.router)
+app.include_router(builder.router)
+
+
+@app.exception_handler(422)
+async def _invalid(_request, exc):
+    first = (getattr(exc, "errors", lambda: [])() or [{}])[0]
+    field = ".".join(str(x) for x in first.get("loc", [])[1:]) or "request"
+    return JSONResponse({"error": f"Check the {field} field: {first.get('msg', 'it is not valid')}."}, status_code=422)
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+@app.get("/api/coverage")
+def coverage() -> Response:
+    return _json(geo.coverage())
+
+
+@app.get("/api/methods")
+def methods() -> Response:
+    return _json(geo.methods(), 3600)
+
+
+@app.get("/api/places")
+def places(level: str = Query("state", pattern="^(country|state|district|corporation|ward)$")) -> Response:
+    return _json(geo.places(level), 3600)
+
+
+@app.get("/api/places/{place_id}")
+def place(place_id: str) -> Response:
+    item = geo.place(place_id)
+    if item is None:
+        raise _missing("place")
+    return _json(item)
+
+
+@app.get("/api/localities")
+def localities() -> Response:
+    return _json(geo.localities(), 900)
+
+
+@app.get("/api/locality-areas")
+def locality_areas() -> Response:
+    return _json(geo.locality_areas(), 900)
+
+
+@app.get("/api/localities/{locality_id}")
+def locality(locality_id: str) -> Response:
+    item = geo.locality(locality_id)
+    if item is None:
+        raise _missing("locality")
+    return _json(item)
+
+
+@app.get("/api/projects")
+def projects() -> Response:
+    return _json(geo.projects())
+
+
+@app.get("/api/projects/{project_id}")
+def project(project_id: str) -> Response:
+    item = geo.project(project_id)
+    if item is None:
+        raise _missing("project")
+    return _json(item)
+
+
+@app.get("/api/metro")
+def metro() -> Response:
+    return _json(geo.metro(), 3600)
+
+
+@app.get("/api/metro-lines")
+def metro_lines() -> Response:
+    return _json(geo.metro_lines())
+
+
+@app.get("/api/pois")
+def pois(bbox: str = Query(..., description="west,south,east,north"),
+         categories: str = Query("", description="Comma separated: school, hospital, mall, office, dining")) -> Response:
+    try:
+        west, south, east, north = (float(x) for x in bbox.split(","))
+    except ValueError:
+        raise HTTPException(400, "bbox needs four numbers: west,south,east,north.")
+    if east - west > 1.0 or north - south > 1.0:
+        raise HTTPException(400, "Zoom in further to see places nearby. The area is too large.")
+    return _json(geo.pois(west, south, east, north, [c for c in categories.split(",") if c]), 600)
+
+
+@app.get("/api/nearest")
+def nearest(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)) -> Response:
+    return _json(geo.nearest(lat, lon))
+
+
+class Ask(BaseModel):
+    question: str = Field(max_length=300)
+    bbox: list[float] | None = None
+    workplace: dict | None = None
+    scope: str = Field("", max_length=120)
+
+
+@app.post("/api/ask")
+def ask(body: Ask) -> dict:
+    bbox = body.bbox if body.bbox and len(body.bbox) == 4 else None
+    work = body.workplace if body.workplace and isinstance(body.workplace.get("lat"), (int, float)) else None
+    return geo.ask(body.question, bbox, work, body.scope)
+
+
+@app.get("/api/search")
+def search(q: str = Query("", max_length=80)) -> Response:
+    return _json(geo.search(q), 60)

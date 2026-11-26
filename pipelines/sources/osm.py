@@ -11,11 +11,13 @@ on the map, and these tables stay separate from our own data.
 from __future__ import annotations
 
 import json
+import re
 import os
 import time
 
 import requests
-from shapely.geometry import LineString
+from shapely.geometry import LineString, MultiLineString
+from shapely.ops import linemerge
 
 from ..runner import Entity, Fact, Mapping, Output, Source
 
@@ -94,6 +96,9 @@ def _fetch(params: dict) -> tuple[bytes, str]:
 
 
 ROAD_CLASSES = {"motorway", "trunk", "primary"}
+RAIL_ROUTES = {"subway", "light_rail", "monorail"}
+# Bump when the subset's shape changes, so cached subsets are rebuilt.
+EXTRACT_VERSION = 2
 
 
 def _wanted(tags: dict) -> str | None:
@@ -142,7 +147,8 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
     cache = db.RAW_ROOT / region / "extract-cache.json"
     if cache.exists():
         cached = json.loads(cache.read_text())
-        if cached.get("md5") == md5 and cached.get("boxes") == boxes and os.path.exists(cached["subset"]):
+        if cached.get("md5") == md5 and cached.get("boxes") == boxes and cached.get("version") == EXTRACT_VERSION \
+                and os.path.exists(cached["subset"]):
             with open(cached["subset"], "rb") as handle:
                 return handle.read(), "json"
 
@@ -163,6 +169,20 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
         if digest.hexdigest() != md5:
             raise ValueError("The downloaded extract does not match Geofabrik's checksum")
 
+        # Metro and light rail routes: name, line number, colour and status from the route
+        # relation, stations from its stop members, track from its member ways.
+        routes, route_ways, stop_lines = [], set(), {}
+        for rel in osmium.FileProcessor(path, osmium.osm.RELATION):
+            tags = dict(rel.tags)
+            if tags.get("route") not in RAIL_ROUTES and tags.get("disused:route") not in RAIL_ROUTES:
+                continue
+            ways = [m.ref for m in rel.members if m.type == "w" and m.role in ("", "forward", "backward")]
+            stops = [m.ref for m in rel.members if m.type == "n" and (m.role.startswith("stop") or m.role.startswith("platform"))]
+            routes.append({"id": rel.id, "tags": tags, "ways": ways, "stops": stops})
+            route_ways.update(ways)
+            for ref in stops:
+                stop_lines.setdefault(ref, []).append(rel.id)
+
         ids, lats, lons, places = array("q"), array("d"), array("d"), []
         for node in osmium.FileProcessor(path, osmium.osm.NODE):
             location = node.location
@@ -181,12 +201,13 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
         sorted_ids = np.frombuffer(ids, dtype=np.int64)[order]
         lat_arr, lon_arr = np.frombuffer(lats, dtype=np.float64)[order], np.frombuffer(lons, dtype=np.float64)[order]
 
-        roads = []
+        roads, tracks = [], {}
         for way in osmium.FileProcessor(path, osmium.osm.WAY):
-            if not len(way.tags):
+            in_route = way.id in route_ways
+            if not len(way.tags) and not in_route:
                 continue
             tags = dict(way.tags)
-            kind = _wanted(tags)
+            kind = _wanted(tags) or ("track" if in_route else None)
             if kind is None:
                 continue
             refs = np.fromiter((n.ref for n in way.nodes), dtype=np.int64)
@@ -197,6 +218,10 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
             if not found.any():
                 continue
             points = [{"lat": round(float(lat_arr[s]), 7), "lon": round(float(lon_arr[s]), 7)} for s in slots[found]]
+            if in_route:
+                tracks[way.id] = [[p["lon"], p["lat"]] for p in points]
+                if kind == "track":
+                    continue
             if kind == "road":
                 roads.append({"type": "way", "id": way.id, "tags": tags, "geometry": points})
             else:
@@ -207,12 +232,20 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
 
     places.sort(key=lambda e: (e["type"], e["id"]))
     roads.sort(key=lambda e: e["id"])
-    payload = json.dumps({"extract": url, "md5": md5, "cities": cities,
-                          "places": places, "roads": roads}, sort_keys=True).encode()
+    lines = []
+    for route in routes:
+        parts = [tracks[w] for w in route["ways"] if w in tracks and len(tracks[w]) >= 2]
+        if parts:
+            lines.append({"id": route["id"], "tags": route["tags"], "parts": parts, "stops": route["stops"]})
+    lines.sort(key=lambda e: e["id"])
+    station_lines = {str(ref): ids for ref, ids in stop_lines.items()}
+    payload = json.dumps({"extract": url, "md5": md5, "cities": cities, "version": EXTRACT_VERSION,
+                          "places": places, "roads": roads, "metro_lines": lines, "station_lines": station_lines},
+                         sort_keys=True).encode()
     subset = db.RAW_ROOT / region / "latest-subset.json"
     subset.parent.mkdir(parents=True, exist_ok=True)
     subset.write_bytes(payload)
-    cache.write_text(json.dumps({"md5": md5, "boxes": boxes, "subset": str(subset)}))
+    cache.write_text(json.dumps({"md5": md5, "boxes": boxes, "subset": str(subset), "version": EXTRACT_VERSION}))
     return payload, "json"
 
 
@@ -242,14 +275,40 @@ def category(tags: dict) -> str | None:
     return None
 
 
+def line_status(tags: dict) -> str:
+    if tags.get("state") in ("proposed", "construction") or "construction" in tags or "proposed" in tags \
+            or tags.get("disused:route") or "under construction" in (tags.get("name") or "").casefold():
+        return "planned"
+    return "open"
+
+
+def line_colour(tags: dict) -> str | None:
+    colour = (tags.get("colour") or "").strip()
+    if re.fullmatch(r"#[0-9A-Fa-f]{6}|#[0-9A-Fa-f]{3}", colour):
+        return colour.lower()
+    named = {"purple": "#7b2d8e", "green": "#20a04b", "yellow": "#f2c400", "pink": "#e8559a", "blue": "#1f6fd1",
+             "red": "#e03c31", "orange": "#f18a00", "aqua": "#18b2c6", "magenta": "#c2185b", "grey": "#8a8f94",
+             "gray": "#8a8f94", "violet": "#7b2d8e", "brown": "#8d5a3b"}
+    return named.get(colour.casefold())
+
+
 def _parse(payload: bytes, _params: dict) -> list[dict]:
     data = json.loads(payload)
     records = []
+    lines_by_id = {line["id"]: line for line in data.get("metro_lines", [])}
+    station_lines = data.get("station_lines", {})
+    for line in data.get("metro_lines", []):
+        records.append({"kind": "line", "id": f"osm-relation-{line['id']}", "tags": line["tags"],
+                        "category": "metro_line", "parts": line["parts"]})
     for element in data["places"]:
         point = element.get("center") or {"lat": element.get("lat"), "lon": element.get("lon")}
         tags = element.get("tags") or {}
+        member_of = [lines_by_id[i] for i in station_lines.get(str(element["id"]), []) if i in lines_by_id] \
+            if element["type"] == "node" else []
         records.append({"kind": "place", "id": f"osm-{element['type']}-{element['id']}", "tags": tags,
-                        "category": category(tags), "lat": point.get("lat"), "lon": point.get("lon")})
+                        "category": category(tags), "lat": point.get("lat"), "lon": point.get("lon"),
+                        "lines": [{"id": f"osm-relation-{m['id']}", "name": _line_name(m["tags"]),
+                                   "colour": line_colour(m["tags"])} for m in member_of]})
     for element in data["roads"]:
         tags = element.get("tags") or {}
         records.append({"kind": "road", "id": f"osm-way-{element['id']}", "tags": tags,
@@ -258,7 +317,13 @@ def _parse(payload: bytes, _params: dict) -> list[dict]:
     return records
 
 
+def _line_name(tags: dict) -> str:
+    return tags.get("name:en") or tags.get("name") or tags.get("ref") or "Metro line"
+
+
 def _check(record: dict) -> str | None:
+    if record["kind"] == "line":
+        return None if record["parts"] else "without track"
     if not record["category"]:
         return "outside our categories"
     if record["kind"] == "place" and (record["lat"] is None or record["lon"] is None):
@@ -273,6 +338,25 @@ def _to_schema(records: list[dict], _params: dict) -> Output:
     for record in records:
         tags, rid = record["tags"], record["id"]
         name = tags.get("name:en") or tags.get("name")
+        if record["kind"] == "line":
+            merged = linemerge(MultiLineString(record["parts"]))
+            merged = merged.simplify(0.00008)
+            lines = list(merged.geoms) if merged.geom_type == "MultiLineString" else [merged]
+            coords = [[[round(x, 5), round(y, 5)] for x, y in ln.coords] for ln in lines if len(ln.coords) >= 2]
+            if not coords:
+                continue
+            mid = lines[0].interpolate(0.5, normalized=True)
+            status, colour = line_status(tags), line_colour(tags)
+            attrs = {"ref": tags.get("ref"), "colour": colour, "status": status, "network": tags.get("network"),
+                     "operator": tags.get("operator"), "mode": tags.get("route") or tags.get("disused:route")}
+            geometry = {"type": "MultiLineString", "coordinates": coords}
+            out.entities.append(Entity("metro_line", rid, _line_name(tags), mid.y, mid.x, geometry, attrs))
+            out.facts += [Fact("metro_line", rid, "name", _line_name(tags), "measured"),
+                          Fact("metro_line", rid, "status", status, "measured"),
+                          Fact("metro_line", rid, "geometry", f"{sum(len(c) for c in coords)} points", "measured")]
+            if colour:
+                out.facts.append(Fact("metro_line", rid, "colour", colour, "measured"))
+            continue
         if record["kind"] == "road":
             line = LineString(record["line"]).simplify(0.0002)
             mid = line.interpolate(0.5, normalized=True)
@@ -284,10 +368,14 @@ def _to_schema(records: list[dict], _params: dict) -> Output:
             continue
         location = {"lat": round(record["lat"], 6), "lon": round(record["lon"], 6)}
         if record["category"] == "metro_station":
-            line_name = tags.get("line") or tags.get("colour") or tags.get("network")
+            member = record.get("lines") or []
+            line_name = ", ".join(sorted({m["name"] for m in member})) if member else \
+                (tags.get("line") or tags.get("colour") or tags.get("network"))
             status = station_status(tags)
             out.entities.append(Entity("metro_station", rid, name, record["lat"], record["lon"],
-                                       attrs={"line": line_name, "status": status}))
+                                       attrs={"line": line_name, "status": status,
+                                              "lines": [m["id"] for m in member],
+                                              "colour": next((m["colour"] for m in member if m["colour"]), None)}))
             out.facts += [Fact("metro_station", rid, "name", name, "measured"),
                           Fact("metro_station", rid, "line", line_name, "measured"),
                           Fact("metro_station", rid, "status", status, "measured"),
@@ -312,6 +400,11 @@ MAPS = [
     Mapping("tags.name", "road.name", "As given"),
     Mapping("tags.highway", "road.road_class", "Motorway, trunk or primary"),
     Mapping("way geometry", "road.geometry", "Simplified to about 20 m"),
+    Mapping("route=subway, light_rail or monorail relation", "metro_line.name", "English name when present"),
+    Mapping("relation tags.colour", "metro_line.colour", "Hex colour, or a colour name turned into hex"),
+    Mapping("relation state, construction or proposed tags", "metro_line.status", "Open or planned"),
+    Mapping("member ways", "metro_line.geometry", "Joined and simplified to about 9 m"),
+    Mapping("relation stop members", "metro_station.line", "Lines the station is a stop on"),
 ]
 
 def _region_source(region: str) -> Source:
