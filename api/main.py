@@ -101,6 +101,11 @@ def coverage() -> Response:
     return _json(geo.coverage())
 
 
+@app.get("/api/cities")
+def cities() -> Response:
+    return _json(geo.cities())
+
+
 @app.get("/api/methods")
 def methods() -> Response:
     return _json(geo.methods(), 3600)
@@ -182,13 +187,14 @@ class Ask(BaseModel):
     bbox: list[float] | None = None
     workplace: dict | None = None
     scope: str = Field("", max_length=120)
+    city: str = Field("", max_length=60)
 
 
 @app.post("/api/ask")
 def ask(body: Ask) -> dict:
     bbox = body.bbox if body.bbox and len(body.bbox) == 4 else None
     work = body.workplace if body.workplace and isinstance(body.workplace.get("lat"), (int, float)) else None
-    return geo.ask(body.question, bbox, work, body.scope)
+    return geo.ask(body.question, bbox, work, body.scope, body.city)
 
 
 @app.get("/api/search")

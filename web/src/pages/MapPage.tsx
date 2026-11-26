@@ -52,7 +52,8 @@ export default function MapPage() {
   const [amenities, setAmenities] = useState<Amenity[]>(prefs.amenities ?? profile?.priorities ?? ["school", "hospital", "metro"]);
   const [buildings3d, setBuildings3d] = useState<boolean>(prefs.buildings3d);
   const [links, setLinks] = useState<GeoJSON.FeatureCollection | null>(null);
-  const [askOpen, setAskOpen] = useState(false);
+  const askParam = params.get("ask");
+  const [askOpen, setAskOpen] = useState(Boolean(askParam));
   const [ranked, setRanked] = useState<Ranked[]>([]);
   const [hover, setHoverNow] = useState<{ id: string; x: number; y: number; score: number | null } | null>(null);
   // Leaving a marker waits a moment, so the pointer can travel onto its card.
@@ -80,7 +81,7 @@ export default function MapPage() {
 
   // A first-time buyer goes through the questions before the map, once.
   useEffect(() => {
-    if (shouldAsk && !params.get("at")) navigate(`/start?next=${encodeURIComponent("/map" + window.location.search)}`, { replace: true });
+    if (shouldAsk && !params.get("at") && !params.get("ask")) navigate(`/start?next=${encodeURIComponent("/map" + window.location.search)}`, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shouldAsk]);
 
@@ -135,7 +136,7 @@ export default function MapPage() {
       <Legend visible={visible} amenities={poiAmenities} />
       {hover && <HoverCard pipelineId={hover.id} x={hover.x} y={hover.y} score={hover.score}
         onEnter={() => window.clearTimeout(hoverTimer.current)} onLeave={() => setHover(null)} />}
-      <AskPanel open={askOpen} onClose={() => setAskOpen(false)} bbox={() => boundsRef.current()} profile={profile}
+      <AskPanel initial={askParam} city={askParam ? params.get("city") : null} open={askOpen} onClose={() => setAskOpen(false)} bbox={() => boundsRef.current()} profile={profile}
         scope={profile?.city ?? ""} onAnswer={(r, focus) => { setRanked(r); if (focus) select({ kind: "locality", id: focus }); }}
         onPick={(id) => select({ kind: "locality", id })} />
       {selection && (

@@ -430,24 +430,51 @@ def nearest(lat: float, lon: float) -> dict:
 _NEAREST: dict[tuple, dict] = {}
 
 
-def ask(question: str, bbox: list[float] | None, workplace: dict | None, scope_name: str) -> dict:
+def ask(question: str, bbox: list[float] | None, workplace: dict | None, scope_name: str, city: str = "") -> dict:
     """Ask PropClue, beside the map. Rule-based (map_assistant.py), over the localities in view.
     Returns the reply, the localities to number on the map, and one to open."""
     import map_assistant
     areas = []
+    # A named city wins over the visible area: a link like "Best connected areas in Bengaluru"
+    # must not depend on where the map happens to be mid-flight.
+    wanted = {k for k, v in CITY_NAMES.items() if v.casefold() == city.casefold()} | {city} if city else set()
+    wanted = {w.casefold() for w in wanted}
     for f in localities()["features"]:
         lon, lat = f["geometry"]["coordinates"]
-        if bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
+        if wanted:
+            if (f["properties"].get("city") or "").casefold() not in wanted:
+                continue
+        elif bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
             continue
         p = f["properties"]
         areas.append({"slug": p["id"], "name": p["name"], "lat": lat, "lon": lon, "price_psf": p.get("price_psf"),
                       "lifestyle": p.get("score_lifestyle"), "connectivity": p.get("score_connectivity")})
     pins = [{"kind": "work", "lat": workplace["lat"], "lon": workplace["lon"], "label": workplace.get("name", "Work")}] \
         if workplace else []
-    reply = map_assistant.answer(question[:300], areas, pins, "price", scope_name or "this part of the map")
+    reply = map_assistant.answer(question[:300], areas, pins, "price", scope_name or city or "this part of the map")
     names = {a["slug"]: a for a in areas}
     return {"text": reply.get("text", ""), "metric": reply.get("metric"), "focus": reply.get("focus"),
             "ranked": [{"id": s, "name": names[s]["name"], "lat": names[s]["lat"], "lon": names[s]["lon"]}
                        for s in reply.get("ranked", []) if s in names],
             "note": "Rule-based answers from PropClue's locality figures, most of which are generated estimates.",
             "areas_considered": len(areas)}
+
+
+CITY_NAMES = {"Bangalore": "Bengaluru", "Delhi": "Delhi NCR"}
+
+
+@cached(900)
+def cities() -> list[dict]:
+    """Localities and projects per city, for the landing page."""
+    out: dict[str, dict] = {}
+    for f in localities()["features"]:
+        city = f["properties"].get("city")
+        if city:
+            out.setdefault(CITY_NAMES.get(city, city), {"localities": 0, "projects": 0})["localities"] += 1
+    for f in projects()["features"]:
+        city = f["properties"].get("city")
+        if city:
+            out.setdefault(CITY_NAMES.get(city, city), {"localities": 0, "projects": 0})["projects"] += 1
+    wards = coverage().get("wards", 0)
+    return sorted(({"name": k, **v, "wards": wards if k == "Bengaluru" else 0} for k, v in out.items()),
+                  key=lambda c: (-c["projects"], -c["localities"]))

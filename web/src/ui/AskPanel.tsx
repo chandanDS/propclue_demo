@@ -1,6 +1,6 @@
 // Ask PropClue, beside the map. Answers come from rules over the localities in view and say so.
 // Areas an answer names are numbered on the map; tap one to open it.
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { http } from "../lib/http";
 import type { BuyerProfile } from "../lib/profile";
 
@@ -17,6 +17,10 @@ const TEMPLATES = [
 ];
 
 interface Props {
+  /** A question to ask as soon as the panel opens, for example from a landing page link. */
+  initial?: string | null;
+  /** Keep answers to this city (from a link), whatever the map shows. */
+  city?: string | null;
   open: boolean;
   onClose: () => void;
   bbox: () => [number, number, number, number] | null;
@@ -26,10 +30,18 @@ interface Props {
   onPick: (id: string) => void;
 }
 
-export function AskPanel({ open, onClose, bbox, scope, profile, onAnswer, onPick }: Props) {
+export function AskPanel({ initial, city, open, onClose, bbox, scope, profile, onAnswer, onPick }: Props) {
   const [text, setText] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!open || !initial || asked.current) return;
+    // Give the map a moment to settle on the city, so the answer covers what's on screen.
+    const t = window.setTimeout(() => { asked.current = true; void ask(initial); }, 1800);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initial]);
   if (!open) return null;
 
   const ask = async (question: string) => {
@@ -39,7 +51,7 @@ export function AskPanel({ open, onClose, bbox, scope, profile, onAnswer, onPick
     setBusy(true);
     setTurns((t) => [...t, { question: q }]);
     try {
-      const reply = await http.post<Reply>("/api/ask", { question: q, bbox: bbox(), scope, workplace: profile?.workplace ?? null });
+      const reply = await http.post<Reply>("/api/ask", { question: q, bbox: bbox(), scope: city ?? scope, city: city ?? "", workplace: profile?.workplace ?? null });
       setTurns((t) => t.map((x, i) => (i === t.length - 1 ? { ...x, reply } : x)));
       onAnswer(reply.ranked, reply.focus);
     } catch (e) {

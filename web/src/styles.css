@@ -450,15 +450,13 @@ button { font: inherit; color: inherit; }
 .hero-search .search svg { top: 19px; }
 .hero-actions { display: grid; gap: 6px; justify-items: center; }
 .city-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.how { max-width: 1160px; margin: 0 auto; padding: 24px 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
 .how-item { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
 .how-item b { font-size: 15.5px; }
 .how-item p { margin: 6px 0 0; color: var(--ink-2); font-size: 14px; }
-.coverage { max-width: 1160px; margin: 0 auto; padding: 12px 20px 40px; display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; }
+.coverage { display: flex; flex-wrap: wrap; justify-content: center; gap: 36px; padding-top: 8px; }
 .coverage div { display: grid; text-align: center; }
 .coverage b { font-size: 26px; letter-spacing: -.02em; }
 .coverage span { color: var(--ink-2); font-size: 13px; }
-.landing-foot { padding: 18px 20px; text-align: center; font-size: 12px; color: var(--ink-3); }
 @media (max-width: 720px) {
   .landing-nav { display: none; }
   .hero { padding-top: 36px; }
