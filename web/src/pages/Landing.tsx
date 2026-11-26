@@ -1,4 +1,5 @@
 // The front door: what PropClue is for, shown in pictures, then straight into the map.
+import { useEffect } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import type { SearchHit } from "../api";
@@ -68,6 +69,7 @@ const DIFFERENT = [
 
 export default function Landing() {
   const navigate = useNavigate();
+  useEffect(() => { document.title = "PropClue: know the neighbourhood before you buy"; return () => { document.title = "PropClue"; }; }, []);
   const { user } = useAuth();
   const { answered } = useBuyerProfile();
   const coverage = useQuery({ queryKey: ["coverage"], queryFn: () => http.get<Coverage>("/api/coverage"), staleTime: 10 * 60_000 });
@@ -84,6 +86,7 @@ export default function Landing() {
           <Link to="/map">Map</Link>
           <Link to="/search">Search homes</Link>
           <Link to="/compare">Compare</Link>
+          <Link to="/builders" className="nav-builders">For builders</Link>
         </nav>
         <div className="head-actions"><AccountMenu /></div>
       </header>
@@ -98,6 +101,11 @@ export default function Landing() {
             <Button tone="primary" size="lg" onClick={start}>{answered ? "Open the map" : "Find homes that fit you"}</Button>
             {!answered && <span className="fine">Nine quick questions, then your map. You can skip any of them.</span>}
           </div>
+          <Link to="/builders" className="builder-note">
+            <span className="builder-note-tag">Builder or developer?</span>
+            <span>See what PropClue does for your sales team</span>
+            <span aria-hidden="true">→</span>
+          </Link>
           <div className="city-chips" aria-label="Cities">
             {CITIES.slice(0, 6).map(([name]) => (
               <button key={name} type="button" className="chip" onClick={() => navigate(`/map?city=${encodeURIComponent(name)}`)}>{name}</button>
@@ -203,6 +211,15 @@ export default function Landing() {
               ))}
             </div>
           )}
+        </section>
+
+        <section className="l-builders">
+          <div>
+            <p className="eyebrow light">For builders and developers</p>
+            <h2>Selling homes? Meet buyers who've done their homework.</h2>
+            <p>One workspace for requests, site visits, listings, campaigns and buyer demand.</p>
+          </div>
+          <Button tone="primary" size="lg" onClick={() => navigate("/builders")}>See the builder workspace</Button>
         </section>
 
         <section className="l-cta">

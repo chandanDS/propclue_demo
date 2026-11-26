@@ -9,6 +9,7 @@ import "./styles.css";
 
 const Landing = lazy(() => import("./pages/Landing"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
+const Builders = lazy(() => import("./pages/Builders"));
 const MapPage = lazy(() => import("./pages/MapPage"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 const Search = lazy(() => import("./pages/buyer/Search"));
@@ -40,6 +41,7 @@ createRoot(document.getElementById("root")!).render(
               <Routes>
                 <Route path="/" element={<Landing />} />
                 <Route path="/start" element={<Onboarding />} />
+                <Route path="/builders" element={<Builders />} />
                 <Route path="/map" element={<MapPage />} />
                 <Route path="/signin" element={<SignIn />} />
                 <Route path="/signup" element={<SignUp />} />

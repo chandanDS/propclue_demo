@@ -3,7 +3,7 @@
 // beside it carries the meaning.
 import type { ReactNode } from "react";
 
-const C = {
+export const C = {
   ink: "#1f2a30", teal: "#0d9488", tealDark: "#0f766e", tealSoft: "#d6f1ec", mint: "#bfe9df",
   coral: "#ff8a65", coralSoft: "#ffe4da", sun: "#f6c453", sunSoft: "#fff1d2", sky: "#eef7f5",
   purple: "#7b2d8e", green: "#20a04b", yellow: "#f2c400", pink: "#e8559a", blue: "#2563eb", red: "#e5484d",
@@ -11,7 +11,7 @@ const C = {
   skin: ["#f2c6a0", "#d7a07a", "#a86f4c"], hair: ["#2b2b2b", "#5a3825", "#d9d9d9"],
 };
 
-function Frame({ children, bg }: { children: ReactNode; bg: string }) {
+export function Frame({ children, bg }: { children: ReactNode; bg: string }) {
   return (
     <svg viewBox="0 0 240 180" className="illo" aria-hidden="true" focusable="false">
       <ellipse cx="120" cy="96" rx="104" ry="78" fill={bg} />
@@ -24,7 +24,7 @@ function Frame({ children, bg }: { children: ReactNode; bg: string }) {
 interface PersonProps { x: number; y: number; s?: number; skin?: string; shirt: string; pants?: string; hair?: string; long?: boolean; old?: boolean; children?: ReactNode }
 
 /** A friendly standing figure. (x, y) is the top of the head; s scales it. */
-function Person({ x, y, s = 1, skin = C.skin[0], shirt, pants = C.ink, hair = C.hair[0], long, old, children }: PersonProps) {
+export function Person({ x, y, s = 1, skin = C.skin[0], shirt, pants = C.ink, hair = C.hair[0], long, old, children }: PersonProps) {
   return (
     <g transform={`translate(${x} ${y}) scale(${s})`}>
       {children}
@@ -50,7 +50,7 @@ function Person({ x, y, s = 1, skin = C.skin[0], shirt, pants = C.ink, hair = C.
   );
 }
 
-function Tag({ x, y, text, fill = C.white, color = C.ink, w }: { x: number; y: number; text: string; fill?: string; color?: string; w?: number }) {
+export function Tag({ x, y, text, fill = C.white, color = C.ink, w }: { x: number; y: number; text: string; fill?: string; color?: string; w?: number }) {
   const width = w ?? text.length * 5.6 + 14;
   return (
     <g transform={`translate(${x} ${y})`}>

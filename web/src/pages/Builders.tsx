@@ -1,0 +1,169 @@
+// The builders' and developers' front door: what the builder workspace does, in pictures.
+// Every offering here is a feature in the workspace today.
+import { useEffect } from "react";
+import { Link, useNavigate } from "react-router";
+import { useAuth } from "../lib/auth";
+import { AccountMenu, Brand } from "../shell/AppShell";
+import { Button } from "../ui/kit";
+import {
+  BuilderHero, BuilderStepAccount, BuilderStepList, BuilderStepReply, CampaignScene, ConsentScene, DashboardPreview,
+  DemandScene, EnquiriesScene, ListingScene, PartnerScene,
+} from "./landing/BuilderIllustrations";
+import "./landing/landing.css";
+
+const OFFERINGS = [
+  { scene: <EnquiriesScene />, title: "Every request on one board",
+    text: "Site visits and questions arrive with the buyer's budget, size and timing. Move each one from new to booked to visited, and send the docket, a reminder or the site location in one tap." },
+  { scene: <DemandScene />, title: "See where buyers are looking",
+    text: "A map of the areas and budgets buyers ask about, so you can see where interest is building around your projects." },
+  { scene: <ListingScene />, title: "Listings you control",
+    text: "Units and prices, amenities, approved banks and documents in one editor. Switch a listing live for buyers when it's ready." },
+  { scene: <CampaignScene />, title: "Campaigns from your listings",
+    text: "Draft social posts from ready templates, then launch, pause and end each campaign from the same workspace." },
+  { scene: <PartnerScene />, title: "Channel partners on board",
+    text: "Partners refer buyers straight into your pipeline. Each referral arrives with the buyer's consent on record." },
+  { scene: <ConsentScene />, title: "Leads you may contact",
+    text: "Every lead carries its consent history. Export only the buyers who agreed to hear from you." },
+];
+
+const STEPS = [
+  { art: <BuilderStepAccount />, title: "Create your builder account", text: "Sign up and pick the company you work for. Your team joins the same workspace." },
+  { art: <BuilderStepList />, title: "Add your projects", text: "Photos, units, prices and documents. Switch each listing live when it's ready for buyers." },
+  { art: <BuilderStepReply />, title: "Reply to buyers", text: "Book visits, send the docket and follow every request until the buyer decides." },
+];
+
+const WHY = [
+  ["Buyers who've done their homework", "They've seen the ward, the schools, the metro and the price range before they ask you about a visit."],
+  ["Your projects on the map", "Each project shows as a labelled pin, scored against what each buyer said matters to them."],
+  ["RERA up front", "Registration numbers sit on every card and project page, so serious buyers find them straight away."],
+  ["Consent built in", "Buyers choose whether builders may contact them, and can change it any time. You see what they chose."],
+];
+
+export default function Builders() {
+  const navigate = useNavigate();
+  useEffect(() => { document.title = "PropClue for builders and developers"; return () => { document.title = "PropClue"; }; }, []);
+  const { user } = useAuth();
+  const signedInBuilder = user?.role === "builder" || user?.role === "admin";
+  const primary = () => navigate(signedInBuilder ? "/builder" : "/signup?role=builder");
+
+  return (
+    <div className="landing builders">
+      <header className="landing-head">
+        <Brand />
+        <nav className="landing-nav" aria-label="Main">
+          <Link to="/">For buyers</Link>
+          <Link to="/builders" className="active">For builders</Link>
+          <Link to="/map">Map</Link>
+        </nav>
+        <div className="head-actions"><AccountMenu /></div>
+      </header>
+
+      <main>
+        <section className="b-hero">
+          <div className="b-hero-inner">
+            <div className="b-hero-copy">
+              <p className="eyebrow light">PropClue for builders and developers</p>
+              <h1>Meet buyers who already know your neighbourhood.</h1>
+              <p className="b-lede">PropClue buyers arrive having seen the area, the schools and the metro around your project. Your listings, their requests and where they're looking all sit in one workspace.</p>
+              <div className="l-actions">
+                <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Create a builder account"}</Button>
+                {!user && <Button tone="ghost" size="lg" className="on-dark" onClick={() => navigate("/signin?next=/builder")}>Sign in</Button>}
+              </div>
+            </div>
+            <div className="b-hero-art"><BuilderHero /></div>
+          </div>
+        </section>
+
+        <section className="l-section">
+          <div className="l-head">
+            <p className="eyebrow">What you get</p>
+            <h2>Everything after "I'm interested", in one place</h2>
+            <p>From a buyer's first question to the site visit, with the tools a sales team uses every day.</p>
+          </div>
+          <div className="purposes">
+            {OFFERINGS.map((o) => (
+              <article key={o.title} className="purpose">
+                <div className="purpose-art">{o.scene}</div>
+                <h3>{o.title}</h3>
+                <p>{o.text}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="l-band">
+          <div className="l-split">
+            <div className="l-copy">
+              <p className="eyebrow light">Your workspace</p>
+              <h2>A sales desk that keeps up with every buyer</h2>
+              <ul className="ticks">
+                <li>Requests grouped by stage, with the full history of each one</li>
+                <li>Book a visit date and send the buyer the details in one step</li>
+                <li>Buyer demand on a map, with real requests shown apart from samples</li>
+                <li>Portfolio, listings, campaigns and leads in the same place</li>
+              </ul>
+              <div className="l-actions">
+                <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Get started"}</Button>
+              </div>
+            </div>
+            <div className="device">
+              <div className="device-bar"><i /><i /><i /></div>
+              <DashboardPreview />
+            </div>
+          </div>
+        </section>
+
+        <section className="l-section">
+          <div className="l-head">
+            <p className="eyebrow">How it works</p>
+            <h2>From sign-up to your first visit</h2>
+          </div>
+          <ol className="steps">
+            {STEPS.map((s, i) => (
+              <li key={s.title} className="step">
+                <div className="step-art">{s.art}</div>
+                <span className="step-n">{i + 1}</span>
+                <h3>{s.title}</h3>
+                <p>{s.text}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="l-section l-different">
+          <div className="l-head">
+            <p className="eyebrow">Why PropClue</p>
+            <h2>Better conversations with better-informed buyers</h2>
+          </div>
+          <div className="different">
+            {WHY.map(([title, text]) => (
+              <div key={title} className="diff">
+                <span className="diff-tick" aria-hidden="true">✓</span>
+                <div><b>{title}</b><p>{text}</p></div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="l-cta">
+          <h2>Bring your next project to PropClue</h2>
+          <p>Create a builder account, add a project and start answering buyers who already know the area.</p>
+          <div className="l-actions centre">
+            <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Create a builder account"}</Button>
+            <Button tone="secondary" size="lg" onClick={() => navigate("/")}>See what buyers see</Button>
+          </div>
+        </section>
+      </main>
+
+      <footer className="landing-foot">
+        <div className="foot-cols">
+          <div className="foot-brand"><Brand /><p>Locality intelligence for home buyers, and a workspace for the builders who serve them.</p></div>
+          <div><b>For builders</b><Link to="/signup?role=builder">Create an account</Link><Link to="/signin?next=/builder">Sign in</Link></div>
+          <div><b>For buyers</b><Link to="/">Home</Link><Link to="/map">Map</Link><Link to="/search">Search homes</Link></div>
+          <div><b>Partners</b><Link to="/signup?role=partner">Channel partner sign-up</Link></div>
+        </div>
+        <p className="foot-credits">Boundaries: DataMeet (CC BY 4.0) and the GBA ward map via OpenCity. Places and metro: © OpenStreetMap contributors. Basemap: OpenFreeMap.</p>
+      </footer>
+    </div>
+  );
+}

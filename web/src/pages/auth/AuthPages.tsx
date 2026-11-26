@@ -77,7 +77,10 @@ const ROLES = ["Buyer", "Builder", "Channel partner"] as const;
 
 export function SignUp() {
   const done = useAfterSignIn();
-  const [role, setRole] = useState<(typeof ROLES)[number]>("Buyer");
+  const [params] = useSearchParams();
+  // /signup?role=builder or ?role=partner comes from the builders' page.
+  const [role, setRole] = useState<(typeof ROLES)[number]>(() =>
+    params.get("role") === "builder" ? "Builder" : params.get("role") === "partner" ? "Channel partner" : "Buyer");
   const [form, setForm] = useState({ name: "", email: "", password: "", builder_id: "", partner_company: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
