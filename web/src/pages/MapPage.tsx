@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
+import { AccountMenu, Bell, Brand } from "../shell/AppShell";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, type Kind, type LocalityDetail, type PlaceDetail, type ProjectDetail, type SearchHit } from "./api";
-import { MapView, type Focus, type Selection } from "./map/MapView";
-import type { Basemap, LayerGroup } from "./map/layers";
-import { Panel } from "./panels/Panel";
-import { LayerMenu, Legend } from "./ui/LayerMenu";
-import { SearchBox } from "./ui/SearchBox";
+import { api, type Kind, type LocalityDetail, type PlaceDetail, type ProjectDetail, type SearchHit } from "../api";
+import { MapView, type Focus, type Selection } from "../map/MapView";
+import type { Basemap, LayerGroup } from "../map/layers";
+import { Panel } from "../panels/Panel";
+import { LayerMenu, Legend } from "../ui/LayerMenu";
+import { SearchBox } from "../ui/SearchBox";
 
 const KINDS: Kind[] = ["country", "state", "district", "corporation", "ward", "locality", "project"];
 const ZOOM_FOR: Partial<Record<Kind, number>> = { locality: 13.5, project: 15 };
@@ -32,7 +33,7 @@ function save(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: keep going */ }
 }
 
-export function App() {
+export default function MapPage() {
   const [params, setParams] = useSearchParams();
   const selection = useMemo(() => readSelection(params.get("at")), [params]);
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -79,13 +80,13 @@ export function App() {
       <MapView basemap={basemap} visible={visible} poiCategories={poiCategories} selection={selection}
         focus={focus} panelOpen={!!selection} onSelect={select} />
       <header className="topbar">
-        <a className="brand" href="/" aria-label="PropClue home">
-          <span className="brand-mark" aria-hidden="true">P</span>
-          <span className="brand-name">Prop<span>clue</span></span>
-        </a>
+        <Brand />
         <SearchBox onPick={onPick} />
+        <Link to="/search" className="float-button map-link">Homes</Link>
         <LayerMenu basemap={basemap} visible={visible} poiCategories={poiCategories} onBasemap={setBasemap}
           onToggle={(g) => setVisible((v) => ({ ...v, [g]: !v[g] }))} onPoiCategories={setPoiCategories} />
+        <Bell />
+        <AccountMenu />
       </header>
       <Legend visible={visible} />
       {selection && <Panel key={`${selection.kind}:${selection.id}`} selection={selection} onSelect={select} onClose={close} />}

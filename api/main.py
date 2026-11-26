@@ -15,13 +15,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
-from . import geo
+from . import accounts, builder, buyer, geo
+from .deps import CSRF_HEADER
 
 app = FastAPI(title="PropClue API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 _origins = [o for o in os.environ.get("PROPCLUE_API_ORIGINS", "http://localhost:5173").split(",") if o]
 app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_credentials=True,
-                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
+                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-PropClue"])
 
 
 def _json(value, max_age: int = 300) -> Response:
@@ -31,6 +32,15 @@ def _json(value, max_age: int = 300) -> Response:
     body = geo.dumps(value)
     tag = '"' + hashlib.blake2b(body.encode(), digest_size=12).hexdigest() + '"'
     return Response(body, media_type="application/json", headers={"Cache-Control": "no-cache", "ETag": tag})
+
+
+@app.middleware("http")
+async def _csrf(request: Request, call_next):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
+            and request.headers.get(CSRF_HEADER) != "1":
+        return JSONResponse({"error": "This request is missing its PropClue header. Reload the page and try again."},
+                            status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -51,9 +61,26 @@ async def _error(_request, exc: HTTPException):
     return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
 
+app.include_router(accounts.router)
+app.include_router(buyer.router)
+app.include_router(builder.router)
+
+
+@app.exception_handler(422)
+async def _invalid(_request, exc):
+    first = (getattr(exc, "errors", lambda: [])() or [{}])[0]
+    field = ".".join(str(x) for x in first.get("loc", [])[1:]) or "request"
+    return JSONResponse({"error": f"Check the {field} field: {first.get('msg', 'it is not valid')}."}, status_code=422)
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {"ok": True}
+
+
+@app.get("/api/coverage")
+def coverage() -> Response:
+    return _json(geo.coverage())
 
 
 @app.get("/api/methods")

@@ -366,3 +366,13 @@ def clear_caches() -> None:
 
 def dumps(value: Any) -> str:
     return json.dumps(value, default=str, separators=(",", ":"))
+
+
+@cached(600)
+def coverage() -> dict:
+    counts = dict(_rows("SELECT CASE WHEN entity_type = 'place' THEN 'place_' || (attrs->>'level') ELSE entity_type END, "
+                        "count(*) FROM core.entities GROUP BY 1"))
+    return {"states": counts.get("place_state", 0), "districts": counts.get("place_district", 0),
+            "wards": counts.get("place_ward", 0), "localities": counts.get("locality", 0),
+            "projects": counts.get("project", 0), "places_nearby": counts.get("poi", 0),
+            "metro_stations": counts.get("metro_station", 0)}
