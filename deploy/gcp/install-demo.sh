@@ -284,6 +284,10 @@ else
 fi
 
 for i in $(seq 1 30); do curl -sf "http://127.0.0.1:$PORT/_stcore/health" >/dev/null && break; sleep 2; done
-sleep 3
+# Wait for both apps to answer, so a deploy only reports done when the site is usable again.
+for _ in $(seq 1 45); do
+  curl -sf "http://127.0.0.1:$API_PORT/api/health" >/dev/null && curl -sf "http://127.0.0.1:$PORT/_stcore/health" >/dev/null && break
+  sleep 2
+done
 echo "streamlit $(systemctl is-active propclue-demo), health $(curl -s http://127.0.0.1:$PORT/_stcore/health)"
 echo "api $(systemctl is-active propclue-demo-api), health $(curl -s http://127.0.0.1:$API_PORT/api/health)"
