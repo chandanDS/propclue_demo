@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AMENITIES, type Amenity } from "../lib/profile";
 import { COLOURS } from "../map/layers";
 
-export const POI_AMENITIES: Amenity[] = ["school", "hospital", "mall", "office", "dining"];
+export const POI_AMENITIES: Amenity[] = ["school", "hospital", "park", "mall", "office", "dining"];
 const DOT: Partial<Record<Amenity, string>> = { ...COLOURS.poi, metro: COLOURS.metro, major_road: "#64748b" } as Partial<Record<Amenity, string>>;
 
 interface Props {

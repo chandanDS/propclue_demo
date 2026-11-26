@@ -11,6 +11,7 @@ import hashlib
 import os
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
@@ -58,8 +59,12 @@ def _missing(what: str) -> HTTPException:
 
 
 @app.exception_handler(HTTPException)
-async def _error(_request, exc: HTTPException):
-    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+@app.exception_handler(StarletteHTTPException)
+async def _error(_request, exc: StarletteHTTPException):
+    detail = exc.detail
+    if exc.status_code == 404 and detail == "Not Found":
+        detail = "There's nothing at this address. Check the link and try again."
+    return JSONResponse({"error": detail}, status_code=exc.status_code)
 
 
 @app.on_event("startup")
@@ -167,7 +172,7 @@ def metro_lines() -> Response:
 
 @app.get("/api/pois")
 def pois(bbox: str = Query(..., description="west,south,east,north"),
-         categories: str = Query("", description="Comma separated: school, hospital, mall, office, dining")) -> Response:
+         categories: str = Query("", description="Comma separated: school, hospital, mall, office, dining, park")) -> Response:
     try:
         west, south, east, north = (float(x) for x in bbox.split(","))
     except ValueError:
@@ -175,6 +180,15 @@ def pois(bbox: str = Query(..., description="west,south,east,north"),
     if east - west > 1.0 or north - south > 1.0:
         raise HTTPException(400, "Zoom in further to see places nearby. The area is too large.")
     return _json(geo.pois(west, south, east, north, [c for c in categories.split(",") if c]), 600)
+
+
+@app.get("/api/area-amenities")
+def area_amenities(kind: str = Query(..., pattern="^(place|locality)$"), id: str = Query(...),
+                   categories: str = Query("", description="Comma separated: school, hospital, metro, mall, office, dining, park")) -> Response:
+    found = geo.area_amenities(kind, id, tuple(sorted(c for c in categories.split(",") if c)))
+    if found is None:
+        raise _missing("area")
+    return _json(found, 600)
 
 
 @app.get("/api/nearest")

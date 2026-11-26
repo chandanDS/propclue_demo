@@ -8,12 +8,15 @@ field we have no value for still comes back, with `value: None`, and the panel c
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from collections import defaultdict
 from functools import wraps
 from typing import Any, Callable
 
+import shapely.affinity
+import shapely.prepared
 from shapely.geometry import Point, shape
 from shapely.strtree import STRtree
 from sqlalchemy import text
@@ -37,6 +40,8 @@ def cached(seconds: int) -> Callable:
             if hit and time.monotonic() - hit[0] < seconds:
                 return hit[1]
             value = fn(*args)
+            if len(store) > 2000:  # keyed by arguments, so bound it
+                store.clear()
             store[args] = (time.monotonic(), value)
             return value
         inner.clear = store.clear  # type: ignore[attr-defined]
@@ -158,6 +163,7 @@ def place(place_id: str) -> dict | None:
         "metro_stations": figures.get("metro_station", 0), "major_roads": figures.get("road", 0),
         "schools": figures.get("poi_school", 0), "hospitals": figures.get("poi_hospital", 0),
         "malls": figures.get("poi_mall", 0), "offices": figures.get("poi_office", 0),
+        "parks": figures.get("poi_park", 0),
         "dining": figures.get("poi_dining", 0),
     }
     children = [{"id": i["id"], "name": i["name"], "level": i["level"]}
@@ -317,19 +323,73 @@ def metro_lines() -> dict:
         "ref": (r.attrs or {}).get("ref"), "network": (r.attrs or {}).get("network")}) for r in rows])
 
 
-POI_CATEGORIES = ("school", "hospital", "mall", "office", "dining")
+POI_CATEGORIES = ("school", "hospital", "mall", "office", "dining", "park")
 POI_LIMIT = 1500
+
+
+def _poi_props(row) -> dict:
+    """Name, category and the place's own short facts, joined so map tiles can carry them."""
+    props = {"name": row.name, "category": row.category}
+    details = getattr(row, "details", None)
+    if details:
+        props["details"] = details if isinstance(details, str) else " · ".join(details)
+    return props
 
 
 def pois(west: float, south: float, east: float, north: float, categories: list[str]) -> dict:
     wanted = [c for c in categories if c in POI_CATEGORIES] or list(POI_CATEGORIES)
-    rows = _rows("SELECT entity_id, name, lat, lon, attrs->>'category' AS category FROM core.entities "
-                 "WHERE entity_type = 'poi' AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e "
+    rows = _rows("SELECT entity_id, name, lat, lon, attrs->>'category' AS category, attrs->'details' AS details "
+                 "FROM core.entities WHERE entity_type = 'poi' AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e "
                  "AND attrs->>'category' = ANY(:c) LIMIT :lim",
                  s=south, n=north, w=west, e=east, c=wanted, lim=POI_LIMIT + 1)
-    collection = _collection([_feature(r.entity_id, _point(r.lat, r.lon),
-                                       {"name": r.name, "category": r.category}) for r in rows[:POI_LIMIT]])
+    collection = _collection([_feature(r.entity_id, _point(r.lat, r.lon), _poi_props(r)) for r in rows[:POI_LIMIT]])
     collection["truncated"] = len(rows) > POI_LIMIT
+    return collection
+
+
+AREA_REACH_KM = 1.0  # an area with no boundary of its own: what sits within this of its centre
+AREA_AMENITY_LIMIT = 400
+
+
+@cached(600)
+def area_amenities(kind: str, area_id: str, categories: tuple[str, ...]) -> dict | None:
+    """The chosen amenities inside a ward or locality, for highlighting on the map. Uses the
+    area's boundary when we have one (ward map, or the estimated locality area), otherwise a
+    1 km circle round its centre. Metro means open stations."""
+    if kind == "place":
+        rows = _rows("SELECT lat, lon, geometry FROM core.entities WHERE entity_type = 'place' AND entity_id = :id", id=area_id)
+    else:
+        rows = _rows("SELECT e.lat, e.lon, a.geometry FROM core.entities e LEFT JOIN mart.locality_area a "
+                     "ON a.locality_id = e.entity_id WHERE e.entity_type = 'locality' AND e.entity_id = :id", id=area_id)
+    if not rows or rows[0].lat is None:
+        return None
+    row = rows[0]
+    reach = "boundary" if row.geometry else "circle"
+    if row.geometry:
+        outline = shape(row.geometry)
+    else:
+        scale = math.cos(math.radians(row.lat))
+        outline = Point(row.lon, row.lat).buffer(AREA_REACH_KM / 110.57, 32)
+        outline = shapely.affinity.scale(outline, xfact=1 / scale, yfact=1.0, origin=(row.lon, row.lat))
+    west, south, east, north = outline.bounds
+    wanted = [c for c in categories if c in POI_CATEGORIES]
+    found = []
+    if wanted:
+        found += _rows("SELECT entity_id, name, lat, lon, attrs->>'category' AS category, attrs->'details' AS details "
+                       "FROM core.entities WHERE entity_type = 'poi' AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e "
+                       "AND attrs->>'category' = ANY(:c)", s=south, n=north, w=west, e=east, c=wanted)
+    if "metro" in categories:
+        found += _rows("SELECT entity_id, name, lat, lon, 'metro' AS category, attrs->>'line' AS details FROM core.entities "
+                       "WHERE entity_type = 'metro_station' AND coalesce(attrs->>'status', 'open') <> 'planned' "
+                       "AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e", s=south, n=north, w=west, e=east)
+    prepared = shapely.prepared.prep(outline)
+    inside = [r for r in found if r.lat is not None and prepared.contains(Point(r.lon, r.lat))]
+    counts: dict[str, int] = {}
+    for r in inside:
+        counts[r.category] = counts.get(r.category, 0) + 1
+    collection = _collection([_feature(r.entity_id, _point(r.lat, r.lon), _poi_props(r))
+                              for r in inside[:AREA_AMENITY_LIMIT]])
+    collection.update({"counts": counts, "reach": reach, "truncated": len(inside) > AREA_AMENITY_LIMIT})
     return collection
 
 
@@ -392,7 +452,7 @@ def methods() -> dict[str, str]:
 
 
 def clear_caches() -> None:
-    for fn in (places, _place_index, place, localities, locality_areas, _area_ids, projects, metro, metro_lines, _search_index, coverage):
+    for fn in (places, _place_index, place, area_amenities, localities, locality_areas, _area_ids, projects, metro, metro_lines, _search_index, coverage):
         fn.clear()  # type: ignore[attr-defined]
 
 

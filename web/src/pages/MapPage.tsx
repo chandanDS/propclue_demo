@@ -46,11 +46,11 @@ export default function MapPage() {
   const [focus, setFocus] = useState<Focus | null>(null);
   const prefs = load("pc.map", { basemap: "light" as Basemap,
     visible: { boundaries: true, localities: true, projects: true, metro: true, pois: true } as Record<LayerGroup, boolean>,
-    amenities: null as Amenity[] | null, buildings3d: false, seenPriorities: "" });
+    amenities: null as Amenity[] | null, street3d: true, seenPriorities: "" });
   const [basemap, setBasemap] = useState<Basemap>(prefs.basemap);
   const [visible, setVisible] = useState(prefs.visible);
   const [amenities, setAmenities] = useState<Amenity[]>(prefs.amenities ?? profile?.priorities ?? ["school", "hospital", "metro"]);
-  const [buildings3d, setBuildings3d] = useState<boolean>(prefs.buildings3d);
+  const [buildings3d, setBuildings3d] = useState<boolean>(prefs.street3d);
   const [links, setLinks] = useState<GeoJSON.FeatureCollection | null>(null);
   const askParam = params.get("ask");
   const [askOpen, setAskOpen] = useState(Boolean(askParam));
@@ -68,7 +68,7 @@ export default function MapPage() {
 
   const priorities = profile?.priorities?.join() ?? "";
   const [seenPriorities, setSeenPriorities] = useState(prefs.seenPriorities);
-  useEffect(() => save("pc.map", { basemap, visible, amenities, buildings3d, seenPriorities }),
+  useEffect(() => save("pc.map", { basemap, visible, amenities, street3d: buildings3d, seenPriorities }),
     [basemap, visible, amenities, buildings3d, seenPriorities]);
   // New or edited priorities from the questions replace the amenities on the map, once.
   useEffect(() => {

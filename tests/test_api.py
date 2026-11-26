@@ -101,6 +101,29 @@ class MapApiTests(unittest.TestCase):
         self.assertEqual(ok.status_code, 200)
         self.assertTrue(all(f["properties"]["category"] == "school" for f in ok.json()["features"]))
 
+    def test_area_amenities_sit_inside_the_area(self):
+        from shapely.geometry import Point, shape
+        with db.engine(DATA_URL).connect() as conn:
+            ward = conn.execute(text("SELECT entity_id, geometry FROM core.entities WHERE entity_type = 'place' "
+                                     "AND attrs->>'level' = 'ward' AND geometry IS NOT NULL LIMIT 1")).first()
+        if ward is None:
+            self.skipTest("no ward boundaries loaded")
+        found = self.client.get(f"/api/area-amenities?kind=place&id={ward.entity_id}&categories=school,hospital,park,metro")
+        self.assertEqual(found.status_code, 200)
+        body = found.json()
+        self.assertEqual(body["reach"], "boundary")
+        outline = shape(ward.geometry)
+        for f in body["features"]:
+            self.assertTrue(outline.contains(Point(f["geometry"]["coordinates"])))
+            self.assertIn(f["properties"]["category"], {"school", "hospital", "park", "metro"})
+        self.assertEqual(sum(body["counts"].values()), len(body["features"]))
+
+    def test_unknown_area_and_address_answer_in_plain_words(self):
+        missing = self.client.get("/api/area-amenities?kind=locality&id=nowhere")
+        self.assertEqual(missing.status_code, 404)
+        self.assertIn("couldn't find", missing.json()["error"])
+        self.assertIn("nothing at this address", self.client.get("/api/nope").json()["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,6 +58,12 @@ export interface ProjectDetail {
   nearby: { method: string; computed_at: string | null; places: Record<string, NearbyPlace | null> } | null;
 }
 
+export interface AreaAmenities extends GeoJSON.FeatureCollection {
+  counts: Record<string, number>;
+  reach: "boundary" | "circle";
+  truncated: boolean;
+}
+
 export interface NearestResult {
   lat: number;
   lon: number;
@@ -93,6 +99,8 @@ export const api = {
   project: (id: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`),
   metro: () => get<GeoJSON.FeatureCollection>("/api/metro"),
   metroLines: () => get<GeoJSON.FeatureCollection>("/api/metro-lines"),
+  areaAmenities: (kind: "place" | "locality", id: string, categories: string[]) =>
+    get<AreaAmenities>(`/api/area-amenities?kind=${kind}&id=${encodeURIComponent(id)}&categories=${categories.join(",")}`),
   nearest: (lat: number, lon: number) => get<NearestResult>(`/api/nearest?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`),
   methods: () => get<Record<string, string>>("/api/methods"),
   pois: (bbox: [number, number, number, number], categories: string[]) =>

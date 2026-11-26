@@ -3,7 +3,7 @@ import { api, type Crumb, type Field, type LocalityDetail, type PlaceDetail, typ
 import { count, fieldText, km, LEVEL_NAME, rupees } from "../format";
 import type { Selection } from "../map/MapView";
 import type { Amenity } from "../lib/profile";
-import { Fit } from "./Fit";
+import { AreaFit, Fit } from "./Fit";
 import { ProjectHero } from "./ProjectHero";
 import { scoreHome } from "../lib/score";
 
@@ -121,7 +121,7 @@ function PlaceBody({ data, onSelect, fit }: { data: PlaceDetail; fit: FitProps }
         <h3>Places nearby, counted</h3>
         <dl className="fields">
           {[["Schools", c.schools], ["Hospitals", c.hospitals], ["Malls", c.malls], ["Offices and tech parks", c.offices],
-            ["Places to eat", c.dining], ["Major road segments", c.major_roads]].map(([label, n]) => (
+            ["Places to eat", c.dining], ["Parks", c.parks], ["Major road segments", c.major_roads]].map(([label, n]) => (
             <div className={`row ${n ? "" : "na"}`} key={label as string}>
               <dt>{label}</dt><dd>{n ? count(n as number) : "Not available"}{n ? <Method method="measured" /> : null}</dd>
             </div>
@@ -133,7 +133,7 @@ function PlaceBody({ data, onSelect, fit }: { data: PlaceDetail; fit: FitProps }
         <h3>{LEVEL_NAME[data.level]} facts</h3>
         <FieldRows fields={data.fields} skip={["name", "level", "parent", "boundary"]} />
       </section>
-      {deep && data.lat != null && data.lon != null && data.level === "ward" && <Fit lat={data.lat} lon={data.lon} {...fit} />}
+      {deep && data.lat != null && data.lon != null && data.level === "ward" && <AreaFit kind="place" id={data.id} name={data.name} {...fit} />}
       {deep && (data.localities?.length ?? 0) > 0 && (
         <section>
           <h3>Localities here</h3>
@@ -170,7 +170,7 @@ function PlaceBody({ data, onSelect, fit }: { data: PlaceDetail; fit: FitProps }
 }
 
 const NEARBY_LABEL: Record<string, string> = {
-  metro: "Metro station", school: "School", hospital: "Hospital", mall: "Mall", dining: "Places to eat",
+  metro: "Metro station", school: "School", hospital: "Hospital", mall: "Mall", dining: "Places to eat", park: "Park",
   office: "Office or tech park", major_road: "Major road",
 };
 
@@ -228,7 +228,7 @@ function LocalityBody({ data, onSelect, fit }: { data: LocalityDetail; fit: FitP
         <Stat label="Rental yield" value={yieldPct ? `${yieldPct}%` : null} />
         <Stat label="Projects on PropClue" value={data.projects.length ? count(data.projects.length) : null} />
       </div>
-      {data.lat != null && data.lon != null && <Fit lat={data.lat} lon={data.lon} {...fit} />}
+      <AreaFit kind="locality" id={data.id} name={data.name} {...fit} />
       {data.projects.length > 0 && (
         <section>
           <h3>Projects here</h3>

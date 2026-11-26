@@ -46,6 +46,8 @@ button { font: inherit; color: inherit; }
 }
 .tip b { font-weight: 600; font-size: 13px; }
 .tip span { font-size: 11.5px; color: var(--ink-2); }
+.tip small { font-size: 11.5px; color: var(--ink); max-width: 260px; }
+.tip small:last-child:not(:first-child) { margin-top: 2px; }
 
 /* Project pills */
 .pill {
@@ -497,6 +499,9 @@ button { font: inherit; color: inherit; }
 .fit-bar { height: 6px; background: var(--line-2); border-radius: 3px; overflow: hidden; }
 .fit-bar i { display: block; height: 100%; border-radius: 3px; }
 .fit-points { text-align: right; font-weight: 650; }
+.fit-parts.area li { grid-template-columns: 10px minmax(0, 1fr) auto; }
+.fit-count { font-weight: 650; }
+.fit-count.none { color: var(--gen); font-weight: 550; }
 .within { margin: 0; font-size: 12.5px; color: var(--ink-2); }
 .skeleton.small { margin: 0; height: 80px; }
 .btn.full { width: 100%; margin-top: 12px; }

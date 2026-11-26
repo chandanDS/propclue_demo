@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "./auth";
 import { http } from "./http";
 
-export type Amenity = "school" | "hospital" | "metro" | "office" | "mall" | "dining" | "major_road";
+export type Amenity = "school" | "hospital" | "metro" | "office" | "mall" | "dining" | "park" | "major_road";
 
 export interface BuyerProfile {
   purpose?: "live" | "invest" | "both" | "exploring";
@@ -28,6 +28,7 @@ export const AMENITIES: { key: Amenity; label: string; hint: string }[] = [
   { key: "office", label: "Offices and tech parks", hint: "Shorter commutes" },
   { key: "mall", label: "Malls", hint: "Shopping and cinemas" },
   { key: "dining", label: "Places to eat", hint: "Restaurants and cafes" },
+  { key: "park", label: "Parks", hint: "Green space for walks and play" },
   { key: "major_road", label: "Main roads", hint: "Quick access by car" },
 ];
 

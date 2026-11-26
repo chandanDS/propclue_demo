@@ -76,6 +76,7 @@ TARGET: dict[str, dict] = {
             ("nearest_mall", "Nearest mall, km and minutes", "number", False),
             ("nearest_dining", "Nearest dining, km and minutes", "number", False),
             ("nearest_office", "Nearest office or tech park, km and minutes", "number", False),
+            ("nearest_park", "Nearest park, km and minutes", "number", False),
             ("nearest_metro", "Nearest metro station, km and minutes", "number", False),
             ("nearest_major_road", "Nearest major road, km", "number", False),
             ("rera_extensions", "RERA extensions", "number", False),
@@ -100,6 +101,7 @@ TARGET: dict[str, dict] = {
             ("name", "Name", "text", True),
             ("category", "Category", "text", True),
             ("location", "Location", "point", True),
+            ("details", "Details", "list", False),
         ],
     },
     "metro_station": {

@@ -18,7 +18,7 @@ from . import db, runner
 from .runner import Fact, Mapping, Output, Source
 from .sources.osm import OSM_NEARBY
 
-CATEGORIES = ["school", "hospital", "mall", "dining", "office"]
+CATEGORIES = ["school", "hospital", "mall", "dining", "office", "park"]
 RADIUS_DEG = 0.08     # about 9 km of latitude; enough to find the nearest of each kind
 ROAD_FACTOR = 1.35    # roads are longer than the straight line
 CITY_SPEED_KMPH = 22  # a typical Bengaluru daytime average; replaced by routing later (T105)

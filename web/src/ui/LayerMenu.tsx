@@ -53,7 +53,7 @@ export function LayerMenu({ basemap, visible, buildings3d, onBasemap, onToggle, 
           ))}
           <label className="toggle">
             <input type="checkbox" checked={buildings3d} onChange={(e) => onBuildings(e.target.checked)} />
-            <span><b>3D buildings</b><small>Tilts the map. Buildings rise from zoom 14. Right-drag to turn</small></span>
+            <span><b>3D at street level</b><small>Buildings rise and the map tilts when you zoom in close. Right-drag to turn</small></span>
           </label>
         </div>
       )}
@@ -61,7 +61,7 @@ export function LayerMenu({ basemap, visible, buildings3d, onBasemap, onToggle, 
   );
 }
 
-const AMENITY_LABEL: Record<string, string> = { school: "Schools", hospital: "Hospitals", mall: "Malls", office: "Offices", dining: "Places to eat" };
+const AMENITY_LABEL: Record<string, string> = { school: "Schools", hospital: "Hospitals", mall: "Malls", office: "Offices", dining: "Places to eat", park: "Parks" };
 
 export function Legend({ visible, amenities }: { visible: Record<LayerGroup, boolean>; amenities: string[] }) {
   if (!visible.localities && !amenities.length) return null;

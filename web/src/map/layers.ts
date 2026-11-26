@@ -27,7 +27,7 @@ export const COLOURS = {
   missing: "#b8c0c4",
   metro: "#7c3aed",
   metroPlanned: "#a78bfa",
-  poi: { school: "#2563eb", hospital: "#dc2626", mall: "#d97706", office: "#475569", dining: "#db2777" } as Record<string, string>,
+  poi: { school: "#2563eb", hospital: "#dc2626", mall: "#d97706", office: "#475569", dining: "#db2777", park: "#16a34a" } as Record<string, string>,
 };
 
 // Price per sq ft ramp for localities. Values are generated estimates, and the legend says so.
@@ -173,14 +173,16 @@ export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): vo
       "line-opacity": ["case", state("active"), 0.95, 0.25],
     } });
 
-  // Nearest places from the selected home: dashed lines and labelled dots.
+  // Nearest places from the selected home (dashed lines and labelled dots), or the amenities
+  // inside a selected area (dots only).
   map.addLayer({ id: "links-line", type: "line", source: "links", filter: ["==", ["geometry-type"], "LineString"],
     layout: { "line-cap": "round" }, paint: {
       "line-color": ["coalesce", ["get", "colour"], COLOURS.accentDark], "line-width": 2, "line-dasharray": [2, 2], "line-opacity": 0.85,
     } });
   map.addLayer({ id: "links-dot", type: "circle", source: "links", filter: ["==", ["geometry-type"], "Point"], paint: {
-    "circle-color": ["coalesce", ["get", "colour"], COLOURS.accentDark], "circle-radius": 7,
-    "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.5,
+    // Area amenities are many and small; a project's nearest places are few and bold.
+    "circle-color": ["coalesce", ["get", "colour"], COLOURS.accentDark], "circle-radius": ["case", ["boolean", ["get", "area"], false], 5.5, 7],
+    "circle-stroke-color": "#ffffff", "circle-stroke-width": ["case", ["boolean", ["get", "area"], false], 2, 2.5],
   } });
   map.addLayer({ id: "links-label", type: "symbol", source: "links", filter: ["==", ["geometry-type"], "Point"], layout: {
     "text-field": ["get", "label"], "text-size": 11.5, "text-offset": [0, 1.2], "text-anchor": "top",
@@ -230,7 +232,7 @@ export const LAYER_GROUPS = {
 export type LayerGroup = keyof typeof LAYER_GROUPS;
 
 /** Layers you can point at, in the order the top one wins. */
-export const POINTABLE = ["metro-circle", "pois-circle", "metro-lines", "localities-circle", "wards-fill", "corporations-fill", "areas-fill",
+export const POINTABLE = ["metro-circle", "links-dot", "pois-circle", "metro-lines", "localities-circle", "wards-fill", "corporations-fill", "areas-fill",
   "districts-fill", "states-fill"];
 
 

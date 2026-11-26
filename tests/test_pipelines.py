@@ -35,6 +35,9 @@ class PureTests(unittest.TestCase):
       assert _wanted({"highway": "residential"}) is None
       assert _wanted({"amenity": "restaurant"}) is None  # unnamed restaurants are skipped
       assert _wanted({"amenity": "restaurant", "name": "Meghana Foods"}) == "place"
+      assert category({"leisure": "park"}) == "park" and _wanted({"leisure": "park"}) == "place"
+      assert _wanted({"leisure": "garden"}) is None  # private gardens are skipped unless named
+      assert _wanted({"leisure": "garden", "name": "Lalbagh Botanical Garden"}) == "place"
       assert station_status({"station": "subway", "name": "Nagawara (Proposed)"}) == "planned"
       assert station_status({"station": "subway", "name": "MG Road"}) == "open"
 

@@ -47,6 +47,8 @@ PLACE_FILTERS = """
   nwr["amenity"~"^(school|college|university|kindergarten)$"]{area};
   nwr["amenity"~"^(hospital|clinic)$"]{area};
   nwr["shop"="mall"]{area};
+  nwr["leisure"="park"]{area};
+  nwr["leisure"="garden"]["name"]{area};
   nwr["amenity"~"^(restaurant|cafe|fast_food)$"]["name"]{area};
   nwr["office"~"^(it|company)$"]["name"]{area};
   nwr["building"="office"]["name"]{area};
@@ -98,7 +100,7 @@ def _fetch(params: dict) -> tuple[bytes, str]:
 ROAD_CLASSES = {"motorway", "trunk", "primary"}
 RAIL_ROUTES = {"subway", "light_rail", "monorail"}
 # Bump when the subset's shape changes, so cached subsets are rebuilt.
-EXTRACT_VERSION = 2
+EXTRACT_VERSION = 3
 
 
 def _wanted(tags: dict) -> str | None:
@@ -110,6 +112,8 @@ def _wanted(tags: dict) -> str | None:
     if amenity in ("restaurant", "cafe", "fast_food") and tags.get("name"):
         return "place"
     if tags.get("shop") == "mall":
+        return "place"
+    if tags.get("leisure") == "park" or (tags.get("leisure") == "garden" and tags.get("name")):
         return "place"
     if tags.get("name") and (tags.get("office") in ("it", "company") or tags.get("building") == "office"):
         return "place"
@@ -126,7 +130,7 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
 
     Geofabrik publishes extracts for exactly this kind of use, unlike the shared Overpass service.
     The cut is done in two passes so memory stays near 400 MB: nodes inside the boxes first, then
-    the ways that use them. Relations (a few large malls and parks) are left out for now.
+    the ways that use them. Parks mapped as multipolygons get their centre from their outer ways.
     """
     import hashlib
     import os
@@ -172,8 +176,15 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
         # Metro and light rail routes: name, line number, colour and status from the route
         # relation, stations from its stop members, track from its member ways.
         routes, route_ways, stop_lines = [], set(), {}
+        park_rels, park_ways = [], set()
         for rel in osmium.FileProcessor(path, osmium.osm.RELATION):
             tags = dict(rel.tags)
+            if tags.get("type") == "multipolygon" and _wanted(tags) == "place" and category(tags) == "park":
+                outer = [m.ref for m in rel.members if m.type == "w" and m.role in ("outer", "")]
+                if outer:
+                    park_rels.append({"id": rel.id, "tags": tags, "ways": outer})
+                    park_ways.update(outer)
+                continue
             if tags.get("route") not in RAIL_ROUTES and tags.get("disused:route") not in RAIL_ROUTES:
                 continue
             ways = [m.ref for m in rel.members if m.type == "w" and m.role in ("", "forward", "backward")]
@@ -202,12 +213,21 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
         lat_arr, lon_arr = np.frombuffer(lats, dtype=np.float64)[order], np.frombuffer(lons, dtype=np.float64)[order]
 
         roads, tracks = [], {}
+        park_parts: dict[int, tuple[float, float, int]] = {}
         for way in osmium.FileProcessor(path, osmium.osm.WAY):
             in_route = way.id in route_ways
-            if not len(way.tags) and not in_route:
+            in_park = way.id in park_ways
+            if not len(way.tags) and not in_route and not in_park:
                 continue
             tags = dict(way.tags)
             kind = _wanted(tags) or ("track" if in_route else None)
+            if in_park:
+                refs = np.fromiter((n.ref for n in way.nodes), dtype=np.int64)
+                if len(refs) and len(sorted_ids):
+                    slots = np.clip(np.searchsorted(sorted_ids, refs), 0, len(sorted_ids) - 1)
+                    slots = slots[sorted_ids[slots] == refs]
+                    if len(slots):
+                        park_parts[way.id] = (float(lat_arr[slots].sum()), float(lon_arr[slots].sum()), len(slots))
             if kind is None:
                 continue
             refs = np.fromiter((n.ref for n in way.nodes), dtype=np.int64)
@@ -227,6 +247,12 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
             else:
                 center = {"lat": sum(p["lat"] for p in points) / len(points), "lon": sum(p["lon"] for p in points) / len(points)}
                 places.append({"type": "way", "id": way.id, "center": center, "tags": tags})
+        for rel in park_rels:
+            parts = [park_parts[w] for w in rel["ways"] if w in park_parts]
+            n = sum(part[2] for part in parts)
+            if n:
+                centre = {"lat": sum(part[0] for part in parts) / n, "lon": sum(part[1] for part in parts) / n}
+                places.append({"type": "relation", "id": rel["id"], "center": centre, "tags": rel["tags"]})
     finally:
         os.remove(path)
 
@@ -268,11 +294,66 @@ def category(tags: dict) -> str | None:
         return "hospital"
     if shop == "mall":
         return "mall"
+    if tags.get("leisure") in ("park", "garden"):
+        return "park"
     if amenity in ("restaurant", "cafe", "fast_food"):
         return "dining"
     if office in ("it", "company") or tags.get("building") == "office" or tags.get("landuse") == "commercial":
         return "office"
     return None
+
+
+SCHOOL_LEVELS = {"0": "Pre-school", "1": "Primary", "2": "Middle school", "3": "High school"}
+
+
+def details(tags: dict, kind: str) -> list[str]:
+    """Short facts a buyer can use on hover, in plain words, from the place's own OSM tags.
+    Only what the mapper recorded; nothing is inferred."""
+    out: list[str] = []
+    amenity = tags.get("amenity")
+    if kind == "school":
+        if amenity in ("college", "university", "kindergarten"):
+            out.append({"college": "College", "university": "University", "kindergarten": "Pre-school"}[amenity])
+        levels = [SCHOOL_LEVELS[v.strip()] for v in re.split(r"[;,-]", tags.get("isced:level", "")) if v.strip() in SCHOOL_LEVELS]
+        if levels:
+            out.append(" to ".join(dict.fromkeys([levels[0], levels[-1]])))
+        if tags.get("operator:type") in ("private", "government", "public", "religious", "community"):
+            out.append({"public": "Government"}.get(tags["operator:type"], tags["operator:type"].capitalize()))
+        board = tags.get("school:board") or tags.get("board")
+        if board:
+            out.append(board.upper() if len(board) <= 5 else board)
+    elif kind == "hospital":
+        if amenity == "clinic":
+            out.append("Clinic")
+        if tags.get("emergency") == "yes":
+            out.append("Emergency care")
+        if (tags.get("beds") or "").isdigit():
+            out.append(f"{tags['beds']} beds")
+        speciality = tags.get("healthcare:speciality")
+        if speciality:
+            out.append(", ".join(w.replace("_", " ") for w in speciality.split(";")[:3]).capitalize())
+    elif kind == "dining":
+        out.append({"cafe": "Cafe", "fast_food": "Quick bites"}.get(amenity, "Restaurant"))
+        cuisine = tags.get("cuisine")
+        if cuisine:
+            out.append(", ".join(w.replace("_", " ").strip().title() for w in cuisine.split(";")[:3]))
+        if tags.get("diet:vegetarian") in ("only", "yes"):
+            out.append("Vegetarian only" if tags["diet:vegetarian"] == "only" else "Vegetarian options")
+    elif kind == "park":
+        if tags.get("leisure") == "garden":
+            out.append("Garden")
+        if tags.get("access") in ("private", "no"):
+            out.append("Private")
+    if kind in ("mall", "office", "hospital", "school") and tags.get("operator") and tags.get("operator") != tags.get("name"):
+        out.append(tags["operator"])
+    if tags.get("opening_hours"):
+        out.append("Open 24 hours" if tags["opening_hours"] == "24/7" else f"Hours {tags['opening_hours']}")
+    if tags.get("wheelchair") == "yes":
+        out.append("Wheelchair access")
+    site = tags.get("website") or tags.get("contact:website")
+    if site:
+        out.append(re.sub(r"^https?://(www\.)?", "", site).split("/")[0])
+    return [d[:60] for d in out if d][:5]
 
 
 def line_status(tags: dict) -> str:
@@ -384,17 +465,23 @@ def _to_schema(records: list[dict], _params: dict) -> Output:
                           Fact("metro_station", rid, "status", status, "measured"),
                           Fact("metro_station", rid, "location", location, "measured")]
             continue
-        out.entities.append(Entity("poi", rid, name, record["lat"], record["lon"], attrs={"category": record["category"]}))
+        extra = details(tags, record["category"])
+        out.entities.append(Entity("poi", rid, name, record["lat"], record["lon"],
+                                   attrs={"category": record["category"], **({"details": extra} if extra else {})}))
         out.facts += [Fact("poi", rid, "name", name, "measured"),
                       Fact("poi", rid, "category", record["category"], "measured"),
                       Fact("poi", rid, "location", location, "measured")]
+        if extra:
+            out.facts.append(Fact("poi", rid, "details", extra, "measured"))
     return out
 
 
 MAPS = [
     Mapping("tags.name:en or tags.name", "poi.name", "English name when present"),
-    Mapping("tags.amenity, shop, office, landuse", "poi.category", "Sorted into school, hospital, mall, dining, office"),
-    Mapping("node position or way centre", "poi.location", "Rounded to 6 decimals"),
+    Mapping("tags.amenity, shop, office, landuse", "poi.category", "Sorted into school, hospital, mall, dining, office, park"),
+    Mapping("tags.cuisine, opening_hours, isced:level, emergency, beds, operator, website", "poi.details",
+            "Up to five short facts in plain words, only what the mapper recorded"),
+    Mapping("node position, way centre or park multipolygon centre", "poi.location", "Rounded to 6 decimals"),
     Mapping("tags.name", "metro_station.name", "English name when present"),
     Mapping("tags.line, colour, network", "metro_station.line", "First present"),
     Mapping("station=subway with proposed or construction tags", "metro_station.status",
@@ -417,7 +504,7 @@ def _region_source(region: str) -> Source:
         url=GEOFABRIK_ROOT + path_part, licence="ODbL 1.0: attribution on the map, share-alike on the data",
         access="Geofabrik daily extract, cut to the catalogue's cities", levels="Locality, project",
         cycle_hours=24 * 7, status="active",
-        notes=f"Cities: {', '.join(cities)}. Schools, hospitals, malls, dining, offices, metro stations and "
+        notes=f"Cities: {', '.join(cities)}. Schools, hospitals, malls, dining, offices, parks, metro stations and "
               "motorway, trunk and primary roads. Areas mapped as relations are not included yet.",
         maps=MAPS, fetch=lambda params: _fetch_extract(region, params), parse=_parse, check=_check,
         to_schema=_to_schema)

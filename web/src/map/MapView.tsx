@@ -17,7 +17,7 @@ export interface Focus { key: number; bbox?: [number, number, number, number]; c
 interface Props {
   basemap: Basemap;
   visible: Record<LayerGroup, boolean>;
-  /** Amenities to draw at street level (school, hospital, mall, office, dining). Empty hides them. */
+  /** Amenities to draw at street level (school, hospital, park, mall, office, dining). Empty hides them. */
   amenities: string[];
   /** Dashed lines from the selected home to its nearest places. */
   links: GeoJSON.FeatureCollection | null;
@@ -45,10 +45,13 @@ const SOURCES_FOR: Partial<Record<Kind, (keyof OverlayData)[]>> = {
 };
 const KIND_FOR_LAYER: Record<string, Kind | "metro" | "poi" | "metro_line"> = {
   "states-fill": "state", "districts-fill": "district", "corporations-fill": "corporation", "wards-fill": "ward", "localities-circle": "locality", "areas-fill": "locality",
-  "metro-circle": "metro", "pois-circle": "poi", "metro-lines": "metro_line",
+  "metro-circle": "metro", "pois-circle": "poi", "links-dot": "poi", "metro-lines": "metro_line",
 };
 
-interface Tip { x: number; y: number; title: string; sub: string }
+interface Tip { x: number; y: number; title: string; sub: string; more?: string }
+
+const POI_WORD: Record<string, string> = { school: "School", hospital: "Hospital", mall: "Mall", office: "Office",
+  dining: "Place to eat", park: "Park", metro: "Metro station" };
 
 function tipFor(layer: string, f: MapGeoJSONFeature): Tip | null {
   const p = f.properties as Record<string, unknown>;
@@ -69,7 +72,11 @@ function tipFor(layer: string, f: MapGeoJSONFeature): Tip | null {
   }
   if (kind === "metro_line") return { x: 0, y: 0, title: name, sub: `Metro line · ${words(String(p.status ?? "open"))} · click to highlight` };
   if (kind === "metro") return { x: 0, y: 0, title: name, sub: `Metro · ${words(String(p.status ?? ""))}${p.line ? ` · ${p.line}` : ""}` };
-  if (kind === "poi") return { x: 0, y: 0, title: name || "Unnamed place", sub: words(String(p.category ?? "")) };
+  if (kind === "poi") {
+    const word = POI_WORD[String(p.category ?? "")] ?? words(String(p.category ?? ""));
+    return { x: 0, y: 0, title: name || `Unnamed ${word.toLowerCase()}`, sub: word,
+      more: p.details ? String(p.details) : "No more details on OpenStreetMap yet" };
+  }
   return { x: 0, y: 0, title: name, sub: `${LEVEL_NAME[kind] ?? ""} · click to look inside` };
 }
 
@@ -78,6 +85,8 @@ function padding(panelOpen: boolean) {
   if (phone) return { top: 80, bottom: panelOpen ? Math.round(window.innerHeight * 0.45) : 40, left: 24, right: 24 };
   return { top: 90, bottom: 40, left: 40, right: panelOpen ? 440 : 40 };
 }
+
+const STREET_3D = 15;  // the last-mile zoom, where 3D becomes the default
 
 export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, ranked, onReady, onHoverProject, hideTip, selection, focus, panelOpen, onSelect, onZoom }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -92,6 +101,7 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   const activeLines = useRef<string[]>([]);
   const buildingsRef = useRef(buildings3d);
   const tilted = useRef(false);
+  const atStreet = useRef(false);
   buildingsRef.current = buildings3d;
   const handlers = useRef({ onSelect, onZoom, onHoverProject });
   handlers.current = { onSelect, onZoom, onHoverProject };
@@ -182,9 +192,26 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       const z = map.getZoom();
       setZoom(z);
       handlers.current.onZoom?.(z);
+      // 3D is the default at street level: tilt on the way in, flatten on the way out. Only on
+      // crossing, so a buyer who flattens the map by hand at street level is left alone.
+      const street = z >= STREET_3D;
+      if (street === atStreet.current) return;
+      atStreet.current = street;
+      if (!buildingsRef.current) return;
+      if (street && map.getPitch() < 10) map.easeTo({ pitch: 55, duration: 700 });
+      if (!street && map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
     };
     map.on("zoomend", zoomed);
-    map.on("zoom", () => setZoom(map.getZoom()));
+    map.on("zoom", () => {
+      const z = map.getZoom();
+      setZoom(z);
+      // Zooming out of street level eases the tilt down with the zoom, flat by zoom 13. Never
+      // raises it, and leaves animated flights alone (changing pitch mid-flight would stop them).
+      if (!buildingsRef.current || map.isEasing() || z >= STREET_3D) return;
+      const most = 55 * Math.max(0, Math.min(1, (z - (STREET_3D - 2)) / 2));
+      if (map.getPitch() > most + 0.5) map.setPitch(most);
+      if (most === 0 && map.getBearing() !== 0) map.setBearing(0);
+    });
     return () => {
       map.remove();
       mapRef.current = null;
@@ -218,14 +245,20 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     if (dataRef.current.pois) setData(map, "pois", dataRef.current.pois);
   }, [ready, states.data, districts.data, corporations.data, wards.data, localities.data, areas.data, metro.data, metroLines.data]);
 
-  // Nearest-place links for the selected home.
+  // Nearest-place links for the selected home, or the amenities inside a selected area. While an
+  // area's amenities are highlighted, the rest fade back so the ones inside stand out.
   useEffect(() => {
     dataRef.current.links = links ?? { type: "FeatureCollection", features: [] };
     const map = mapRef.current;
-    if (map && ready) setData(map, "links", dataRef.current.links);
+    if (!map || !ready) return;
+    setData(map, "links", dataRef.current.links);
+    const area = (links?.features ?? []).some((f) => f.properties?.area);
+    if (map.getLayer("pois-circle")) map.setPaintProperty("pois-circle", "circle-opacity", area ? 0.25 : 0.9);
+    if (map.getLayer("pois-label")) map.setPaintProperty("pois-label", "text-opacity", area ? 0.25 : 0.8);
   }, [ready, links]);
 
-  // 3D buildings: tilt the map so the heights read.
+  // 3D buildings: on by default, and they only show from zoom 14. The tilt follows street level
+  // (see zoomed above); here it changes only when the setting itself changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
@@ -234,7 +267,9 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     // Tilt only when the setting changes, so a flight already under way isn't interrupted.
     if (tilted.current === buildings3d) return;
     tilted.current = buildings3d;
-    map.easeTo(buildings3d ? { pitch: 55, duration: 600 } : { pitch: 0, bearing: 0, duration: 400 });
+    atStreet.current = map.getZoom() >= STREET_3D;
+    if (buildings3d && atStreet.current) map.easeTo({ pitch: 55, duration: 600 });
+    if (!buildings3d && map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: 0, duration: 400 });
   }, [ready, buildings3d, basemap]);
 
   // Layer visibility.
@@ -408,6 +443,7 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
         <div className="tip" style={{ left: tip.x, top: tip.y }} role="status">
           <b>{tip.title}</b>
           <span>{tip.sub}</span>
+          {tip.more && <small>{tip.more}</small>}
         </div>
       )}
     </div>

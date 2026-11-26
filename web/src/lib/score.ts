@@ -12,6 +12,7 @@ export const DISTANCE_RULES: Record<Amenity, { close: number; far: number; label
   office: { close: 1, far: 10, label: "Office or tech park" },
   mall: { close: 1, far: 6, label: "Mall" },
   dining: { close: 0.3, far: 2, label: "Places to eat" },
+  park: { close: 0.5, far: 2.5, label: "Park" },
   major_road: { close: 0.3, far: 3, label: "Main road" },
 };
 

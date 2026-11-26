@@ -41,7 +41,7 @@ export function Gallery({ photos, note }: { photos: Photo[]; note: string | null
 // ---------- nearby ----------
 const NEARBY_KINDS: [Amenity, string][] = [
   ["metro", "Metro station"], ["major_road", "Main road"], ["school", "School or college"], ["hospital", "Hospital or clinic"],
-  ["office", "Office or tech park"], ["mall", "Mall"], ["dining", "Restaurant or cafe"],
+  ["office", "Office or tech park"], ["mall", "Mall"], ["dining", "Restaurant or cafe"], ["park", "Park"],
 ];
 
 type NearbyState = "ready" | "missing" | "queued" | "running" | "failed" | "no_location" | "unavailable";
