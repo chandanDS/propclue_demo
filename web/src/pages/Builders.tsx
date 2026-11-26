@@ -5,6 +5,7 @@ import { Link, useNavigate } from "react-router";
 import { useAuth } from "../lib/auth";
 import { AccountMenu, Brand } from "../shell/AppShell";
 import { Button } from "../ui/kit";
+import { InvestScene, NeighbourhoodScene } from "./landing/Illustrations";
 import {
   BuilderHero, BuilderStepAccount, BuilderStepList, BuilderStepReply, CampaignScene, ConsentScene, DashboardPreview,
   DemandScene, EnquiriesScene, ListingScene, PartnerScene,
@@ -34,7 +35,7 @@ const STEPS = [
 
 const WHY = [
   ["Buyers who've done their homework", "They've seen the ward, the schools, the metro and the price range before they ask you about a visit."],
-  ["Your projects on the map", "Each project shows as a labelled pin, scored against what each buyer said matters to them."],
+  ["One map for planning and selling", "The data that tells buyers about an area tells you where interest is and what's already there."],
   ["RERA up front", "Registration numbers sit on every card and project page, so serious buyers find them straight away."],
   ["Consent built in", "Buyers choose whether builders may contact them, and can change it any time. You see what they chose."],
 ];
@@ -63,8 +64,8 @@ export default function Builders() {
           <div className="b-hero-inner">
             <div className="b-hero-copy">
               <p className="eyebrow light">PropClue for builders and developers</p>
-              <h1>Meet buyers who already know your neighbourhood.</h1>
-              <p className="b-lede">PropClue buyers arrive having seen the area, the schools and the metro around your project. Your listings, their requests and where they're looking all sit in one workspace.</p>
+              <h1>Know where to build next, and sell to buyers who know the area.</h1>
+              <p className="b-lede">The same map buyers use shows you where demand is, what's already built, who lives there and what's coming in metro and roads. Your listings, buyers' requests and where they're looking sit in one workspace.</p>
               <div className="l-actions">
                 <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Create a builder account"}</Button>
                 {!user && <Button tone="ghost" size="lg" className="on-dark" onClick={() => navigate("/signin?next=/builder")}>Sign in</Button>}
@@ -89,6 +90,32 @@ export default function Builders() {
               </article>
             ))}
           </div>
+        </section>
+
+        <section className="l-section">
+          <div className="l-head">
+            <p className="eyebrow">Plan your next project</p>
+            <h2>Where to build, and what to build there</h2>
+            <p>Look at an area the way your buyers will, before you commit to land.</p>
+          </div>
+          <div className="purposes">
+            <article className="purpose">
+              <div className="purpose-art"><DemandScene /></div>
+              <h3>Demand by area and budget</h3>
+              <p>See which areas buyers ask about, at what budgets and sizes, so you can match a project to people who are already looking.</p>
+            </article>
+            <article className="purpose">
+              <div className="purpose-art"><NeighbourhoodScene /></div>
+              <h3>What's already there</h3>
+              <p>Projects and localities in each ward, official ward population, and the schools, hospitals, offices and metro lines around any site, open and planned.</p>
+            </article>
+            <article className="purpose">
+              <div className="purpose-art"><InvestScene /></div>
+              <h3>Prices and rents by area</h3>
+              <p>Price per sq ft, rent and yield across areas, to test a project's pricing. Most of these are estimates today, and they're labelled as estimates.</p>
+            </article>
+          </div>
+          <p className="not-yet"><b>Not available yet:</b> land parcels and survey records, guidance values and registered sale prices. Each needs official or licensed data, and we'll add them as access is agreed.</p>
         </section>
 
         <section className="l-band">
@@ -146,8 +173,8 @@ export default function Builders() {
         </section>
 
         <section className="l-cta">
-          <h2>Bring your next project to PropClue</h2>
-          <p>Create a builder account, add a project and start answering buyers who already know the area.</p>
+          <h2>Plan it, list it, sell it on PropClue</h2>
+          <p>Create a builder account to see demand around your sites, add your projects and answer buyers who already know the area.</p>
           <div className="l-actions centre">
             <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Create a builder account"}</Button>
             <Button tone="secondary" size="lg" onClick={() => navigate("/")}>See what buyers see</Button>

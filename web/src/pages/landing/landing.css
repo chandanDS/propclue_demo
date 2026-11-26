@@ -128,3 +128,6 @@
   .b-hero-inner { padding: 36px 16px; }
   .builder-note { font-size: 13px; }
 }
+
+.not-yet { margin: 0 auto; max-width: 900px; padding: 14px 18px; border-radius: 14px; background: var(--gen-soft); color: #6b4700; font-size: 14px; }
+.not-yet b { color: #5a3c00; }
