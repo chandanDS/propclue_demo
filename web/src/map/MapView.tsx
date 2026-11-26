@@ -80,6 +80,56 @@ function tipFor(layer: string, f: MapGeoJSONFeature): Tip | null {
   return { x: 0, y: 0, title: name, sub: `${LEVEL_NAME[kind] ?? ""} · click to look inside` };
 }
 
+// Dots are small, so they get a few pixels of slack and win over the area underneath them.
+const POINT_LAYERS = new Set(["metro-circle", "links-dot", "pois-circle", "localities-circle"]);
+const SLACK = 7;
+
+function pickAt(map: MapLibre, point: maplibregl.Point): MapGeoJSONFeature | undefined {
+  const shown = POINTABLE.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
+  const dots = shown.filter((id) => POINT_LAYERS.has(id));
+  if (dots.length) {
+    const near = map.queryRenderedFeatures([[point.x - SLACK, point.y - SLACK], [point.x + SLACK, point.y + SLACK]], { layers: dots });
+    const dot = dots.map((id) => near.find((h) => h.layer.id === id)).find(Boolean);
+    if (dot) return dot;
+  }
+  const hits = map.queryRenderedFeatures(point, { layers: shown.filter((id) => !POINT_LAYERS.has(id)) });
+  return POINTABLE.map((id) => hits.find((h) => h.layer.id === id)).find(Boolean);
+}
+
+/** The card an amenity or station opens on click. Built with text nodes, never HTML strings. */
+function placeCard(p: Record<string, unknown>, kind: "poi" | "metro", lat: number, lon: number): HTMLElement {
+  const el = (tag: string, cls: string, text?: string) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  };
+  const category = kind === "metro" ? "metro" : String(p.category ?? "");
+  const word = POI_WORD[category] ?? words(category);
+  const name = String(p.name ?? "");
+  const card = el("div", "pp");
+  card.append(el("span", "pp-kind", word), el("b", "pp-name", name || `Unnamed ${word.toLowerCase()}`));
+  const facts = kind === "metro"
+    ? [p.line ? String(p.line) : "", p.status === "planned" ? "Planned, not open yet" : "Open"].filter(Boolean)
+    : String(p.details ?? "").split(" · ").filter(Boolean);
+  if (facts.length) {
+    const list = el("ul", "pp-facts");
+    for (const f of facts) list.append(el("li", "", f));
+    card.append(list);
+  } else {
+    card.append(el("p", "pp-none", "OpenStreetMap has no more details for this place yet."));
+  }
+  if (name) {
+    const link = el("a", "pp-link", "See on Google Maps") as HTMLAnchorElement;
+    link.href = `https://www.google.com/maps/search/${encodeURIComponent(name)}/@${lat.toFixed(6)},${lon.toFixed(6)},17z`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    card.append(link);
+  }
+  card.append(el("small", "pp-src", "Details from OpenStreetMap"));
+  return card;
+}
+
 function padding(panelOpen: boolean) {
   const phone = window.matchMedia("(max-width: 720px)").matches;
   if (phone) return { top: 80, bottom: panelOpen ? Math.round(window.innerHeight * 0.45) : 40, left: 24, right: 24 };
@@ -108,6 +158,8 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   const activeLines = useRef<string[]>([]);
   const buildingsRef = useRef(buildings3d);
   const tilted = useRef(false);
+  const popup = useRef<maplibregl.Popup | null>(null);
+  const popupFor = useRef<string | number | undefined>(undefined);
   buildingsRef.current = buildings3d;
   const handlers = useRef({ onSelect, onZoom, onHoverProject });
   handlers.current = { onSelect, onZoom, onHoverProject };
@@ -160,9 +212,7 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       }
     };
     map.on("mousemove", (e) => {
-      const layers = POINTABLE.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
-      const hits = map.queryRenderedFeatures(e.point, { layers });
-      const hit = POINTABLE.map((id) => hits.find((h) => h.layer.id === id)).find(Boolean);
+      const hit = pickAt(map, e.point);
       if (!hit || hit.id === undefined) {
         clearHover();
         map.getCanvas().style.cursor = "";
@@ -176,14 +226,13 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
         hovered.current = key;
       }
       map.getCanvas().style.cursor = "pointer";
-      const t = tipFor(hit.layer.id, hit);
+      // The card already open for this place says more than the tip would.
+      const t = hit.id === popupFor.current ? null : tipFor(hit.layer.id, hit);
       setTip(t ? { ...t, x: e.point.x, y: e.point.y } : null);
     });
     map.on("mouseout", () => { clearHover(); setTip(null); });
     map.on("click", (e) => {
-      const layers = POINTABLE.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
-      const hits = map.queryRenderedFeatures(e.point, { layers });
-      const hit = POINTABLE.map((id) => hits.find((h) => h.layer.id === id)).find(Boolean);
+      const hit = pickAt(map, e.point);
       const kind = hit ? KIND_FOR_LAYER[hit.layer.id] : null;
       // A station or line lights up its whole line, as Google Maps does. Anything else clears it.
       const lines = kind === "metro" ? String(hit!.properties.lines ?? "").split(",").filter(Boolean)
@@ -191,7 +240,18 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       for (const id of activeLines.current) map.setFeatureState({ source: "metroLines", id }, { active: false });
       for (const id of lines) map.setFeatureState({ source: "metroLines", id }, { active: true });
       activeLines.current = lines;
-      if (!hit || !kind || kind === "metro" || kind === "poi" || kind === "metro_line") return;
+      popup.current?.remove();
+      if (hit && (kind === "poi" || kind === "metro")) {
+        // An amenity or station opens a small card where it stands, and the map stays put.
+        const [lon, lat] = (hit.geometry as GeoJSON.Point).coordinates;
+        popup.current = new maplibregl.Popup({ closeButton: true, maxWidth: "280px", offset: 10, className: "place-pop" })
+          .setLngLat([lon, lat]).setDOMContent(placeCard(hit.properties as Record<string, unknown>, kind, lat, lon)).addTo(map);
+        popupFor.current = hit.id;
+        popup.current.on("close", () => { popupFor.current = undefined; });
+        setTip(null);
+        return;
+      }
+      if (!hit || !kind || kind === "metro_line" || kind === "poi" || kind === "metro") return;
       handlers.current.onSelect({ kind, id: String(hit.properties.id) });
     });
     const zoomed = () => {

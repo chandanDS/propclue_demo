@@ -591,3 +591,15 @@ button { font: inherit; color: inherit; }
 /* An invisible bridge across the gap between marker and card, so the pointer doesn't drop it. */
 .hover-card::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: -14px; height: 14px; }
 .hover-card.below::after { bottom: auto; top: -40px; height: 40px; }
+
+/* Card an amenity or metro station opens on click. */
+.place-pop .maplibregl-popup-content { border-radius: 14px; padding: 12px 14px 10px; box-shadow: var(--shadow); font: inherit; }
+.place-pop .maplibregl-popup-close-button { font-size: 18px; right: 6px; top: 4px; color: var(--ink-2); }
+.pp { display: grid; gap: 4px; min-width: 180px; }
+.pp-kind { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-ink); }
+.pp-name { font-size: 14.5px; line-height: 1.25; padding-right: 14px; }
+.pp-facts { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 13px; color: var(--ink); }
+.pp-facts li::before { content: "·"; color: var(--ink-2); margin-right: 6px; }
+.pp-none { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-2); }
+.pp-link { margin-top: 6px; font-size: 13px; font-weight: 650; color: var(--accent-ink); }
+.pp-src { font-size: 11px; color: var(--ink-2); }
