@@ -6,7 +6,9 @@ trap 'rm -rf /tmp/pcdemo' EXIT
 
 APP=/opt/propclue-demo/app
 CONF=/etc/propclue-demo
-PORT=8601
+PORT=8601      # Streamlit, served at classic.propclue.com until it is retired
+API_PORT=8602  # the React app's API, served at demo.propclue.com/api
+WEB=/var/www/propclue-demo
 
 id propclue-demo >/dev/null 2>&1 || useradd --system --home-dir /var/lib/propclue-demo --shell /usr/sbin/nologin propclue-demo
 install -d -o root -g propclue-demo -m 750 "$CONF"
@@ -85,6 +87,20 @@ sed -i "s#$APP.new/venv#$APP/venv#g" "$APP"/venv/bin/* "$APP/venv/pyvenv.cfg" 2>
 install -d -m 755 /var/lib/propclue
 install -m 644 commit /var/lib/propclue/deployed-demo
 
+echo ">> web app"
+# Static files nginx serves. Kept outside $APP, which only the service user can read.
+rm -rf "$WEB.new"; install -d -m 755 "$WEB.new"
+tar -xzf web-dist.tgz -C "$WEB.new"
+chown -R root:root "$WEB.new"; find "$WEB.new" -type d -exec chmod 755 {} +; find "$WEB.new" -type f -exec chmod 644 {} +
+rm -rf "$WEB.old"; [ -d "$WEB" ] && mv "$WEB" "$WEB.old"
+mv "$WEB.new" "$WEB"
+
+# Ward map for the gba_wards pipeline source, when the deploy brought one.
+install -d -o propclue-demo -g propclue-demo -m 750 /var/lib/propclue-demo/inbox
+if [ -f gba-369-wards-december-2025.kml ]; then
+  install -o propclue-demo -g propclue-demo -m 640 gba-369-wards-december-2025.kml /var/lib/propclue-demo/inbox/
+fi
+
 cat > /etc/systemd/system/propclue-demo.service <<UNIT
 [Unit]
 Description=PropClue Streamlit demo
@@ -101,6 +117,42 @@ ExecStart=$APP/venv/bin/streamlit run app.py --server.address 127.0.0.1 --server
 Restart=always
 RestartSec=5
 # The same sandbox as the PropClue API.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoExecPaths=/
+ExecPaths=/usr/bin $APP/venv /usr/lib /lib /lib64
+CPUQuota=80%
+MemoryMax=1500M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/propclue-demo-api.service <<UNIT
+[Unit]
+Description=PropClue API for the React app
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=propclue-demo
+Group=propclue-demo
+WorkingDirectory=$APP
+EnvironmentFile=$CONF/app.env
+StateDirectory=propclue-demo
+ExecStart=$APP/venv/bin/uvicorn api.main:app --host 127.0.0.1 --port $API_PORT --workers 2 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header
+Restart=always
+RestartSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -214,20 +266,24 @@ echo ">> pipeline tables"
 runuser -u propclue-demo -- bash -c "set -a; . $CONF/app.env; set +a; cd $APP; exec venv/bin/python -m pipelines init"
 
 systemctl daemon-reload
-systemctl enable propclue-demo propclue-demo-worker propclue-demo-pipelines.timer >/dev/null 2>&1
-systemctl restart propclue-demo propclue-demo-worker
+systemctl enable propclue-demo propclue-demo-api propclue-demo-worker propclue-demo-pipelines.timer >/dev/null 2>&1
+systemctl restart propclue-demo propclue-demo-api propclue-demo-worker
 systemctl start propclue-demo-pipelines.timer
 # First run in the background; the Bengaluru map extract takes about 20 minutes.
 systemctl start --no-block propclue-demo-pipelines.service
 
 install -m 644 propclue-demo.nginx.conf /etc/nginx/sites-available/propclue-demo
+install -m 644 propclue-classic.nginx.conf /etc/nginx/sites-available/propclue-classic
 ln -sf /etc/nginx/sites-available/propclue-demo /etc/nginx/sites-enabled/propclue-demo
+ln -sf /etc/nginx/sites-available/propclue-classic /etc/nginx/sites-enabled/propclue-classic
 if nginx -t 2>/dev/null; then
   systemctl reload nginx
 else
   # Never leave nginx unable to load: that would take every site on the VM down.
-  rm -f /etc/nginx/sites-enabled/propclue-demo; nginx -t; exit 1
+  rm -f /etc/nginx/sites-enabled/propclue-demo /etc/nginx/sites-enabled/propclue-classic; nginx -t; exit 1
 fi
 
 for i in $(seq 1 30); do curl -sf "http://127.0.0.1:$PORT/_stcore/health" >/dev/null && break; sleep 2; done
-echo "propclue-demo $(systemctl is-active propclue-demo), health $(curl -s http://127.0.0.1:$PORT/_stcore/health)"
+sleep 3
+echo "streamlit $(systemctl is-active propclue-demo), health $(curl -s http://127.0.0.1:$PORT/_stcore/health)"
+echo "api $(systemctl is-active propclue-demo-api), health $(curl -s http://127.0.0.1:$API_PORT/api/health)"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Deploy this Streamlit app to PropFTX's shared Google Cloud VM as demo.propclue.com.
+# Deploy PropClue to PropFTX's shared Google Cloud VM: the React app and its API at
+# demo.propclue.com, and the Streamlit app at classic.propclue.com while it is retired.
 # Run from the repository root on a Mac signed in to gcloud:
 #
 #   CLOUDSDK_ACTIVE_CONFIG_NAME=propftx bash deploy/gcp/deploy-demo.sh
@@ -39,7 +40,21 @@ git rev-parse HEAD > "$WORK/commit"
 echo "$RELOAD_SEED" > "$WORK/reload-seed"
 # The seed comes from pg_dump 17; the VM runs PostgreSQL 16, which has no transaction_timeout.
 gzcat seed/propclue_catalogue.sql.gz | grep -v '^SET transaction_timeout' | gzip > "$WORK/seed.sql.gz"
-cp deploy/gcp/install-demo.sh deploy/gcp/propclue-demo.nginx.conf "$WORK/"
+cp deploy/gcp/install-demo.sh deploy/gcp/propclue-demo.nginx.conf deploy/gcp/propclue-classic.nginx.conf "$WORK/"
+
+# The React app is built here from the committed sources, so the VM needs no Node toolchain.
+echo ">> building the web app"
+BUILD="$WORK/build"; mkdir -p "$BUILD"
+git archive HEAD web | tar -x -C "$BUILD"
+ln -s "$PWD/web/node_modules" "$BUILD/web/node_modules"
+(cd "$BUILD/web" && npm run build --silent)
+tar -czf "$WORK/web-dist.tgz" -C "$BUILD/web/dist" .
+rm -rf "$BUILD"
+
+# Files a person downloaded for the pipelines (OpenCity blocks scripts). Not in git.
+if [ -f data/inbox/gba-369-wards-december-2025.kml ]; then
+  cp data/inbox/gba-369-wards-december-2025.kml "$WORK/"
+fi
 
 echo ">> copying to $VM"
 gcloud compute ssh "$VM" "${G[@]}" --command='sudo rm -rf /tmp/pcdemo && mkdir -m 700 /tmp/pcdemo'
