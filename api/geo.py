@@ -179,7 +179,7 @@ def place(place_id: str) -> dict | None:
 
 # ---------- localities ----------
 
-_LOCALITY_PROPS = ("price_psf", "rental_yield", "score_composite", "price_trend_6m")
+_LOCALITY_PROPS = ("price_psf", "rental_yield", "score_composite", "price_trend_6m", "score_connectivity", "score_lifestyle")
 
 
 def _locality_props(r, f: dict, has_area: bool) -> dict:
@@ -413,3 +413,26 @@ def nearest(lat: float, lon: float) -> dict:
 
 
 _NEAREST: dict[tuple, dict] = {}
+
+
+def ask(question: str, bbox: list[float] | None, workplace: dict | None, scope_name: str) -> dict:
+    """Ask PropClue, beside the map. Rule-based (map_assistant.py), over the localities in view.
+    Returns the reply, the localities to number on the map, and one to open."""
+    import map_assistant
+    areas = []
+    for f in localities()["features"]:
+        lon, lat = f["geometry"]["coordinates"]
+        if bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
+            continue
+        p = f["properties"]
+        areas.append({"slug": p["id"], "name": p["name"], "lat": lat, "lon": lon, "price_psf": p.get("price_psf"),
+                      "lifestyle": p.get("score_lifestyle"), "connectivity": p.get("score_connectivity")})
+    pins = [{"kind": "work", "lat": workplace["lat"], "lon": workplace["lon"], "label": workplace.get("name", "Work")}] \
+        if workplace else []
+    reply = map_assistant.answer(question[:300], areas, pins, "price", scope_name or "this part of the map")
+    names = {a["slug"]: a for a in areas}
+    return {"text": reply.get("text", ""), "metric": reply.get("metric"), "focus": reply.get("focus"),
+            "ranked": [{"id": s, "name": names[s]["name"], "lat": names[s]["lat"], "lon": names[s]["lon"]}
+                       for s in reply.get("ranked", []) if s in names],
+            "note": "Rule-based answers from PropClue's locality figures, most of which are generated estimates.",
+            "areas_considered": len(areas)}

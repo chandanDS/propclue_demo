@@ -112,7 +112,8 @@ button { font: inherit; color: inherit; }
 .results li.empty { cursor: default; color: var(--ink-2); }
 
 .layers { position: relative; }
-.map-link { margin-left: auto; text-decoration: none; color: var(--ink); }
+.map-link { margin-left: auto; }
+.topbar a.float-button { text-decoration: none; color: var(--ink); }
 .topbar .avatar { width: 46px; height: 46px; border-radius: var(--radius); }
 .topbar .head-auth .btn { height: 46px; box-shadow: var(--shadow); }
 .topbar .head-auth .btn-ghost { background: var(--surface); }
@@ -506,4 +507,34 @@ button { font: inherit; color: inherit; }
 @media (max-width: 720px) {
   .topbar .map-link { display: none; }
   .topbar .layers .float-button span { display: none; }
+}
+
+/* ---------- Ask PropClue ---------- */
+.ask-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.ask-button[aria-expanded="true"] { color: var(--accent-ink); }
+.ask {
+  position: absolute; z-index: 6; top: 70px; left: 12px; bottom: 12px; width: 380px; display: flex; flex-direction: column;
+  background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); animation: slide-left .2s ease;
+}
+@keyframes slide-left { from { transform: translateX(-16px); opacity: 0; } }
+.ask-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line-2); }
+.ask-head div { display: grid; }
+.ask-head b { font-size: 16px; }
+.ask-head small { color: var(--ink-3); font-size: 12px; }
+.ask-body { flex: 1; overflow: auto; padding: 14px 16px; display: grid; gap: 14px; align-content: start; }
+.ask-start { display: grid; gap: 10px; }
+.ask-turn { display: grid; gap: 6px; }
+.ask-q { margin: 0; justify-self: end; max-width: 85%; background: var(--accent); color: #fff; padding: 8px 12px; border-radius: 14px 14px 4px 14px; font-size: 13.5px; }
+.ask-a { background: var(--surface-2); border-radius: 14px 14px 14px 4px; padding: 10px 12px; display: grid; gap: 8px; font-size: 13.5px; }
+.ask-a p { margin: 0; }
+.ask-a small { color: var(--gen); font-size: 11.5px; }
+.ask-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ask-list button { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; border: 0; background: var(--surface); border-radius: 9px; padding: 6px 8px; cursor: pointer; font-weight: 550; }
+.ask-list button:hover { background: var(--accent-soft); }
+.ask-list span { width: 22px; height: 22px; border-radius: 50%; background: #1f2a30; color: #fff; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; flex: none; }
+.ask-form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line-2); }
+.rank-pin { width: 30px; height: 30px; border-radius: 50%; border: 3px solid #fff; background: #1f2a30; color: #fff; font-weight: 800; font-size: 13px; box-shadow: var(--shadow); cursor: pointer; }
+.rank-pin:hover { transform: scale(1.1); }
+@media (max-width: 720px) {
+  .ask { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 60vh; border-radius: 18px 18px 0 0; z-index: 7; }
 }

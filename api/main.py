@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from . import accounts, builder, buyer, geo
 from .deps import CSRF_HEADER
@@ -157,6 +158,20 @@ def pois(bbox: str = Query(..., description="west,south,east,north"),
 @app.get("/api/nearest")
 def nearest(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)) -> Response:
     return _json(geo.nearest(lat, lon))
+
+
+class Ask(BaseModel):
+    question: str = Field(max_length=300)
+    bbox: list[float] | None = None
+    workplace: dict | None = None
+    scope: str = Field("", max_length=120)
+
+
+@app.post("/api/ask")
+def ask(body: Ask) -> dict:
+    bbox = body.bbox if body.bbox and len(body.bbox) == 4 else None
+    work = body.workplace if body.workplace and isinstance(body.workplace.get("lat"), (int, float)) else None
+    return geo.ask(body.question, bbox, work, body.scope)
 
 
 @app.get("/api/search")

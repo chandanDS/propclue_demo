@@ -25,6 +25,10 @@ interface Props {
   budget?: { min?: number; max?: number };
   /** Amenities that count in the buyer's score, in order. Each project marker shows its score. */
   scoreAmenities: Amenity[];
+  /** Areas an answer from Ask PropClue named, numbered on the map. */
+  ranked: { id: string; name: string; lat: number; lon: number }[];
+  /** Hands the parent a way to read the visible area, for Ask PropClue. */
+  onReady?: (getBounds: () => [number, number, number, number] | null) => void;
   selection: Selection | null;
   focus: Focus | null;
   panelOpen: boolean;
@@ -71,7 +75,7 @@ function padding(panelOpen: boolean) {
   return { top: 90, bottom: 40, left: 40, right: panelOpen ? 440 : 40 };
 }
 
-export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, selection, focus, panelOpen, onSelect, onZoom }: Props) {
+export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, ranked, onReady, selection, focus, panelOpen, onSelect, onZoom }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const hovered = useRef<{ source: string; id: string | number } | null>(null);
@@ -83,6 +87,7 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   const [zoom, setZoom] = useState(4);
   const activeLines = useRef<string[]>([]);
   const buildingsRef = useRef(buildings3d);
+  const tilted = useRef(false);
   buildingsRef.current = buildings3d;
   const handlers = useRef({ onSelect, onZoom });
   handlers.current = { onSelect, onZoom };
@@ -221,8 +226,11 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     const map = mapRef.current;
     if (!map || !ready) return;
     setBuildings(map, buildings3d, basemap === "dark");
-    map.easeTo({ pitch: buildings3d ? 55 : 0, duration: 600 });
-    if (buildings3d) map.dragRotate.enable(); else { map.dragRotate.disable(); map.easeTo({ bearing: 0, pitch: 0, duration: 400 }); }
+    if (buildings3d) map.dragRotate.enable(); else map.dragRotate.disable();
+    // Tilt only when the setting changes, so a flight already under way isn't interrupted.
+    if (tilted.current === buildings3d) return;
+    tilted.current = buildings3d;
+    map.easeTo(buildings3d ? { pitch: 55, duration: 600 } : { pitch: 0, bearing: 0, duration: 400 });
   }, [ready, buildings3d, basemap]);
 
   // Layer visibility.
@@ -324,6 +332,38 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       badge.title = `Your fit: ${result.score} out of 100, from distance to ${scoreAmenities.join(", ").replace(/_/g, " ")}`;
     }
   }, [scoreAmenities, projects.data]);
+
+  // Let the page read the visible area.
+  useEffect(() => {
+    onReady?.(() => {
+      const b = mapRef.current?.getBounds();
+      return b ? [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] : null;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Numbered markers for the areas an answer named; fit the map to them.
+  const rankedMarkers = useRef<maplibregl.Marker[]>([]);
+  useEffect(() => {
+    const map = mapRef.current;
+    for (const m of rankedMarkers.current) m.remove();
+    rankedMarkers.current = [];
+    if (!map || !ranked.length) return;
+    ranked.forEach((r, i) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "rank-pin";
+      el.textContent = String(i + 1);
+      el.title = r.name;
+      el.setAttribute("aria-label", `${i + 1}. ${r.name}`);
+      el.addEventListener("click", (e) => { e.stopPropagation(); handlers.current.onSelect({ kind: "locality", id: r.id }); });
+      rankedMarkers.current.push(new maplibregl.Marker({ element: el }).setLngLat([r.lon, r.lat]).addTo(map));
+    });
+    const lons = ranked.map((r) => r.lon), lats = ranked.map((r) => r.lat);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+      { padding: { top: 110, bottom: 60, left: window.innerWidth > 720 ? 420 : 30, right: panelOpen ? 440 : 60 }, maxZoom: 13.5, duration: 900 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ranked]);
 
   // Fade projects outside the buyer's budget.
   useEffect(() => {

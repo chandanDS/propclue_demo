@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type Kind, type LocalityDetail, type PlaceDetail, type ProjectDetail, type SearchHit } from "../api";
@@ -9,6 +9,7 @@ import { useAuth } from "../lib/auth";
 import { useBuyerProfile, type Amenity } from "../lib/profile";
 import { AccountMenu, Bell, Brand } from "../shell/AppShell";
 import { AmenityMenu, POI_AMENITIES } from "../ui/AmenityMenu";
+import { AskPanel, type Ranked } from "../ui/AskPanel";
 import { LayerMenu, Legend } from "../ui/LayerMenu";
 import { SearchBox } from "../ui/SearchBox";
 import { CITIES } from "./Onboarding";
@@ -52,6 +53,9 @@ export default function MapPage() {
   const [amenities, setAmenities] = useState<Amenity[]>(prefs.amenities ?? profile?.priorities ?? ["school", "hospital", "metro"]);
   const [buildings3d, setBuildings3d] = useState<boolean>(prefs.buildings3d);
   const [links, setLinks] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const [ranked, setRanked] = useState<Ranked[]>([]);
+  const boundsRef = useRef<() => [number, number, number, number] | null>(() => null);
   const client = useQueryClient();
 
   useEffect(() => save("pc.map", { basemap, visible, amenities, buildings3d }), [basemap, visible, amenities, buildings3d]);
@@ -104,11 +108,15 @@ export default function MapPage() {
   return (
     <div className={`app ${selection ? "has-panel" : ""}`}>
       <MapView basemap={basemap} visible={visible} amenities={poiAmenities} links={links} buildings3d={buildings3d}
-        budget={profile?.budget} scoreAmenities={amenities} selection={selection} focus={focus} panelOpen={!!selection} onSelect={select} />
+        budget={profile?.budget} scoreAmenities={amenities} ranked={ranked} onReady={(get) => { boundsRef.current = get; }}
+        selection={selection} focus={focus} panelOpen={!!selection} onSelect={select} />
       <header className="topbar">
         <Brand />
         <SearchBox onPick={onPick} />
-        <Link to="/search" className="float-button map-link">Homes</Link>
+        <button type="button" className="float-button map-link ask-button" aria-expanded={askOpen} onClick={() => setAskOpen((o) => !o)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4V5Z" /></svg><span>Ask</span>
+        </button>
+        <Link to="/search" className="float-button">Homes</Link>
         <AmenityMenu value={amenities} priorities={profile?.priorities ?? []} onChange={setAmenities} />
         <LayerMenu basemap={basemap} visible={visible} buildings3d={buildings3d} onBasemap={setBasemap}
           onToggle={(g) => setVisible((v) => ({ ...v, [g]: !v[g] }))} onBuildings={setBuildings3d} />
@@ -116,6 +124,9 @@ export default function MapPage() {
         <AccountMenu />
       </header>
       <Legend visible={visible} amenities={poiAmenities} />
+      <AskPanel open={askOpen} onClose={() => setAskOpen(false)} bbox={() => boundsRef.current()} profile={profile}
+        scope={profile?.city ?? ""} onAnswer={(r, focus) => { setRanked(r); if (focus) select({ kind: "locality", id: focus }); }}
+        onPick={(id) => select({ kind: "locality", id })} />
       {selection && (
         <Panel key={`${selection.kind}:${selection.id}`} selection={selection} onSelect={select} onClose={close}
           amenities={amenities} onLinks={setLinks} workplace={profile?.workplace ?? null} />
