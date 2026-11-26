@@ -14,7 +14,8 @@ from collections import defaultdict
 from functools import wraps
 from typing import Any, Callable
 
-from shapely.geometry import shape
+from shapely.geometry import Point, shape
+from shapely.strtree import STRtree
 from sqlalchemy import text
 
 from pipelines import db
@@ -286,11 +287,25 @@ def project(project_id: str) -> dict | None:
 def metro() -> dict:
     rows = _rows("SELECT entity_id, name, lat, lon, attrs FROM core.entities "
                  "WHERE entity_type = 'metro_station' AND lat IS NOT NULL")
-    return _collection([_feature(r.entity_id, _point(r.lat, r.lon),
-                                 {"name": r.name, "line": (r.attrs or {}).get("line"),
-                                  "status": (r.attrs or {}).get("status"),
-                                  "colour": (r.attrs or {}).get("colour"),
-                                  "lines": ",".join((r.attrs or {}).get("lines") or [])}) for r in rows])
+    # OpenStreetMap routes often list platforms rather than the station, so most stations
+    # don't name their line. Those take the line whose track passes within about 250 m.
+    lines = [(f["id"], f["properties"], shape(f["geometry"])) for f in metro_lines()["features"] if f.get("geometry")]
+    tree = STRtree([g for _, _, g in lines]) if lines else None
+    features = []
+    for r in rows:
+        attrs = r.attrs or {}
+        colour, ids, name = attrs.get("colour"), list(attrs.get("lines") or []), attrs.get("line")
+        if tree is not None and not colour:
+            here = Point(r.lon, r.lat)
+            near = [lines[i] for i in tree.query(here.buffer(0.0025), predicate="intersects")]
+            near.sort(key=lambda item: item[2].distance(here))
+            if near:
+                colour = near[0][1].get("colour")
+                ids = sorted({item[0] for item in near if item[1].get("name") == near[0][1].get("name")})
+                name = near[0][1].get("name")
+        features.append(_feature(r.entity_id, _point(r.lat, r.lon), {
+            "name": r.name, "line": name, "status": attrs.get("status"), "colour": colour, "lines": ",".join(ids)}))
+    return _collection(features)
 
 
 @cached(900)

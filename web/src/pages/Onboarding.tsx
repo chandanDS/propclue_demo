@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, type SearchHit } from "../api";
 import { rupees } from "../format";
-import { AMENITIES, useBuyerProfile, type Amenity, type BuyerProfile } from "../lib/profile";
+import { AMENITIES, markOnboarding, useBuyerProfile, type Amenity, type BuyerProfile } from "../lib/profile";
 import { Brand } from "../shell/AppShell";
 import { Button, Checkbox, Chip } from "../ui/kit";
 
@@ -67,8 +67,18 @@ export default function Onboarding() {
   const finish = async () => {
     setBusy(true);
     try { await save({ ...a, completed_at: new Date().toISOString() }); } catch { /* kept in this browser */ }
+    navigate(destination());
+  };
+  // Back to where the buyer came from (editing), or to the map on their city (first time).
+  const destination = () => {
+    const next = params.get("next");
+    if (next && next.startsWith("/") && !next.startsWith("//")) return next;
     const city = CITIES.find(([name]) => name === a.city);
-    navigate(city ? `/map?city=${encodeURIComponent(city[0])}` : "/map");
+    return city ? `/map?city=${encodeURIComponent(city[0])}` : "/map";
+  };
+  const skipAll = () => {
+    markOnboarding("skipped");
+    navigate(params.get("edit") ? destination() : "/map");
   };
   const next = () => (last ? finish() : setI(i + 1));
 
@@ -76,11 +86,11 @@ export default function Onboarding() {
     <div className="onboard">
       <header className="onboard-head">
         <Brand />
-        <button type="button" className="link-button" onClick={() => navigate("/map")}>Skip and open the map</button>
+        <button type="button" className="link-button" onClick={skipAll}>{params.get("edit") ? "Cancel" : "Skip and open the map"}</button>
       </header>
       <div className="onboard-progress" aria-hidden="true"><i style={{ width: `${((i + 1) / STEPS.length) * 100}%` }} /></div>
       <main className="onboard-main">
-        <p className="onboard-count">Question {i + 1} of {STEPS.length}</p>
+        <p className="onboard-count">{params.get("edit") ? "Your preferences · " : ""}Question {i + 1} of {STEPS.length}</p>
         <h1>{step.title}</h1>
         <p className="onboard-lede">{step.lede}</p>
         <div className="onboard-body">
@@ -151,7 +161,7 @@ export default function Onboarding() {
           {i > 0 ? <Button tone="ghost" onClick={() => setI(i - 1)}>Back</Button> : <span />}
           <div className="head-actions">
             {!last && <Button tone="ghost" onClick={() => setI(i + 1)}>Skip</Button>}
-            <Button tone="primary" size="lg" busy={busy} onClick={next}>{last ? "Show my map" : "Next"}</Button>
+            <Button tone="primary" size="lg" busy={busy} onClick={next}>{last ? (params.get("edit") ? "Save my answers" : "Show my map") : "Next"}</Button>
           </div>
         </div>
       </main>

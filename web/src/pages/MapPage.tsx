@@ -5,7 +5,6 @@ import { api, type Kind, type LocalityDetail, type PlaceDetail, type ProjectDeta
 import { MapView, type Focus, type Selection } from "../map/MapView";
 import type { Basemap, LayerGroup } from "../map/layers";
 import { Panel } from "../panels/Panel";
-import { useAuth } from "../lib/auth";
 import { useBuyerProfile, type Amenity } from "../lib/profile";
 import { AccountMenu, Bell, Brand } from "../shell/AppShell";
 import { AmenityMenu, POI_AMENITIES } from "../ui/AmenityMenu";
@@ -42,13 +41,12 @@ function save(key: string, value: unknown) {
 export default function MapPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const { profile, answered } = useBuyerProfile();
+  const { profile, shouldAsk } = useBuyerProfile();
   const selection = useMemo(() => readSelection(params.get("at")), [params]);
   const [focus, setFocus] = useState<Focus | null>(null);
   const prefs = load("pc.map", { basemap: "light" as Basemap,
     visible: { boundaries: true, localities: true, projects: true, metro: true, pois: true } as Record<LayerGroup, boolean>,
-    amenities: null as Amenity[] | null, buildings3d: false });
+    amenities: null as Amenity[] | null, buildings3d: false, seenPriorities: "" });
   const [basemap, setBasemap] = useState<Basemap>(prefs.basemap);
   const [visible, setVisible] = useState(prefs.visible);
   const [amenities, setAmenities] = useState<Amenity[]>(prefs.amenities ?? profile?.priorities ?? ["school", "hospital", "metro"]);
@@ -56,26 +54,35 @@ export default function MapPage() {
   const [links, setLinks] = useState<GeoJSON.FeatureCollection | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [ranked, setRanked] = useState<Ranked[]>([]);
-  const [hover, setHover] = useState<{ id: string; x: number; y: number; score: number | null } | null>(null);
+  const [hover, setHoverNow] = useState<{ id: string; x: number; y: number; score: number | null } | null>(null);
+  // Leaving a marker waits a moment, so the pointer can travel onto its card.
+  const hoverTimer = useRef(0);
+  const setHover = useCallback((next: typeof hover) => {
+    window.clearTimeout(hoverTimer.current);
+    if (next) setHoverNow(next);
+    else hoverTimer.current = window.setTimeout(() => setHoverNow(null), 350);
+  }, []);
   const boundsRef = useRef<() => [number, number, number, number] | null>(() => null);
   const client = useQueryClient();
 
-  useEffect(() => save("pc.map", { basemap, visible, amenities, buildings3d }), [basemap, visible, amenities, buildings3d]);
-  // When the profile arrives after the page (signed-in buyers), start from its priorities once.
+  const priorities = profile?.priorities?.join() ?? "";
+  const [seenPriorities, setSeenPriorities] = useState(prefs.seenPriorities);
+  useEffect(() => save("pc.map", { basemap, visible, amenities, buildings3d, seenPriorities }),
+    [basemap, visible, amenities, buildings3d, seenPriorities]);
+  // New or edited priorities from the questions replace the amenities on the map, once.
   useEffect(() => {
-    if (!prefs.amenities && profile?.priorities?.length) setAmenities(profile.priorities);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.priorities?.join()]);
-
-  // A first-time buyer goes through the questions before the map.
-  useEffect(() => {
-    if (!answered && !params.get("at") && !params.get("city") && (!user || user.role === "buyer")
-        && !sessionStorage.getItem("pc.skipped")) {
-      sessionStorage.setItem("pc.skipped", "1");
-      navigate("/start", { replace: true });
+    if (priorities && priorities !== seenPriorities && profile?.priorities) {
+      setAmenities(profile.priorities);
+      setSeenPriorities(priorities);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [priorities]);
+
+  // A first-time buyer goes through the questions before the map, once.
+  useEffect(() => {
+    if (shouldAsk && !params.get("at")) navigate(`/start?next=${encodeURIComponent("/map" + window.location.search)}`, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shouldAsk]);
 
   const flyTo = useCallback(async (sel: Selection) => {
     const queryFn = (): Promise<PlaceDetail | LocalityDetail | ProjectDetail> =>
@@ -126,7 +133,8 @@ export default function MapPage() {
         <AccountMenu />
       </header>
       <Legend visible={visible} amenities={poiAmenities} />
-      {hover && <HoverCard pipelineId={hover.id} x={hover.x} y={hover.y} score={hover.score} />}
+      {hover && <HoverCard pipelineId={hover.id} x={hover.x} y={hover.y} score={hover.score}
+        onEnter={() => window.clearTimeout(hoverTimer.current)} onLeave={() => setHover(null)} />}
       <AskPanel open={askOpen} onClose={() => setAskOpen(false)} bbox={() => boundsRef.current()} profile={profile}
         scope={profile?.city ?? ""} onAnswer={(r, focus) => { setRanked(r); if (focus) select({ kind: "locality", id: focus }); }}
         onPick={(id) => select({ kind: "locality", id })} />

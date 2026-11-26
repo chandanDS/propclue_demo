@@ -90,22 +90,33 @@ export function ProjectHero({ pipelineId, score }: Props) {
   );
 }
 
-/** A small card shown while the pointer rests on a project marker. */
-export function HoverCard({ pipelineId, x, y, score }: { pipelineId: string; x: number; y: number; score: number | null }) {
+/** A small card shown while the pointer rests on a project marker. It stays while the pointer
+ * moves onto it, and opens the project's full page in a new tab. */
+export function HoverCard({ pipelineId, x, y, score, onEnter, onLeave }: {
+  pipelineId: string; x: number; y: number; score: number | null; onEnter: () => void; onLeave: () => void;
+}) {
   const q = useListing(pipelineId);
-  if (!q.data) return null;
+  const style = { left: Math.min(Math.max(x, 140), window.innerWidth - 140), top: y };
+  const cls = `hover-card ${y < 290 ? "below" : ""}`;
+  if (!q.data) {
+    // Drawn at once, so the pointer has somewhere to go while the details load.
+    return <div className={cls} style={style} onMouseEnter={onEnter} onMouseLeave={onLeave} aria-busy="true"><div className="hover-skel" /></div>;
+  }
   const l = q.data;
   const photo = l.photos?.[0];
   const tone = score == null ? "" : score >= 70 ? "good" : score >= 45 ? "mid" : "low";
   return (
-    <div className={`hover-card ${y < 290 ? "below" : ""}`} style={{ left: Math.min(Math.max(x, 140), window.innerWidth - 140), top: y }} role="status">
+    <a className={cls} style={style}
+      href={`/projects/${l.id}`} target="_blank" rel="noopener" onMouseEnter={onEnter} onMouseLeave={onLeave}
+      aria-label={`Open ${l.name} in a new tab`}>
       {photo && <img src={photo.thumb} alt="" />}
       <div>
         <b>{l.name}</b>
         <span>{priceRange(l.price_min, l.price_max) ?? "Price on request"}{l.configurations?.length ? ` · ${l.configurations.join(", ")}` : ""}</span>
         <span className="muted">{l.builder} · {l.locality}</span>
         {score != null && <span className={`pill-score ${tone}`}>{score}% fit</span>}
+        <span className="hover-open">Open full details in a new tab ↗</span>
       </div>
-    </div>
+    </a>
   );
 }

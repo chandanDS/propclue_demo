@@ -47,6 +47,7 @@ export function AmenityMenu({ value, priorities, onChange }: Props) {
             );
           })}
           <div className="menu-actions">
+            <a className="link-button" href={`/start?edit=1&next=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Edit your preferences</a>
             {priorities.length > 0 && !same && <button type="button" className="link-button" onClick={() => onChange(priorities)}>Use my priorities</button>}
             {value.length > 0 && <button type="button" className="link-button" onClick={() => onChange([])}>Clear</button>}
           </div>

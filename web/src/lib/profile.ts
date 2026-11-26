@@ -32,6 +32,15 @@ export const AMENITIES: { key: Amenity; label: string; hint: string }[] = [
 ];
 
 const KEY = "pc.profile";
+const SEEN = "pc.onboarding";  // "answered" or "skipped": the questions never come back by themselves
+
+export function markOnboarding(state: "answered" | "skipped") {
+  try { localStorage.setItem(SEEN, state); } catch { /* private mode: lasts this visit */ }
+}
+
+function seenOnboarding(): boolean {
+  try { return Boolean(localStorage.getItem(SEEN)); } catch { return false; }
+}
 
 function readLocal(): BuyerProfile | null {
   try {
@@ -61,13 +70,18 @@ export function useBuyerProfile() {
   }, [user, local, setUser]);
 
   const profile = user?.profile ?? local;
+  const { loading } = useAuth();
   const save = useCallback(async (next: BuyerProfile) => {
     writeLocal(next);
+    if (next.completed_at) markOnboarding("answered");
     setLocal(next);
     if (user) {
       const r = await http.put<{ user: typeof user }>("/api/me/profile", { answers: next });
       setUser(r.user);
     }
   }, [user, setUser]);
-  return { profile, save, answered: Boolean(profile?.completed_at) };
+  const answered = Boolean(profile?.completed_at);
+  // Ask the questions only when we know this person has neither answered nor skipped them.
+  const shouldAsk = !loading && !answered && !seenOnboarding() && (!user || user.role === "buyer");
+  return { profile, save, answered, shouldAsk };
 }

@@ -542,7 +542,7 @@ button { font: inherit; color: inherit; }
 /* ---------- project photos on the map ---------- */
 .phero { margin: 12px -18px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .panel-body > * { min-width: 0; }
-.hover-card.below { transform: translate(-50%, 40px); }
+.hover-card.below { transform: translate(-50%, 36px); }
 .phero-gallery { position: relative; background: #0f1a1e; }
 .phero-gallery > img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
 .phero-note, .phero-status, .phero-count { position: absolute; font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 999px; background: rgba(15, 26, 30, .72); color: #fff; }
@@ -572,7 +572,8 @@ button { font: inherit; color: inherit; }
 .icon-btn.is-on svg { fill: #e5484d; stroke: #e5484d; }
 .hero-skel { margin: 12px -18px 0; aspect-ratio: 16 / 10; background: linear-gradient(90deg, var(--surface-2), var(--line-2), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
 .hover-card {
-  position: fixed; z-index: 8; transform: translate(-50%, calc(-100% - 14px)); width: 260px; pointer-events: none;
+  position: fixed; z-index: 8; transform: translate(-50%, calc(-100% - 10px)); width: 260px; display: block;
+  color: var(--ink); text-decoration: none; cursor: pointer;
   background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; animation: fade .12s ease;
 }
 .hover-card img { display: block; width: 100%; height: 130px; object-fit: cover; }
@@ -581,3 +582,9 @@ button { font: inherit; color: inherit; }
 .hover-card span { font-size: 12.5px; }
 .hover-card .muted { color: var(--ink-3); }
 .hover-card .pill-score { justify-self: start; margin: 4px 0 0; }
+.hover-skel { height: 190px; background: linear-gradient(90deg, var(--surface-2), var(--line-2), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+.hover-card:hover { box-shadow: 0 10px 32px rgba(15, 33, 41, .22); }
+.hover-card .hover-open { margin-top: 6px; color: var(--accent-ink); font-weight: 650; font-size: 12.5px; }
+/* An invisible bridge across the gap between marker and card, so the pointer doesn't drop it. */
+.hover-card::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: -14px; height: 14px; }
+.hover-card.below::after { bottom: auto; top: -40px; height: 40px; }
