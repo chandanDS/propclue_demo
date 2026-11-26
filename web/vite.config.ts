@@ -10,7 +10,7 @@ export default defineConfig({
     proxy: { "/api": { target: process.env.PROPCLUE_API ?? "http://127.0.0.1:8700", changeOrigin: false } },
   },
   build: {
-    sourcemap: true,
+    sourcemap: false,  // no source maps on the public site
     chunkSizeWarningLimit: 1200,
     rollupOptions: { output: { manualChunks: { maplibre: ["maplibre-gl"], react: ["react", "react-dom", "react-router", "@tanstack/react-query"] } } },
   },
