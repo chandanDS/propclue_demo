@@ -31,6 +31,7 @@ METHOD = "routed"
 METHOD_NOTE = ("Fastest route on OpenStreetMap roads at typical daytime speeds for each road type. "
                "Live traffic isn't included.")
 GRAPH_FILE = "road-graph.npz"
+MIN_COMPONENT = 1000   # nodes; smaller strongly connected pieces aren't snapped to
 
 
 def _metres(lat1, lon1, lat2, lon2):
@@ -107,7 +108,13 @@ class Graph:
         n = len(self.lat)
         self.time = csr_matrix((data["seconds"].astype(np.float64), (data["u"], data["v"])), shape=(n, n))
         self._u, self._v, self._m = data["u"], data["v"], data["metres"]
-        self.order = np.argsort(self.lat)
+        # Snap only to the main road network of each city: small strongly connected pieces are
+        # dead ends of one-way streets, gated lanes or roads cut at the edge of the extract.
+        from scipy.sparse.csgraph import connected_components
+        _count, labels = connected_components(self.time, directed=True, connection="strong")
+        sizes = np.bincount(labels)
+        routable = np.flatnonzero(sizes[labels] >= min(MIN_COMPONENT, int(sizes.max())))
+        self.order = routable[np.argsort(self.lat[routable])]
         self.lat_sorted = self.lat[self.order]
         self.south, self.north = float(self.lat.min()), float(self.lat.max())
         self.west, self.east = float(self.lon.min()), float(self.lon.max())
