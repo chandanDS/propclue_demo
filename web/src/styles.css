@@ -33,7 +33,7 @@ button { font: inherit; color: inherit; }
 .app { position: fixed; inset: 0; overflow: hidden; }
 
 /* ---------- map ---------- */
-.map, .map-canvas { position: absolute; inset: 0; }
+.map, .map .map-canvas { position: absolute; inset: 0; }  /* beats maplibregl-map's position: relative, which loads later */
 .maplibregl-ctrl-group { border-radius: 10px !important; box-shadow: var(--shadow-sm) !important; }
 .maplibregl-ctrl-bottom-right { bottom: 8px; right: 8px; transition: right .2s ease; }
 .has-panel .maplibregl-ctrl-bottom-right { right: calc(var(--panel-w) + 24px); }
@@ -61,6 +61,11 @@ button { font: inherit; color: inherit; }
 }
 .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .pill-name { overflow: hidden; text-overflow: ellipsis; }
+.pill-score { margin-left: 2px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 750; color: #fff; }
+.pill-score.good { background: #16a06a; }
+.pill-score.mid { background: #d99a00; }
+.pill-score.low { background: #e5484d; }
+.pill.is-selected .pill-score { box-shadow: 0 0 0 1.5px #fff; }
 .pill:hover { transform: translateY(-2px); box-shadow: var(--shadow); z-index: 2; }
 .pill.is-selected { background: var(--accent); color: #fff; border-color: var(--accent); z-index: 3; }
 .pill.is-selected .pill-dot { background: #fff; }
@@ -456,4 +461,49 @@ button { font: inherit; color: inherit; }
 @media (max-width: 720px) {
   .landing-nav { display: none; }
   .hero { padding-top: 36px; }
+}
+
+/* ---------- amenities menu and fit card ---------- */
+.amenity-menu { width: 320px; }
+.menu-note { margin: 0; font-size: 12px; color: var(--ink-3); }
+.amenity-row { display: flex; gap: 10px; align-items: center; text-align: left; padding: 7px 6px; border: 0; background: none; border-radius: 9px; cursor: pointer; }
+.amenity-row:hover { background: var(--surface-2); }
+.amenity-row span:last-child { display: grid; }
+.amenity-row b { font-size: 13.5px; font-weight: 600; }
+.amenity-row small { font-size: 11.5px; color: var(--ink-3); }
+.amenity-rank { width: 24px; height: 24px; flex: none; border-radius: 50%; border: 2px solid var(--c); display: grid; place-items: center; font-size: 11.5px; font-weight: 700; color: #fff; }
+.amenity-row.is-on .amenity-rank { background: var(--c); }
+.menu-actions { display: flex; justify-content: flex-end; gap: 4px; }
+.legend-amenities { display: flex; flex-wrap: wrap; gap: 4px 10px; padding-top: 4px; border-top: 1px solid var(--line-2); margin-top: 2px; }
+.legend-amenities span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-amenities i { width: 9px; height: 9px; border-radius: 50%; }
+.legend-amenities small { width: 100%; color: var(--ink-3); }
+.fit { margin-top: 12px; padding: 14px; border-radius: 14px; background: linear-gradient(180deg, #f2faf8, #ffffff); border: 1px solid #d5ece7; display: grid; gap: 10px; }
+.fit h3 { margin: 0; }
+.fit-head { display: flex; gap: 12px; align-items: center; }
+.fit-head b { font-size: 15px; }
+.fit-head .fine { margin: 2px 0 0; }
+.fit-score { width: 64px; height: 64px; border-radius: 50%; display: grid; place-content: center; text-align: center; flex: none; border: 4px solid; }
+.fit-score b { font-size: 22px; line-height: 1; }
+.fit-score small { font-size: 10px; color: var(--ink-3); }
+.fit-good { border-color: #22a06b; color: #0e6b45; }
+.fit-mid { border-color: #e0a100; color: #8a5a00; }
+.fit-low { border-color: #e5484d; color: #b42318; }
+.fit-na { border-color: var(--line); color: var(--ink-3); }
+.fit-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fit-parts li { display: grid; grid-template-columns: 10px minmax(0, 1fr) 64px 30px; gap: 8px; align-items: center; font-size: 13px; }
+.fit-dot { width: 10px; height: 10px; border-radius: 50%; }
+.fit-label { display: grid; min-width: 0; }
+.fit-label small { color: var(--ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fit-bar { height: 6px; background: var(--line-2); border-radius: 3px; overflow: hidden; }
+.fit-bar i { display: block; height: 100%; border-radius: 3px; }
+.fit-points { text-align: right; font-weight: 650; }
+.within { margin: 0; font-size: 12.5px; color: var(--ink-2); }
+.skeleton.small { margin: 0; height: 80px; }
+.btn.full { width: 100%; margin-top: 12px; }
+.pill.is-out { opacity: .45; }
+.pill.is-out:hover { opacity: 1; }
+@media (max-width: 720px) {
+  .topbar .map-link { display: none; }
+  .topbar .layers .float-button span { display: none; }
 }

@@ -111,6 +111,15 @@ TARGET: dict[str, dict] = {
             ("location", "Location", "point", True),
         ],
     },
+    "metro_line": {
+        "label": "Metro line",
+        "fields": [
+            ("name", "Name", "text", True),
+            ("colour", "Line colour", "text", False),
+            ("status", "Open or planned", "text", True),
+            ("geometry", "Track", "geometry", True),
+        ],
+    },
     "road": {
         "label": "Major road",
         "fields": [

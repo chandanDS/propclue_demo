@@ -65,24 +65,24 @@ def _nearby(conn, lat: float, lon: float, types: tuple[str, ...]):
          "w": lon - RADIUS_DEG, "e": lon + RADIUS_DEG}).all()
 
 
-def compute(conn, project_id: str) -> dict:
-    project = conn.execute(text("SELECT name, lat, lon FROM core.entities WHERE entity_type = 'project' "
-                                "AND entity_id = :p"), {"p": project_id}).first()
-    if project is None or project.lat is None:
-        raise ValueError(f"{project_id} has no location, so nothing nearby can be worked out")
+def nearest_to(conn, lat: float, lon: float, within_km: float = 1.0) -> tuple[dict, dict]:
+    """Nearest place of each kind to a point, and how many of each lie within `within_km`."""
     nearest: dict[str, dict] = {}
-    for row in _nearby(conn, project.lat, project.lon, ("poi", "metro_station")):
+    counts: dict[str, int] = {}
+    for row in _nearby(conn, lat, lon, ("poi", "metro_station")):
         kind = "metro" if row.entity_type == "metro_station" else (row.attrs or {}).get("category")
         if kind is None or (kind == "metro" and (row.attrs or {}).get("status") == "planned"):
             continue  # the nearest metro means one you can ride today
-        km = _km(project.lat, project.lon, row.lat, row.lon)
+        km = _km(lat, lon, row.lat, row.lon)
+        if km <= within_km:
+            counts[kind] = counts.get(kind, 0) + 1
         if kind not in nearest or km < nearest[kind]["km"]:
             nearest[kind] = {"name": row.name or "Unnamed", "km": round(km, 2), "minutes": _minutes(km),
-                             "osm_id": row.entity_id}
+                             "osm_id": row.entity_id, "lat": row.lat, "lon": row.lon}
     # Distance to a road line, in km, on a local flat projection.
-    scale = math.cos(math.radians(project.lat))
-    here = Point(project.lon * scale * 111.32, project.lat * 110.57)
-    for row in _nearby(conn, project.lat, project.lon, ("road",)):
+    scale = math.cos(math.radians(lat))
+    here = Point(lon * scale * 111.32, lat * 110.57)
+    for row in _nearby(conn, lat, lon, ("road",)):
         coords = (row.geometry or {}).get("coordinates") or []
         if len(coords) < 2:
             continue
@@ -91,6 +91,18 @@ def compute(conn, project_id: str) -> dict:
             nearest["major_road"] = {"name": row.name or (row.attrs or {}).get("class", "Major road"),
                                      "km": round(km, 2), "road_class": (row.attrs or {}).get("class"),
                                      "osm_id": row.entity_id}
+    return nearest, counts
+
+
+def compute(conn, project_id: str) -> dict:
+    project = conn.execute(text("SELECT name, lat, lon FROM core.entities WHERE entity_type = 'project' "
+                                "AND entity_id = :p"), {"p": project_id}).first()
+    if project is None or project.lat is None:
+        raise ValueError(f"{project_id} has no location, so nothing nearby can be worked out")
+    nearest, _counts = nearest_to(conn, project.lat, project.lon)
+    for item in nearest.values():
+        item.pop("lat", None)
+        item.pop("lon", None)
     return {"project_id": project_id, "project": project.name, "lat": project.lat, "lon": project.lon,
             "nearest": nearest, "method": METHOD_NOTE}
 

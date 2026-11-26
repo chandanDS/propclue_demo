@@ -16,6 +16,8 @@ export const STATE_MAX = 5;
 export const LOCALITY_MIN = 9;
 // Where official wards exist (Bengaluru), corporations take over at LOCALITY_MIN and wards here.
 export const WARD_MIN = 10.3;
+// Street level: chosen amenities and 3D buildings appear from here.
+export const POI_MIN = 12.5;
 
 export const COLOURS = {
   accent: "#0d9488",
@@ -48,6 +50,8 @@ export interface OverlayData {
   localities?: GeoJSON.FeatureCollection;
   areas?: GeoJSON.FeatureCollection;
   metro?: GeoJSON.FeatureCollection;
+  metroLines?: GeoJSON.FeatureCollection;
+  links?: GeoJSON.FeatureCollection;
   pois?: GeoJSON.FeatureCollection;
 }
 
@@ -64,7 +68,7 @@ export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): vo
   const halo = dark ? "#0f172a" : "#ffffff";
 
   for (const [id, fc] of Object.entries({ states: data.states, districts: data.districts, corporations: data.corporations, wards: data.wards, localities: data.localities, areas: data.areas,
-    metro: data.metro, pois: data.pois })) {
+    metro: data.metro, metroLines: data.metroLines, links: data.links, pois: data.pois })) {
     if (!map.getSource(id)) map.addSource(id, { type: "geojson", data: fc ?? EMPTY, promoteId: "id" });
   }
 
@@ -154,20 +158,49 @@ export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): vo
     "text-font": ["Noto Sans Bold"], "text-max-width": 9, "text-optional": true,
   }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.4, "text-opacity": 0.85 } });
 
-  // Metro stations.
+  // Metro lines in their own colours. Faint until a station or line is picked, like Google Maps.
+  const lineColour = ["coalesce", ["get", "colour"], COLOURS.metro] as unknown as ExpressionSpecification;
+  map.addLayer({ id: "metro-lines", type: "line", source: "metroLines", minzoom: 8,
+    filter: ["!=", ["get", "status"], "planned"], layout: { "line-cap": "round", "line-join": "round" }, paint: {
+      "line-color": lineColour,
+      "line-width": ["interpolate", ["linear"], ["zoom"], 8, ["case", state("active"), 3, 1.2], 14, ["case", state("active"), 6, 2.6]],
+      "line-opacity": ["case", state("active"), 1, state("hover"), 0.85, ["boolean", ["feature-state", "dim"], false], 0.12, 0.32],
+    } });
+  map.addLayer({ id: "metro-lines-planned", type: "line", source: "metroLines", minzoom: 9,
+    filter: ["==", ["get", "status"], "planned"], layout: { "line-cap": "round" }, paint: {
+      "line-color": lineColour, "line-dasharray": [1.5, 1.5],
+      "line-width": ["interpolate", ["linear"], ["zoom"], 9, ["case", state("active"), 2.6, 1], 14, ["case", state("active"), 4.5, 2]],
+      "line-opacity": ["case", state("active"), 0.95, 0.25],
+    } });
+
+  // Nearest places from the selected home: dashed lines and labelled dots.
+  map.addLayer({ id: "links-line", type: "line", source: "links", filter: ["==", ["geometry-type"], "LineString"],
+    layout: { "line-cap": "round" }, paint: {
+      "line-color": ["coalesce", ["get", "colour"], COLOURS.accentDark], "line-width": 2, "line-dasharray": [2, 2], "line-opacity": 0.85,
+    } });
+  map.addLayer({ id: "links-dot", type: "circle", source: "links", filter: ["==", ["geometry-type"], "Point"], paint: {
+    "circle-color": ["coalesce", ["get", "colour"], COLOURS.accentDark], "circle-radius": 7,
+    "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.5,
+  } });
+  map.addLayer({ id: "links-label", type: "symbol", source: "links", filter: ["==", ["geometry-type"], "Point"], layout: {
+    "text-field": ["get", "label"], "text-size": 11.5, "text-offset": [0, 1.2], "text-anchor": "top",
+    "text-font": ["Noto Sans Bold"], "text-max-width": 12, "text-allow-overlap": false,
+  }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.6 } });
+
+  // Metro stations, in their line's colour when known.
   map.addLayer({ id: "metro-circle", type: "circle", source: "metro", minzoom: 10, paint: {
-    "circle-color": ["case", ["==", ["get", "status"], "open"], COLOURS.metro, "#ffffff"],
-    "circle-stroke-color": ["case", ["==", ["get", "status"], "open"], "#ffffff", COLOURS.metroPlanned],
+    "circle-color": ["case", ["==", ["get", "status"], "open"], lineColour, "#ffffff"],
+    "circle-stroke-color": ["case", ["==", ["get", "status"], "open"], "#ffffff", lineColour],
     "circle-stroke-width": ["case", state("hover"), 3, 1.6],
     "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 3, 14, 6.5],
   } });
   map.addLayer({ id: "metro-label", type: "symbol", source: "metro", minzoom: 12.5, layout: {
     "text-field": ["get", "name"], "text-size": 11, "text-offset": [0, 1.1], "text-anchor": "top",
     "text-font": ["Noto Sans Regular"], "text-optional": true,
-  }, paint: { "text-color": COLOURS.metro, "text-halo-color": halo, "text-halo-width": 1.4 } });
+  }, paint: { "text-color": lineColour, "text-halo-color": halo, "text-halo-width": 1.6 } });
 
   // Places nearby, loaded for the visible area when the layer is on.
-  map.addLayer({ id: "pois-circle", type: "circle", source: "pois", minzoom: 12, paint: {
+  map.addLayer({ id: "pois-circle", type: "circle", source: "pois", minzoom: POI_MIN, paint: {
     "circle-color": ["match", ["get", "category"],
       ...Object.entries(COLOURS.poi).flat(), "#64748b"] as unknown as ExpressionSpecification,
     "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 2.5, 16, 5.5],
@@ -190,12 +223,30 @@ export const LAYER_GROUPS = {
   boundaries: ["states-fill", "states-line", "districts-fill", "districts-line", "corporations-fill", "corporations-line",
     "wards-fill", "wards-line", "wards-label"],
   localities: ["areas-fill", "areas-line", "localities-circle", "localities-label"],
-  metro: ["metro-circle", "metro-label"],
+  metro: ["metro-lines", "metro-lines-planned", "metro-circle", "metro-label"],
   pois: ["pois-circle", "pois-label"],
   projects: [] as string[],
 } as const;
 export type LayerGroup = keyof typeof LAYER_GROUPS;
 
 /** Layers you can point at, in the order the top one wins. */
-export const POINTABLE = ["metro-circle", "pois-circle", "localities-circle", "wards-fill", "corporations-fill", "areas-fill",
+export const POINTABLE = ["metro-circle", "pois-circle", "metro-lines", "localities-circle", "wards-fill", "corporations-fill", "areas-fill",
   "districts-fill", "states-fill"];
+
+
+/** 3D buildings from the basemap's own building footprints. Works on every basemap. */
+export function setBuildings(map: MapLibre, on: boolean, dark: boolean): void {
+  const id = "pc-buildings-3d";
+  if (!on) {
+    if (map.getLayer(id)) map.removeLayer(id);
+    return;
+  }
+  if (map.getLayer(id) || !map.getSource("openmaptiles")) return;
+  const before = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
+  map.addLayer({ id, type: "fill-extrusion", source: "openmaptiles", "source-layer": "building", minzoom: 14, paint: {
+    "fill-extrusion-color": dark ? "#2c3a40" : "#e2e7e9",
+    "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, ["coalesce", ["get", "render_height"], 8]],
+    "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+    "fill-extrusion-opacity": 0.85,
+  } }, before);
+}

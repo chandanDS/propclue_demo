@@ -167,7 +167,9 @@ def place(place_id: str) -> dict | None:
         for r in _rows("SELECT entity_type, entity_id, name FROM core.entities WHERE entity_type IN ('locality', 'project') "
                        "AND place_id = ANY(:ids) ORDER BY name", ids=ids):
             inside["localities" if r.entity_type == "locality" else "projects"].append({"id": r.entity_id, "name": r.name})
+    centre = _place_index().get(place_id, {})
     return {"id": place_id, "name": row.name, "level": attrs.get("level"), "bbox": bbox, **inside,
+            "lat": centre.get("lat"), "lon": centre.get("lon"),
             "attrs": {k: attrs.get(k) for k in ("ward_number", "corporation", "zone", "assembly") if attrs.get(k)},
             "chain": place_chain(place_id), "children": sorted(children, key=lambda c: c["name"]),
             "counts": counts, "median_locality_price_psf": price,
@@ -242,8 +244,9 @@ def _card_value(card: dict, key: str):
 
 @cached(300)
 def projects() -> dict:
-    rows = _rows("SELECT e.entity_id, e.name, e.lat, e.lon, e.place_id, c.card FROM core.entities e "
+    rows = _rows("SELECT e.entity_id, e.name, e.lat, e.lon, e.place_id, c.card, x.context FROM core.entities e "
                  "LEFT JOIN mart.project_card c ON c.project_id = e.entity_id "
+                 "LEFT JOIN mart.project_context x ON x.project_id = e.entity_id "
                  "WHERE e.entity_type = 'project' AND e.lat IS NOT NULL")
     features = []
     for r in rows:
@@ -253,6 +256,9 @@ def projects() -> dict:
             "builder": _card_value(card, "builder"), "status": _card_value(card, "status"),
             "locality": _card_value(card, "locality"), "city": _card_value(card, "city"),
             "price_min": _number(card.get("price_min")), "price_max": _number(card.get("price_max")),
+            # Nearest of each amenity (km only), so the map can score every project for the buyer.
+            "nearest": {k: {"km": v.get("km"), "name": v.get("name")} for k, v in (r.context or {}).items()
+                        if isinstance(v, dict) and v.get("km") is not None},
         }))
     return _collection(features)
 
@@ -282,7 +288,18 @@ def metro() -> dict:
                  "WHERE entity_type = 'metro_station' AND lat IS NOT NULL")
     return _collection([_feature(r.entity_id, _point(r.lat, r.lon),
                                  {"name": r.name, "line": (r.attrs or {}).get("line"),
-                                  "status": (r.attrs or {}).get("status")}) for r in rows])
+                                  "status": (r.attrs or {}).get("status"),
+                                  "colour": (r.attrs or {}).get("colour"),
+                                  "lines": ",".join((r.attrs or {}).get("lines") or [])}) for r in rows])
+
+
+@cached(900)
+def metro_lines() -> dict:
+    rows = _rows("SELECT entity_id, name, geometry, attrs FROM core.entities "
+                 "WHERE entity_type = 'metro_line' AND geometry IS NOT NULL")
+    return _collection([_feature(r.entity_id, r.geometry, {
+        "name": r.name, "colour": (r.attrs or {}).get("colour"), "status": (r.attrs or {}).get("status"),
+        "ref": (r.attrs or {}).get("ref"), "network": (r.attrs or {}).get("network")}) for r in rows])
 
 
 POI_CATEGORIES = ("school", "hospital", "mall", "office", "dining")
@@ -360,7 +377,7 @@ def methods() -> dict[str, str]:
 
 
 def clear_caches() -> None:
-    for fn in (places, _place_index, place, localities, locality_areas, _area_ids, projects, metro, _search_index):
+    for fn in (places, _place_index, place, localities, locality_areas, _area_ids, projects, metro, metro_lines, _search_index, coverage):
         fn.clear()  # type: ignore[attr-defined]
 
 
@@ -376,3 +393,23 @@ def coverage() -> dict:
             "wards": counts.get("place_ward", 0), "localities": counts.get("locality", 0),
             "projects": counts.get("project", 0), "places_nearby": counts.get("poi", 0),
             "metro_stations": counts.get("metro_station", 0)}
+
+
+def nearest(lat: float, lon: float) -> dict:
+    """Nearest school, hospital, metro, mall, office, dining and main road to a point, with
+    counts within 1 km. Straight-line distance, estimated minutes (pipelines.ondemand)."""
+    from pipelines import ondemand
+    key = (round(lat, 4), round(lon, 4))
+    hit = _NEAREST.get(key)
+    if hit:
+        return hit
+    with db.engine().connect() as conn:
+        places, counts = ondemand.nearest_to(conn, key[0], key[1])
+    result = {"lat": key[0], "lon": key[1], "nearest": places, "within_1km": counts, "method": ondemand.METHOD_NOTE}
+    if len(_NEAREST) > 5000:
+        _NEAREST.clear()
+    _NEAREST[key] = result
+    return result
+
+
+_NEAREST: dict[tuple, dict] = {}

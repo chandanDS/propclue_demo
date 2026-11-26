@@ -137,6 +137,11 @@ def metro() -> Response:
     return _json(geo.metro(), 3600)
 
 
+@app.get("/api/metro-lines")
+def metro_lines() -> Response:
+    return _json(geo.metro_lines())
+
+
 @app.get("/api/pois")
 def pois(bbox: str = Query(..., description="west,south,east,north"),
          categories: str = Query("", description="Comma separated: school, hospital, mall, office, dining")) -> Response:
@@ -147,6 +152,11 @@ def pois(bbox: str = Query(..., description="west,south,east,north"),
     if east - west > 1.0 or north - south > 1.0:
         raise HTTPException(400, "Zoom in further to see places nearby. The area is too large.")
     return _json(geo.pois(west, south, east, north, [c for c in categories.split(",") if c]), 600)
+
+
+@app.get("/api/nearest")
+def nearest(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)) -> Response:
+    return _json(geo.nearest(lat, lon))
 
 
 @app.get("/api/search")

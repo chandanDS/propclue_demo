@@ -2,12 +2,19 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type Crumb, type Field, type LocalityDetail, type PlaceDetail, type ProjectDetail } from "../api";
 import { count, fieldText, km, LEVEL_NAME, rupees } from "../format";
 import type { Selection } from "../map/MapView";
+import type { Amenity } from "../lib/profile";
+import { Fit } from "./Fit";
 
 interface Props {
   selection: Selection;
   onSelect: (selection: Selection, fly?: boolean) => void;
   onClose: () => void;
+  amenities: Amenity[];
+  onLinks: (fc: GeoJSON.FeatureCollection | null) => void;
+  workplace?: { name: string; lat: number; lon: number } | null;
 }
+
+type FitProps = Pick<Props, "amenities" | "onLinks" | "workplace">;
 
 const METHOD_LABEL: Record<string, string> = {
   measured: "Measured", derived: "Derived", estimated: "Estimated", builder: "From builder",
@@ -86,7 +93,7 @@ function Stat({ label, value, note }: { label: string; value: string | null; not
   );
 }
 
-function PlaceBody({ data, onSelect }: { data: PlaceDetail } & Pick<Props, "onSelect">) {
+function PlaceBody({ data, onSelect, fit }: { data: PlaceDetail; fit: FitProps } & Pick<Props, "onSelect">) {
   const c = data.counts;
   const price = data.median_locality_price_psf;
   const childLevel = { country: "states", state: "districts", district: "areas", corporation: "wards" }[data.level as string] ?? null;
@@ -124,6 +131,7 @@ function PlaceBody({ data, onSelect }: { data: PlaceDetail } & Pick<Props, "onSe
         <h3>{LEVEL_NAME[data.level]} facts</h3>
         <FieldRows fields={data.fields} skip={["name", "level", "parent", "boundary"]} />
       </section>
+      {deep && data.lat != null && data.lon != null && data.level === "ward" && <Fit lat={data.lat} lon={data.lon} {...fit} />}
       {deep && (data.localities?.length ?? 0) > 0 && (
         <section>
           <h3>Localities here</h3>
@@ -164,7 +172,7 @@ const NEARBY_LABEL: Record<string, string> = {
   office: "Office or tech park", major_road: "Major road",
 };
 
-function ProjectBody({ data }: { data: ProjectDetail }) {
+function ProjectBody({ data, fit }: { data: ProjectDetail; fit: FitProps }) {
   const get = (k: string) => data.fields.find((f) => f.key === k);
   const min = get("price_min")?.value as number | null;
   const max = get("price_max")?.value as number | null;
@@ -177,6 +185,8 @@ function ProjectBody({ data }: { data: ProjectDetail }) {
         <Stat label="Builder" value={fieldText("text", get("builder")?.value)} />
         <Stat label="RERA" value={fieldText("text", get("rera_number")?.value)} />
       </div>
+      {data.lat != null && data.lon != null && <Fit lat={data.lat} lon={data.lon} {...fit} />}
+      <a className="btn btn-primary btn-md full" href={`/projects/${encodeURIComponent(data.id)}`}>Open full details</a>
       <section>
         <h3>Nearby</h3>
         <dl className="fields">
@@ -205,7 +215,7 @@ function ProjectBody({ data }: { data: ProjectDetail }) {
   );
 }
 
-function LocalityBody({ data, onSelect }: { data: LocalityDetail } & Pick<Props, "onSelect">) {
+function LocalityBody({ data, onSelect, fit }: { data: LocalityDetail; fit: FitProps } & Pick<Props, "onSelect">) {
   const get = (k: string) => data.fields.find((f) => f.key === k);
   const price = get("price_psf")?.value as number | null;
   const yieldPct = get("rental_yield")?.value as number | null;
@@ -219,6 +229,7 @@ function LocalityBody({ data, onSelect }: { data: LocalityDetail } & Pick<Props,
         <Stat label="Rental yield" value={yieldPct ? `${yieldPct}%` : null} />
         <Stat label="Projects on PropClue" value={data.projects.length ? count(data.projects.length) : null} />
       </div>
+      {data.lat != null && data.lon != null && <Fit lat={data.lat} lon={data.lon} {...fit} />}
       {data.projects.length > 0 && (
         <section>
           <h3>Projects here</h3>
@@ -237,7 +248,8 @@ function LocalityBody({ data, onSelect }: { data: LocalityDetail } & Pick<Props,
   );
 }
 
-export function Panel({ selection, onSelect, onClose }: Props) {
+export function Panel({ selection, onSelect, onClose, amenities, onLinks, workplace }: Props) {
+  const fit: FitProps = { amenities, onLinks, workplace };
   const { kind, id } = selection;
   const query = useQuery({
     queryKey: [kind, id],
@@ -255,9 +267,9 @@ export function Panel({ selection, onSelect, onClose }: Props) {
       <>
         <Header eyebrow={eyebrow} name={data.name} chain={data.chain.filter((c) => c.id !== data.id)} onSelect={onSelect} onClose={onClose} />
         <div className="panel-body">
-          {kind === "project" ? <ProjectBody data={data as ProjectDetail} />
-            : kind === "locality" ? <LocalityBody data={data as LocalityDetail} onSelect={onSelect} />
-              : <PlaceBody data={data as PlaceDetail} onSelect={onSelect} />}
+          {kind === "project" ? <ProjectBody data={data as ProjectDetail} fit={fit} />
+            : kind === "locality" ? <LocalityBody data={data as LocalityDetail} onSelect={onSelect} fit={fit} />
+              : <PlaceBody data={data as PlaceDetail} onSelect={onSelect} fit={fit} />}
         </div>
       </>
     );

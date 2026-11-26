@@ -5,22 +5,20 @@ import { rupees } from "../format";
 interface Props {
   basemap: Basemap;
   visible: Record<LayerGroup, boolean>;
-  poiCategories: string[];
+  buildings3d: boolean;
   onBasemap: (b: Basemap) => void;
   onToggle: (g: LayerGroup) => void;
-  onPoiCategories: (c: string[]) => void;
+  onBuildings: (on: boolean) => void;
 }
 
 const LAYERS: [LayerGroup, string, string][] = [
-  ["boundaries", "Boundaries", "States and districts"],
+  ["boundaries", "Boundaries", "States, districts, and Bengaluru's corporations and wards"],
   ["localities", "Localities", "Coloured by price per sq ft"],
   ["projects", "Projects", "Name labels from zoom 8"],
-  ["metro", "Metro", "Open and planned stations"],
-  ["pois", "Places nearby", "Schools, hospitals and more, from zoom 12"],
+  ["metro", "Metro", "Lines in their colours. Pick a station to light up its line"],
 ];
-const POI: [string, string][] = [["school", "Schools"], ["hospital", "Hospitals"], ["mall", "Malls"], ["office", "Offices"], ["dining", "Places to eat"]];
 
-export function LayerMenu({ basemap, visible, poiCategories, onBasemap, onToggle, onPoiCategories }: Props) {
+export function LayerMenu({ basemap, visible, buildings3d, onBasemap, onToggle, onBuildings }: Props) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -53,33 +51,36 @@ export function LayerMenu({ basemap, visible, poiCategories, onBasemap, onToggle
               <span><b>{label}</b><small>{hint}</small></span>
             </label>
           ))}
-          {visible.pois && (
-            <div className="poi-chips">
-              {POI.map(([key, label]) => {
-                const on = poiCategories.includes(key);
-                return (
-                  <button key={key} type="button" aria-pressed={on} style={{ ["--c" as string]: COLOURS.poi[key] }}
-                    onClick={() => onPoiCategories(on ? poiCategories.filter((c) => c !== key) : [...poiCategories, key])}>
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <label className="toggle">
+            <input type="checkbox" checked={buildings3d} onChange={(e) => onBuildings(e.target.checked)} />
+            <span><b>3D buildings</b><small>Tilts the map. Buildings rise from zoom 14. Right-drag to turn</small></span>
+          </label>
         </div>
       )}
     </div>
   );
 }
 
-export function Legend({ visible }: { visible: Record<LayerGroup, boolean> }) {
-  if (!visible.localities) return null;
+const AMENITY_LABEL: Record<string, string> = { school: "Schools", hospital: "Hospitals", mall: "Malls", office: "Offices", dining: "Places to eat" };
+
+export function Legend({ visible, amenities }: { visible: Record<LayerGroup, boolean>; amenities: string[] }) {
+  if (!visible.localities && !amenities.length) return null;
   return (
     <div className="legend" aria-label="Legend">
-      <span className="legend-title">Locality price per sq ft</span>
-      <div className="ramp">{PRICE_STOPS.map(([, c]) => <i key={c} style={{ background: c }} />)}</div>
-      <div className="ramp-ends"><span>{rupees(PRICE_STOPS[0][0])}</span><span>{rupees(PRICE_STOPS[PRICE_STOPS.length - 1][0])}+</span></div>
-      <span className="legend-note"><i style={{ background: COLOURS.missing }} /> Not available · all prices are generated estimates</span>
+      {visible.localities && (
+        <>
+          <span className="legend-title">Price per sq ft</span>
+          <div className="ramp">{PRICE_STOPS.map(([, c]) => <i key={c} style={{ background: c }} />)}</div>
+          <div className="ramp-ends"><span>{rupees(PRICE_STOPS[0][0])}</span><span>{rupees(PRICE_STOPS[PRICE_STOPS.length - 1][0])}+</span></div>
+          <span className="legend-note"><i style={{ background: COLOURS.missing }} /> Not available · prices are generated estimates</span>
+        </>
+      )}
+      {amenities.length > 0 && (
+        <div className="legend-amenities">
+          {amenities.map((a) => <span key={a}><i style={{ background: COLOURS.poi[a] }} />{AMENITY_LABEL[a]}</span>)}
+          <small>Shown from street level</small>
+        </div>
+      )}
     </div>
   );
 }

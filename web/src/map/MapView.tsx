@@ -4,8 +4,10 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Kind } from "../api";
 import { LEVEL_NAME, priceRange, rupees, words } from "../format";
+import type { Amenity } from "../lib/profile";
+import { scoreHome } from "../lib/score";
 import {
-  addOverlays, BASEMAPS, LAYER_GROUPS, LOCALITY_MIN, POINTABLE, setData,
+  addOverlays, BASEMAPS, LAYER_GROUPS, LOCALITY_MIN, POI_MIN, POINTABLE, setBuildings, setData,
   type Basemap, type LayerGroup, type OverlayData,
 } from "./layers";
 
@@ -15,7 +17,14 @@ export interface Focus { key: number; bbox?: [number, number, number, number]; c
 interface Props {
   basemap: Basemap;
   visible: Record<LayerGroup, boolean>;
-  poiCategories: string[];
+  /** Amenities to draw at street level (school, hospital, mall, office, dining). Empty hides them. */
+  amenities: string[];
+  /** Dashed lines from the selected home to its nearest places. */
+  links: GeoJSON.FeatureCollection | null;
+  buildings3d: boolean;
+  budget?: { min?: number; max?: number };
+  /** Amenities that count in the buyer's score, in order. Each project marker shows its score. */
+  scoreAmenities: Amenity[];
   selection: Selection | null;
   focus: Focus | null;
   panelOpen: boolean;
@@ -26,9 +35,9 @@ interface Props {
 const SOURCES_FOR: Partial<Record<Kind, (keyof OverlayData)[]>> = {
   state: ["states"], district: ["districts"], corporation: ["corporations"], ward: ["wards"], locality: ["localities", "areas"],
 };
-const KIND_FOR_LAYER: Record<string, Kind | "metro" | "poi"> = {
+const KIND_FOR_LAYER: Record<string, Kind | "metro" | "poi" | "metro_line"> = {
   "states-fill": "state", "districts-fill": "district", "corporations-fill": "corporation", "wards-fill": "ward", "localities-circle": "locality", "areas-fill": "locality",
-  "metro-circle": "metro", "pois-circle": "poi",
+  "metro-circle": "metro", "pois-circle": "poi", "metro-lines": "metro_line",
 };
 
 interface Tip { x: number; y: number; title: string; sub: string }
@@ -50,6 +59,7 @@ function tipFor(layer: string, f: MapGeoJSONFeature): Tip | null {
       typeof p.population === "number" ? `${Math.round(p.population).toLocaleString("en-IN")} people` : null];
     return { x: 0, y: 0, title: name, sub: bits.filter(Boolean).join(" · ") };
   }
+  if (kind === "metro_line") return { x: 0, y: 0, title: name, sub: `Metro line · ${words(String(p.status ?? "open"))} · click to highlight` };
   if (kind === "metro") return { x: 0, y: 0, title: name, sub: `Metro · ${words(String(p.status ?? ""))}${p.line ? ` · ${p.line}` : ""}` };
   if (kind === "poi") return { x: 0, y: 0, title: name || "Unnamed place", sub: words(String(p.category ?? "")) };
   return { x: 0, y: 0, title: name, sub: `${LEVEL_NAME[kind] ?? ""} · click to look inside` };
@@ -61,16 +71,19 @@ function padding(panelOpen: boolean) {
   return { top: 90, bottom: 40, left: 40, right: panelOpen ? 440 : 40 };
 }
 
-export function MapView({ basemap, visible, poiCategories, selection, focus, panelOpen, onSelect, onZoom }: Props) {
+export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, selection, focus, panelOpen, onSelect, onZoom }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const hovered = useRef<{ source: string; id: string | number } | null>(null);
   const selected = useRef<{ source: string; id: string }[]>([]);
-  const markers = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement }>>(new Map());
+  const markers = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement; nearest: Record<string, { km: number; name?: string }> }>>(new Map());
   const dataRef = useRef<OverlayData>({});
   const [ready, setReady] = useState(0);
   const [tip, setTip] = useState<Tip | null>(null);
   const [zoom, setZoom] = useState(4);
+  const activeLines = useRef<string[]>([]);
+  const buildingsRef = useRef(buildings3d);
+  buildingsRef.current = buildings3d;
   const handlers = useRef({ onSelect, onZoom });
   handlers.current = { onSelect, onZoom };
   const basemapRef = useRef(basemap);
@@ -83,6 +96,7 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
   const localities = useQuery({ queryKey: ["localities"], queryFn: api.localities, staleTime: 15 * 60_000 });
   const areas = useQuery({ queryKey: ["locality-areas"], queryFn: api.localityAreas, staleTime: 15 * 60_000 });
   const metro = useQuery({ queryKey: ["metro"], queryFn: api.metro, staleTime: Infinity });
+  const metroLines = useQuery({ queryKey: ["metro-lines"], queryFn: api.metroLines, staleTime: Infinity });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects, staleTime: 5 * 60_000 });
 
   // Create the map once.
@@ -108,7 +122,9 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
 
     map.on("style.load", () => {
       addOverlays(map, dataRef.current, basemapRef.current === "dark");
+      setBuildings(map, buildingsRef.current, basemapRef.current === "dark");
       selected.current = [];
+      activeLines.current = [];
       setReady((n) => n + 1);
     });
 
@@ -143,9 +159,14 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
       const layers = POINTABLE.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
       const hits = map.queryRenderedFeatures(e.point, { layers });
       const hit = POINTABLE.map((id) => hits.find((h) => h.layer.id === id)).find(Boolean);
-      if (!hit) return;
-      const kind = KIND_FOR_LAYER[hit.layer.id];
-      if (kind === "metro" || kind === "poi") return;
+      const kind = hit ? KIND_FOR_LAYER[hit.layer.id] : null;
+      // A station or line lights up its whole line, as Google Maps does. Anything else clears it.
+      const lines = kind === "metro" ? String(hit!.properties.lines ?? "").split(",").filter(Boolean)
+        : kind === "metro_line" ? [String(hit!.properties.id)] : [];
+      for (const id of activeLines.current) map.setFeatureState({ source: "metroLines", id }, { active: false });
+      for (const id of lines) map.setFeatureState({ source: "metroLines", id }, { active: true });
+      activeLines.current = lines;
+      if (!hit || !kind || kind === "metro" || kind === "poi" || kind === "metro_line") return;
       handlers.current.onSelect({ kind, id: String(hit.properties.id) });
     });
     const zoomed = () => {
@@ -174,7 +195,7 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
   useEffect(() => {
     dataRef.current = { ...dataRef.current, states: states.data, districts: districts.data,
       corporations: corporations.data, wards: wards.data,
-      localities: localities.data, areas: areas.data, metro: metro.data };
+      localities: localities.data, areas: areas.data, metro: metro.data, metroLines: metroLines.data };
     const map = mapRef.current;
     if (!map || !ready) return;
     setData(map, "states", states.data);
@@ -184,8 +205,25 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
     setData(map, "localities", localities.data);
     setData(map, "areas", areas.data);
     setData(map, "metro", metro.data);
+    setData(map, "metroLines", metroLines.data);
     if (dataRef.current.pois) setData(map, "pois", dataRef.current.pois);
-  }, [ready, states.data, districts.data, corporations.data, wards.data, localities.data, areas.data, metro.data]);
+  }, [ready, states.data, districts.data, corporations.data, wards.data, localities.data, areas.data, metro.data, metroLines.data]);
+
+  // Nearest-place links for the selected home.
+  useEffect(() => {
+    dataRef.current.links = links ?? { type: "FeatureCollection", features: [] };
+    const map = mapRef.current;
+    if (map && ready) setData(map, "links", dataRef.current.links);
+  }, [ready, links]);
+
+  // 3D buildings: tilt the map so the heights read.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    setBuildings(map, buildings3d, basemap === "dark");
+    map.easeTo({ pitch: buildings3d ? 55 : 0, duration: 600 });
+    if (buildings3d) map.dragRotate.enable(); else { map.dragRotate.disable(); map.easeTo({ bearing: 0, pitch: 0, duration: 400 }); }
+  }, [ready, buildings3d, basemap]);
 
   // Layer visibility.
   useEffect(() => {
@@ -193,10 +231,11 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
     if (!map || !ready) return;
     for (const [group, ids] of Object.entries(LAYER_GROUPS)) {
       for (const id of ids) {
-        if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visible[group as LayerGroup] ? "visible" : "none");
+        const on = group === "pois" ? amenities.length > 0 : visible[group as LayerGroup];
+        if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
       }
     }
-  }, [ready, visible]);
+  }, [ready, visible, amenities]);
 
   // Places nearby for the visible area.
   useEffect(() => {
@@ -207,10 +246,10 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
     const load = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
-        if (!visible.pois || map.getZoom() < 12) return;
+        if (!amenities.length || map.getZoom() < POI_MIN - 0.5) return;
         const b = map.getBounds();
         try {
-          const fc = await api.pois([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], poiCategories);
+          const fc = await api.pois([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], amenities);
           if (stale) return;
           dataRef.current.pois = fc;
           setData(map, "pois", fc);
@@ -220,7 +259,7 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
     load();
     map.on("moveend", load);
     return () => { stale = true; window.clearTimeout(timer); map.off("moveend", load); };
-  }, [ready, visible.pois, poiCategories]);
+  }, [ready, amenities]);
 
   // Selected shape.
   useEffect(() => {
@@ -259,16 +298,43 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
       el.type = "button";
       el.className = "pill";
       const price = priceRange(p.price_min as number | null, p.price_max as number | null);
-      el.innerHTML = `<span class="pill-dot" aria-hidden="true"></span><span class="pill-name"></span>`;
+      el.innerHTML = `<span class="pill-dot" aria-hidden="true"></span><span class="pill-name"></span><span class="pill-score" hidden></span>`;
       (el.querySelector(".pill-name") as HTMLElement).textContent = String(p.name);
       el.title = [p.name, p.builder, price].filter(Boolean).join(" · ");
       el.setAttribute("aria-label", `Project ${p.name}`);
+      el.dataset.min = String(p.price_min ?? "");
+      el.dataset.max = String(p.price_max ?? "");
       el.addEventListener("click", (event) => { event.stopPropagation(); handlers.current.onSelect({ kind: "project", id }); });
       const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
         .setLngLat(f.geometry.coordinates as [number, number]).addTo(map);
-      markers.current.set(id, { marker, el });
+      markers.current.set(id, { marker, el, nearest: (p.nearest as Record<string, { km: number }>) ?? {} });
     }
   }, [projects.data]);
+
+  // The buyer's score on every project marker, as soon as they've picked what matters.
+  useEffect(() => {
+    for (const { el, nearest } of markers.current.values()) {
+      const badge = el.querySelector(".pill-score") as HTMLElement | null;
+      if (!badge) continue;
+      const result = scoreAmenities.length && Object.keys(nearest).length ? scoreHome(nearest as never, scoreAmenities) : null;
+      if (!result || result.score === null) { badge.hidden = true; continue; }
+      badge.hidden = false;
+      badge.textContent = `${result.score}%`;
+      badge.className = `pill-score ${result.score >= 70 ? "good" : result.score >= 45 ? "mid" : "low"}`;
+      badge.title = `Your fit: ${result.score} out of 100, from distance to ${scoreAmenities.join(", ").replace(/_/g, " ")}`;
+    }
+  }, [scoreAmenities, projects.data]);
+
+  // Fade projects outside the buyer's budget.
+  useEffect(() => {
+    for (const { el } of markers.current.values()) {
+      const min = Number(el.dataset.min) || null;
+      const max = Number(el.dataset.max) || min;
+      const out = !!budget && min !== null && ((budget.max != null && min > budget.max) || (budget.min != null && (max ?? min) < budget.min));
+      el.classList.toggle("is-out", out);
+      el.title = out ? `${el.title.replace(/ · outside your budget$/, "")} · outside your budget` : el.title.replace(/ · outside your budget$/, "");
+    }
+  }, [budget, projects.data]);
 
   // Fly to a place when asked.
   useEffect(() => {
