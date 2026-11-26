@@ -80,11 +80,19 @@ Each stage ends with something that runs and is checked at desktop and 390px pho
 12. **Vector tiles (T123).** Once locality shapes and parcels arrive, serve them as tiles.
 13. **Retire Streamlit (T124).** When the React app covers what people use.
 
-## Progress
+## Progress (26 November 2026)
 
-Stages 1 to 5 run locally on branch `amar/map-first-app` (26 November 2026): the API, the
-shell, the zoom ladder on states and districts, the three panels and search. Next is T117,
-accounts.
+Running locally on branch `amar/map-first-app`, not yet deployed:
+
+- Map: the zoom ladder from India to Bengaluru's official GBA wards (369 wards, 5 corporations),
+  locality areas elsewhere, project pills with the buyer's fit score, metro, places nearby,
+  amenities menu, fit score with lines to the nearest places, 3D buildings, Ask PropClue.
+- Buyers: first-visit questions, landing, search, project page, compare, saved, privacy.
+- Builders, channel partners and admins: every Streamlit page.
+- Accounts: shared with Streamlit, HttpOnly session cookie.
+
+Next: metro line colours (the OSM extract change runs on the server), deploy (T122), then
+retire Streamlit (T124).
 
 ## Not in scope yet
 
