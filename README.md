@@ -220,6 +220,24 @@ erDiagram
   USERS ||--o{ AUDIT_LOGS : acts
 ```
 
+## Map-first app (React, in progress)
+
+The next PropClue is a full-screen map. It lives beside the Streamlit demo in this repository:
+`api/` is a FastAPI layer over the same Python code, and `web/` is the React app (TypeScript,
+Vite, MapLibre GL). The plan and its stages are in `docs/map-first-app.md`.
+
+Run both, each in its own terminal:
+
+```bash
+.venv/bin/uvicorn api.main:app --port 8700 --reload --reload-dir api
+cd web && npm install && npm run dev      # http://localhost:5173
+```
+
+The app reads the pipeline database (`PROPCLUE_DATA_DATABASE_URL`, default `propclue_data` on
+port 5433), so run the pipelines first. API docs are at http://localhost:8700/api/docs.
+`.venv/bin/python -m unittest tests.test_api` checks the endpoints; `npm run build` in `web/`
+type-checks and builds.
+
 ## Data pipelines
 
 `pipelines/` fetches every source, keeps the file as fetched, maps it onto one target schema and

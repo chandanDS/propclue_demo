@@ -1,0 +1,331 @@
+"""Read the map's data from the pipeline database.
+
+Everything here is read only. Values keep their method and source, so the front end can label
+a generated figure as generated. Field lists follow `pipelines.schema.TARGET`, which means a
+field we have no value for still comes back, with `value: None`, and the panel can say
+"Not available".
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections import defaultdict
+from functools import wraps
+from typing import Any, Callable
+
+from shapely.geometry import shape
+from sqlalchemy import text
+
+from pipelines import db
+from pipelines.marts import PRECEDENCE
+from pipelines.schema import METHODS, TARGET
+
+LEVELS = ("country", "state", "district")
+_RANK = {source: i for i, source in enumerate(PRECEDENCE)}
+
+
+def cached(seconds: int) -> Callable:
+    """Keep a result in memory for a while. The data changes hourly at most."""
+    def wrap(fn):
+        store: dict[tuple, tuple[float, Any]] = {}
+
+        @wraps(fn)
+        def inner(*args):
+            hit = store.get(args)
+            if hit and time.monotonic() - hit[0] < seconds:
+                return hit[1]
+            value = fn(*args)
+            store[args] = (time.monotonic(), value)
+            return value
+        inner.clear = store.clear  # type: ignore[attr-defined]
+        return inner
+    return wrap
+
+
+def _rows(sql: str, **params) -> list:
+    with db.engine().connect() as conn:
+        return list(conn.execute(text(sql), params))
+
+
+def _feature(fid: str, geometry: dict | None, props: dict) -> dict:
+    return {"type": "Feature", "id": fid, "geometry": geometry, "properties": {"id": fid, **props}}
+
+
+def _collection(features: list[dict]) -> dict:
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _point(lat, lon) -> dict | None:
+    if lat is None or lon is None:
+        return None
+    return {"type": "Point", "coordinates": [round(lon, 6), round(lat, 6)]}
+
+
+def _current(entity_type: str, ids: list[str] | None = None) -> dict[str, dict[str, dict]]:
+    """Best current value per field, by source precedence, for every entity of a type."""
+    sql = ("SELECT entity_id, field, value, method, source_id, as_of FROM obs.facts "
+           "WHERE entity_type = :t AND is_current")
+    params: dict[str, Any] = {"t": entity_type}
+    if ids is not None:
+        sql += " AND entity_id = ANY(:ids)"
+        params["ids"] = ids
+    best: dict[str, dict[str, dict]] = defaultdict(dict)
+    for row in _rows(sql, **params):
+        have = best[row.entity_id].get(row.field)
+        if have is None or _RANK.get(row.source_id, 99) < _RANK.get(have["source"], 99):
+            best[row.entity_id][row.field] = {"value": row.value, "method": row.method,
+                                              "source": row.source_id, "as_of": str(row.as_of) if row.as_of else None}
+    return best
+
+
+def _number(fact: dict | None) -> float | None:
+    if not fact:
+        return None
+    value = fact["value"]
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def fields(entity: str, facts: dict[str, dict]) -> list[dict]:
+    """Every field title in the target schema, with its value or None."""
+    out = []
+    for key, label, kind, required in TARGET[entity]["fields"]:
+        fact = facts.get(key)
+        out.append({"key": key, "label": label, "type": kind, "required": required,
+                    "value": fact["value"] if fact else None,
+                    "method": fact["method"] if fact else None,
+                    "source": fact["source"] if fact else None,
+                    "as_of": fact["as_of"] if fact else None})
+    return out
+
+
+# ---------- places: country, state, district ----------
+
+@cached(900)
+def places(level: str) -> dict:
+    rows = _rows("SELECT entity_id, name, geometry, attrs FROM core.entities "
+                 "WHERE entity_type = 'place' AND attrs->>'level' = :l ORDER BY name", l=level)
+    return _collection([_feature(r.entity_id, r.geometry, {"name": r.name, "level": level,
+                                                           "parent": (r.attrs or {}).get("parent")})
+                        for r in rows])
+
+
+@cached(900)
+def _place_index() -> dict[str, dict]:
+    rows = _rows("SELECT entity_id, name, attrs->>'level' AS level, attrs->>'parent' AS parent, lat, lon "
+                 "FROM core.entities WHERE entity_type = 'place'")
+    return {r.entity_id: {"id": r.entity_id, "name": r.name, "level": r.level, "parent": r.parent,
+                          "lat": r.lat, "lon": r.lon} for r in rows}
+
+
+def place_chain(place_id: str | None) -> list[dict]:
+    index, chain, seen = _place_index(), [], set()
+    while place_id and place_id in index and place_id not in seen:
+        seen.add(place_id)
+        item = index[place_id]
+        chain.append({"id": item["id"], "name": item["name"], "level": item["level"]})
+        place_id = item["parent"]
+    return list(reversed(chain))
+
+
+@cached(300)
+def place(place_id: str) -> dict | None:
+    rows = _rows("SELECT e.entity_id, e.name, e.geometry, e.attrs, s.figures, s.updated_at "
+                 "FROM core.entities e LEFT JOIN mart.place_summary s ON s.place_id = e.entity_id "
+                 "WHERE e.entity_type = 'place' AND e.entity_id = :id", id=place_id)
+    if not rows:
+        return None
+    row = rows[0]
+    attrs, figures = row.attrs or {}, dict(row.figures or {})
+    bbox = list(shape(row.geometry).bounds) if row.geometry else None
+    facts = _current("place", [place_id]).get(place_id, {})
+    price = figures.pop("median_locality_price_psf", None)
+    counts = {
+        "localities": figures.get("locality", 0), "projects": figures.get("project", 0),
+        "metro_stations": figures.get("metro_station", 0), "major_roads": figures.get("road", 0),
+        "schools": figures.get("poi_school", 0), "hospitals": figures.get("poi_hospital", 0),
+        "malls": figures.get("poi_mall", 0), "offices": figures.get("poi_office", 0),
+        "dining": figures.get("poi_dining", 0),
+    }
+    children = [{"id": i["id"], "name": i["name"], "level": i["level"]}
+                for i in _place_index().values() if i["parent"] == place_id]
+    return {"id": place_id, "name": row.name, "level": attrs.get("level"), "bbox": bbox,
+            "chain": place_chain(place_id), "children": sorted(children, key=lambda c: c["name"]),
+            "counts": counts, "median_locality_price_psf": price,
+            "fields": fields("place", facts),
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None}
+
+
+# ---------- localities ----------
+
+_LOCALITY_PROPS = ("price_psf", "rental_yield", "score_composite", "price_trend_6m")
+
+
+@cached(600)
+def localities() -> dict:
+    rows = _rows("SELECT entity_id, name, lat, lon, place_id, attrs FROM core.entities "
+                 "WHERE entity_type = 'locality' AND lat IS NOT NULL")
+    facts = _current("locality")
+    features = []
+    for r in rows:
+        f = facts.get(r.entity_id, {})
+        city = (f.get("city") or {}).get("value")
+        props = {"name": r.name, "city": city, "place": r.place_id,
+                 "country": (r.attrs or {}).get("country")}
+        for key in _LOCALITY_PROPS:
+            props[key] = _number(f.get(key))
+        props["generated"] = any((f.get(k) or {}).get("method") == "generated" for k in _LOCALITY_PROPS)
+        features.append(_feature(r.entity_id, _point(r.lat, r.lon), props))
+    return _collection(features)
+
+
+def locality(locality_id: str) -> dict | None:
+    rows = _rows("SELECT entity_id, name, lat, lon, place_id FROM core.entities "
+                 "WHERE entity_type = 'locality' AND entity_id = :id", id=locality_id)
+    if not rows:
+        return None
+    r = rows[0]
+    facts = _current("locality", [locality_id]).get(locality_id, {})
+    projects = _rows("SELECT entity_id, name FROM core.entities WHERE entity_type = 'project' "
+                     "AND attrs->>'locality_slug' = :id ORDER BY name", id=locality_id)
+    return {"id": r.entity_id, "name": r.name, "lat": r.lat, "lon": r.lon,
+            "chain": place_chain(r.place_id), "fields": fields("locality", facts),
+            "projects": [{"id": p.entity_id, "name": p.name} for p in projects]}
+
+
+# ---------- projects ----------
+
+def _card_value(card: dict, key: str):
+    item = card.get(key)
+    return item.get("value") if isinstance(item, dict) else None
+
+
+@cached(300)
+def projects() -> dict:
+    rows = _rows("SELECT e.entity_id, e.name, e.lat, e.lon, e.place_id, c.card FROM core.entities e "
+                 "LEFT JOIN mart.project_card c ON c.project_id = e.entity_id "
+                 "WHERE e.entity_type = 'project' AND e.lat IS NOT NULL")
+    features = []
+    for r in rows:
+        card = r.card or {}
+        features.append(_feature(r.entity_id, _point(r.lat, r.lon), {
+            "name": r.name, "place": r.place_id,
+            "builder": _card_value(card, "builder"), "status": _card_value(card, "status"),
+            "locality": _card_value(card, "locality"), "city": _card_value(card, "city"),
+            "price_min": _number(card.get("price_min")), "price_max": _number(card.get("price_max")),
+        }))
+    return _collection(features)
+
+
+def project(project_id: str) -> dict | None:
+    rows = _rows("SELECT e.entity_id, e.name, e.lat, e.lon, e.place_id, c.card, x.context, x.method, x.computed_at "
+                 "FROM core.entities e LEFT JOIN mart.project_card c ON c.project_id = e.entity_id "
+                 "LEFT JOIN mart.project_context x ON x.project_id = e.entity_id "
+                 "WHERE e.entity_type = 'project' AND e.entity_id = :id", id=project_id)
+    if not rows:
+        return None
+    r = rows[0]
+    card = r.card or {}
+    nearby = None
+    if r.context:
+        nearby = {"method": r.method, "computed_at": r.computed_at.isoformat() if r.computed_at else None,
+                  "places": r.context}
+    return {"id": r.entity_id, "name": r.name, "lat": r.lat, "lon": r.lon,
+            "chain": place_chain(r.place_id), "fields": fields("project", card), "nearby": nearby}
+
+
+# ---------- metro and places nearby ----------
+
+@cached(900)
+def metro() -> dict:
+    rows = _rows("SELECT entity_id, name, lat, lon, attrs FROM core.entities "
+                 "WHERE entity_type = 'metro_station' AND lat IS NOT NULL")
+    return _collection([_feature(r.entity_id, _point(r.lat, r.lon),
+                                 {"name": r.name, "line": (r.attrs or {}).get("line"),
+                                  "status": (r.attrs or {}).get("status")}) for r in rows])
+
+
+POI_CATEGORIES = ("school", "hospital", "mall", "office", "dining")
+POI_LIMIT = 1500
+
+
+def pois(west: float, south: float, east: float, north: float, categories: list[str]) -> dict:
+    wanted = [c for c in categories if c in POI_CATEGORIES] or list(POI_CATEGORIES)
+    rows = _rows("SELECT entity_id, name, lat, lon, attrs->>'category' AS category FROM core.entities "
+                 "WHERE entity_type = 'poi' AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e "
+                 "AND attrs->>'category' = ANY(:c) LIMIT :lim",
+                 s=south, n=north, w=west, e=east, c=wanted, lim=POI_LIMIT + 1)
+    collection = _collection([_feature(r.entity_id, _point(r.lat, r.lon),
+                                       {"name": r.name, "category": r.category}) for r in rows[:POI_LIMIT]])
+    collection["truncated"] = len(rows) > POI_LIMIT
+    return collection
+
+
+# ---------- search ----------
+
+@cached(600)
+def _search_index() -> list[dict]:
+    items = []
+    for p in _place_index().values():
+        if p["level"] in ("state", "district"):
+            parent = _place_index().get(p["parent"] or "", {}).get("name")
+            items.append({"id": p["id"], "kind": p["level"], "name": p["name"], "hint": parent,
+                          "lat": p["lat"], "lon": p["lon"]})
+    city = {k: (v.get("city") or {}).get("value") for k, v in _current("locality").items()}
+    for r in _rows("SELECT entity_id, name, lat, lon FROM core.entities WHERE entity_type = 'locality' AND lat IS NOT NULL"):
+        items.append({"id": r.entity_id, "kind": "locality", "name": r.name, "hint": city.get(r.entity_id),
+                      "lat": r.lat, "lon": r.lon})
+    for f in projects()["features"]:
+        lon, lat = f["geometry"]["coordinates"]
+        p = f["properties"]
+        items.append({"id": p["id"], "kind": "project", "name": p["name"],
+                      "hint": ", ".join(x for x in (p.get("locality"), p.get("city")) if x) or None,
+                      "lat": lat, "lon": lon})
+    for item in items:
+        item["_key"] = _norm(item["name"])
+    return items
+
+
+def _norm(value: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (value or "").casefold()).strip()
+
+
+_KIND_ORDER = {"state": 0, "district": 1, "locality": 2, "project": 3}
+
+
+def search(query: str, limit: int = 12) -> list[dict]:
+    q = _norm(query)
+    if len(q) < 2:
+        return []
+    scored = []
+    for item in _search_index():
+        key = item["_key"]
+        if key == q:
+            score = 0
+        elif key.startswith(q):
+            score = 1
+        elif f" {q}" in f" {key}":
+            score = 2
+        elif q in key:
+            score = 3
+        else:
+            continue
+        scored.append((score, _KIND_ORDER[item["kind"]], len(key), item))
+    scored.sort(key=lambda s: s[:3])
+    return [{k: v for k, v in s[3].items() if not k.startswith("_")} for s in scored[:limit]]
+
+
+def methods() -> dict[str, str]:
+    return METHODS
+
+
+def clear_caches() -> None:
+    for fn in (places, _place_index, place, localities, projects, metro, _search_index):
+        fn.clear()  # type: ignore[attr-defined]
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(value, default=str, separators=(",", ":"))

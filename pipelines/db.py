@@ -166,9 +166,15 @@ def data_url() -> str:
     return os.environ.get("PROPCLUE_DATA_DATABASE_URL", DEFAULT_URL)
 
 
-@lru_cache(maxsize=4)
 def engine(url: str | None = None) -> Engine:
-    return create_engine(url or data_url(), pool_pre_ping=True, future=True)
+    # Resolve the URL before the cache: caching on None would pin whichever database the
+    # process happened to reach first, even after PROPCLUE_DATA_DATABASE_URL changes.
+    return _engine(url or data_url())
+
+
+@lru_cache(maxsize=4)
+def _engine(url: str) -> Engine:
+    return create_engine(url, pool_pre_ping=True, future=True)
 
 
 def ensure_database(url: str | None = None) -> None:

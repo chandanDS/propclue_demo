@@ -1,0 +1,85 @@
+// Typed calls to the PropClue API (api/main.py). Every path is relative, so the same build
+// works behind the Vite proxy and behind nginx.
+
+export type Level = "country" | "state" | "district";
+export type Kind = Level | "locality" | "project";
+
+export interface Field {
+  key: string;
+  label: string;
+  type: string;
+  required: boolean;
+  value: unknown;
+  method: string | null;
+  source: string | null;
+  as_of: string | null;
+}
+
+export interface Crumb { id: string; name: string; level: Level }
+
+export interface PlaceDetail {
+  id: string;
+  name: string;
+  level: Level;
+  bbox: [number, number, number, number] | null;
+  chain: Crumb[];
+  children: Crumb[];
+  counts: Record<string, number>;
+  median_locality_price_psf: { value: number; localities: number; method: string } | null;
+  fields: Field[];
+  updated_at: string | null;
+}
+
+export interface LocalityDetail {
+  id: string;
+  name: string;
+  lat: number | null;
+  lon: number | null;
+  chain: Crumb[];
+  fields: Field[];
+  projects: { id: string; name: string }[];
+}
+
+export interface NearbyPlace { km: number; minutes?: number; name: string; osm_id?: string; lat?: number; lon?: number; status?: string }
+
+export interface ProjectDetail {
+  id: string;
+  name: string;
+  lat: number | null;
+  lon: number | null;
+  chain: Crumb[];
+  fields: Field[];
+  nearby: { method: string; computed_at: string | null; places: Record<string, NearbyPlace | null> } | null;
+}
+
+export interface SearchHit { id: string; kind: Kind; name: string; hint: string | null; lat: number | null; lon: number | null }
+
+export class ApiError extends Error {}
+
+async function get<T>(path: string): Promise<T> {
+  const response = await fetch(path, { credentials: "same-origin" });
+  if (!response.ok) {
+    let message = "Something went wrong loading this. Try again in a moment.";
+    try {
+      const body = await response.json();
+      if (body?.error) message = body.error;
+    } catch { /* keep the default message */ }
+    throw new ApiError(message);
+  }
+  return response.json() as Promise<T>;
+}
+
+export const api = {
+  places: (level: Level) => get<GeoJSON.FeatureCollection>(`/api/places?level=${level}`),
+  place: (id: string) => get<PlaceDetail>(`/api/places/${encodeURIComponent(id)}`),
+  localities: () => get<GeoJSON.FeatureCollection>("/api/localities"),
+  locality: (id: string) => get<LocalityDetail>(`/api/localities/${encodeURIComponent(id)}`),
+  projects: () => get<GeoJSON.FeatureCollection>("/api/projects"),
+  project: (id: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`),
+  metro: () => get<GeoJSON.FeatureCollection>("/api/metro"),
+  methods: () => get<Record<string, string>>("/api/methods"),
+  pois: (bbox: [number, number, number, number], categories: string[]) =>
+    get<GeoJSON.FeatureCollection & { truncated?: boolean }>(
+      `/api/pois?bbox=${bbox.map((n) => n.toFixed(5)).join(",")}&categories=${categories.join(",")}`),
+  search: (q: string) => get<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}`),
+};

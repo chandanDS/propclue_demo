@@ -1,0 +1,147 @@
+// The overlay layers PropClue draws on top of the basemap, and the zoom ladder that decides
+// what lights up under the mouse. Changing the basemap wipes custom layers, so addOverlays is
+// safe to call again after every style load.
+import type { Map as MapLibre, ExpressionSpecification, GeoJSONSource } from "maplibre-gl";
+
+export const BASEMAPS = {
+  light: { label: "Light", url: "https://tiles.openfreemap.org/styles/positron" },
+  streets: { label: "Streets", url: "https://tiles.openfreemap.org/styles/liberty" },
+  dark: { label: "Dark", url: "https://tiles.openfreemap.org/styles/dark" },
+} as const;
+export type Basemap = keyof typeof BASEMAPS;
+
+// Zoom ladder. Below STATE_MAX the state is what you point at; then the district; from
+// LOCALITY_MIN the localities and projects take over and boundaries become thin outlines.
+export const STATE_MAX = 5;
+export const LOCALITY_MIN = 9;
+
+export const COLOURS = {
+  accent: "#0d9488",
+  accentDark: "#0f766e",
+  hover: "#0f766e",
+  boundary: "#5b6b73",
+  missing: "#b8c0c4",
+  metro: "#7c3aed",
+  metroPlanned: "#a78bfa",
+  poi: { school: "#2563eb", hospital: "#dc2626", mall: "#d97706", office: "#475569", dining: "#db2777" } as Record<string, string>,
+};
+
+// Price per sq ft ramp for localities. Values are generated estimates, and the legend says so.
+export const PRICE_STOPS: [number, string][] = [
+  [3000, "#d9f2ec"], [6000, "#99dccb"], [9000, "#4fb8a3"], [13000, "#1c8f7c"], [20000, "#0b5d52"],
+];
+
+const priceColour = [
+  "case", ["!=", ["typeof", ["get", "price_psf"]], "number"], COLOURS.missing,
+  ["interpolate", ["linear"], ["get", "price_psf"], ...PRICE_STOPS.flat()],
+] as unknown as ExpressionSpecification;
+
+const state = (key: string): ExpressionSpecification => ["boolean", ["feature-state", key], false];
+
+export interface OverlayData {
+  states?: GeoJSON.FeatureCollection;
+  districts?: GeoJSON.FeatureCollection;
+  localities?: GeoJSON.FeatureCollection;
+  metro?: GeoJSON.FeatureCollection;
+  pois?: GeoJSON.FeatureCollection;
+}
+
+const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+
+/** The layer under the label layers of the basemap, so our shapes sit below place names. */
+function beforeLabels(map: MapLibre): string | undefined {
+  return map.getStyle().layers.find((l) => l.type === "symbol")?.id;
+}
+
+export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): void {
+  const before = beforeLabels(map);
+  const ink = dark ? "#e2e8f0" : "#1f2a30";
+  const halo = dark ? "#0f172a" : "#ffffff";
+
+  for (const [id, fc] of Object.entries({ states: data.states, districts: data.districts, localities: data.localities,
+    metro: data.metro, pois: data.pois })) {
+    if (!map.getSource(id)) map.addSource(id, { type: "geojson", data: fc ?? EMPTY, promoteId: "id" });
+  }
+
+  // States: pointable below STATE_MAX, outlines stay visible beyond.
+  map.addLayer({ id: "states-fill", type: "fill", source: "states", maxzoom: STATE_MAX, paint: {
+    "fill-color": COLOURS.accent,
+    "fill-opacity": ["case", state("selected"), 0.22, state("hover"), 0.16, 0.0],
+  } }, before);
+  map.addLayer({ id: "states-line", type: "line", source: "states", paint: {
+    "line-color": ["case", state("selected"), COLOURS.accentDark, state("hover"), COLOURS.hover, COLOURS.boundary],
+    "line-width": ["interpolate", ["linear"], ["zoom"],
+      3, ["case", state("selected"), 2.6, state("hover"), 2.2, 0.6],
+      8, ["case", state("selected"), 2.6, state("hover"), 2.2, 1.4]],
+    "line-opacity": ["interpolate", ["linear"], ["zoom"], 3, 0.55, 9, 0.35],
+  } }, before);
+
+  // Districts: pointable from STATE_MAX to LOCALITY_MIN.
+  map.addLayer({ id: "districts-fill", type: "fill", source: "districts", minzoom: STATE_MAX, maxzoom: LOCALITY_MIN, paint: {
+    "fill-color": COLOURS.accent,
+    "fill-opacity": ["case", state("selected"), 0.2, state("hover"), 0.14, 0.0],
+  } }, before);
+  map.addLayer({ id: "districts-line", type: "line", source: "districts", minzoom: STATE_MAX - 0.5, paint: {
+    "line-color": ["case", state("selected"), COLOURS.accentDark, state("hover"), COLOURS.hover, COLOURS.boundary],
+    "line-width": ["case", state("selected"), 2.4, state("hover"), 2, 0.7],
+    "line-opacity": ["interpolate", ["linear"], ["zoom"], STATE_MAX - 0.5, 0, STATE_MAX, 0.5, 12, 0.3],
+    "line-dasharray": [3, 2],
+  } }, before);
+
+  // Localities: soft circles until we have locality shapes.
+  map.addLayer({ id: "localities-circle", type: "circle", source: "localities", minzoom: LOCALITY_MIN - 1.5, paint: {
+    "circle-color": priceColour,
+    "circle-radius": ["interpolate", ["linear"], ["zoom"], 7.5, 2.5, 10, 6, 13, 12, 16, 20],
+    "circle-opacity": ["interpolate", ["linear"], ["zoom"], 7.5, 0.0, 8.5, 0.75, 14, 0.55],
+    "circle-stroke-color": ["case", state("selected"), COLOURS.accentDark, state("hover"), COLOURS.hover, "#ffffff"],
+    "circle-stroke-width": ["case", state("selected"), 3, state("hover"), 2.5, 1],
+    "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 7.5, 0, 8.5, 0.9],
+  } });
+  map.addLayer({ id: "localities-label", type: "symbol", source: "localities", minzoom: 11.5, layout: {
+    "text-field": ["get", "name"], "text-size": 11.5, "text-offset": [0, 1.4], "text-anchor": "top",
+    "text-font": ["Noto Sans Regular"], "text-max-width": 9, "text-optional": true,
+  }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.4, "text-opacity": 0.85 } });
+
+  // Metro stations.
+  map.addLayer({ id: "metro-circle", type: "circle", source: "metro", minzoom: 10, paint: {
+    "circle-color": ["case", ["==", ["get", "status"], "open"], COLOURS.metro, "#ffffff"],
+    "circle-stroke-color": ["case", ["==", ["get", "status"], "open"], "#ffffff", COLOURS.metroPlanned],
+    "circle-stroke-width": ["case", state("hover"), 3, 1.6],
+    "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 3, 14, 6.5],
+  } });
+  map.addLayer({ id: "metro-label", type: "symbol", source: "metro", minzoom: 12.5, layout: {
+    "text-field": ["get", "name"], "text-size": 11, "text-offset": [0, 1.1], "text-anchor": "top",
+    "text-font": ["Noto Sans Regular"], "text-optional": true,
+  }, paint: { "text-color": COLOURS.metro, "text-halo-color": halo, "text-halo-width": 1.4 } });
+
+  // Places nearby, loaded for the visible area when the layer is on.
+  map.addLayer({ id: "pois-circle", type: "circle", source: "pois", minzoom: 12, paint: {
+    "circle-color": ["match", ["get", "category"],
+      ...Object.entries(COLOURS.poi).flat(), "#64748b"] as unknown as ExpressionSpecification,
+    "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 2.5, 16, 5.5],
+    "circle-stroke-color": "#ffffff", "circle-stroke-width": ["case", state("hover"), 2.4, 1],
+    "circle-opacity": 0.9,
+  } });
+  map.addLayer({ id: "pois-label", type: "symbol", source: "pois", minzoom: 15, layout: {
+    "text-field": ["get", "name"], "text-size": 10.5, "text-offset": [0, 0.9], "text-anchor": "top",
+    "text-font": ["Noto Sans Regular"], "text-optional": true, "text-max-width": 8,
+  }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.2, "text-opacity": 0.8 } });
+}
+
+export function setData(map: MapLibre, id: keyof OverlayData, fc: GeoJSON.FeatureCollection | undefined): void {
+  const source = map.getSource(id) as GeoJSONSource | undefined;
+  if (source && fc) source.setData(fc);
+}
+
+/** Layer groups the layer menu switches. */
+export const LAYER_GROUPS = {
+  boundaries: ["states-fill", "states-line", "districts-fill", "districts-line"],
+  localities: ["localities-circle", "localities-label"],
+  metro: ["metro-circle", "metro-label"],
+  pois: ["pois-circle", "pois-label"],
+  projects: [] as string[],
+} as const;
+export type LayerGroup = keyof typeof LAYER_GROUPS;
+
+/** Layers you can point at, in the order the top one wins. */
+export const POINTABLE = ["metro-circle", "pois-circle", "localities-circle", "districts-fill", "states-fill"];
