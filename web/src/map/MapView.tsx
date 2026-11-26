@@ -86,7 +86,14 @@ function padding(panelOpen: boolean) {
   return { top: 90, bottom: 40, left: 40, right: panelOpen ? 440 : 40 };
 }
 
-const STREET_3D = 15;  // the last-mile zoom, where 3D becomes the default
+// 3D at street level: the tilt rises from TILT_FROM to full at TILT_FULL, eased at both ends.
+const TILT_FROM = 13;
+const TILT_FULL = 15.5;
+const TILT_MAX = 55;
+function tiltFor(zoom: number): number {
+  const t = Math.max(0, Math.min(1, (zoom - TILT_FROM) / (TILT_FULL - TILT_FROM)));
+  return TILT_MAX * t * t * (3 - 2 * t);
+}
 
 export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, ranked, onReady, onHoverProject, hideTip, selection, focus, panelOpen, onSelect, onZoom }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -101,7 +108,6 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   const activeLines = useRef<string[]>([]);
   const buildingsRef = useRef(buildings3d);
   const tilted = useRef(false);
-  const atStreet = useRef(false);
   buildingsRef.current = buildings3d;
   const handlers = useRef({ onSelect, onZoom, onHoverProject });
   handlers.current = { onSelect, onZoom, onHoverProject };
@@ -192,26 +198,27 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       const z = map.getZoom();
       setZoom(z);
       handlers.current.onZoom?.(z);
-      // 3D is the default at street level: tilt on the way in, flatten on the way out. Only on
-      // crossing, so a buyer who flattens the map by hand at street level is left alone.
-      const street = z >= STREET_3D;
-      if (street === atStreet.current) return;
-      atStreet.current = street;
-      if (!buildingsRef.current) return;
-      if (street && map.getPitch() < 10) map.easeTo({ pitch: 55, duration: 700 });
-      if (!street && map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
     };
     map.on("zoomend", zoomed);
-    map.on("zoom", () => {
-      const z = map.getZoom();
-      setZoom(z);
-      // Zooming out of street level eases the tilt down with the zoom, flat by zoom 13. Never
-      // raises it, and leaves animated flights alone (changing pitch mid-flight would stop them).
-      if (!buildingsRef.current || map.isEasing() || z >= STREET_3D) return;
-      const most = 55 * Math.max(0, Math.min(1, (z - (STREET_3D - 2)) / 2));
-      if (map.getPitch() > most + 0.5) map.setPitch(most);
-      if (most === 0 && map.getBearing() !== 0) map.setBearing(0);
-    });
+    map.on("zoom", () => setZoom(map.getZoom()));
+    // 3D follows the zoom on every camera frame (wheel, pinch, buttons and flights alike): flat
+    // at zoom 13, rising smoothly to full tilt at 15.5. A buyer who tilts by hand keeps their
+    // tilt until they zoom back out to the flat range.
+    let manual = false;
+    let lastZoom = map.getZoom();
+    map.transformCameraUpdate = ({ zoom, pitch, bearing }) => {
+      if (!buildingsRef.current || zoom === undefined) return {};
+      const zoomingOut = zoom < lastZoom;
+      lastZoom = zoom;
+      if (zoom <= TILT_FROM) manual = false;
+      else if (pitch !== undefined && Math.abs(pitch - map.getPitch()) > 0.01 && Math.abs(pitch - tiltFor(zoom)) > 0.5
+        && Math.abs(zoom - map.getZoom()) < 1e-6) manual = true;  // pitch moved with no zoom: a hand tilt
+      if (manual) return {};
+      const update: { pitch: number; bearing?: number } = { pitch: tiltFor(zoom) };
+      // Leaving 3D, turn back to north along with the tilt.
+      if (zoomingOut && bearing && zoom < TILT_FULL) update.bearing = Math.abs(bearing) < 0.5 ? 0 : bearing * 0.85;
+      return update;
+    };
     return () => {
       map.remove();
       mapRef.current = null;
@@ -257,8 +264,8 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     if (map.getLayer("pois-label")) map.setPaintProperty("pois-label", "text-opacity", area ? 0.25 : 0.8);
   }, [ready, links]);
 
-  // 3D buildings: on by default, and they only show from zoom 14. The tilt follows street level
-  // (see zoomed above); here it changes only when the setting itself changes.
+  // 3D buildings: on by default, and they only show from zoom 14. The tilt follows the zoom
+  // (transformCameraUpdate above); here it changes only when the setting itself changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
@@ -267,9 +274,8 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     // Tilt only when the setting changes, so a flight already under way isn't interrupted.
     if (tilted.current === buildings3d) return;
     tilted.current = buildings3d;
-    atStreet.current = map.getZoom() >= STREET_3D;
-    if (buildings3d && atStreet.current) map.easeTo({ pitch: 55, duration: 600 });
-    if (!buildings3d && map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: 0, duration: 400 });
+    if (buildings3d) map.easeTo({ pitch: tiltFor(map.getZoom()), duration: 600 });
+    else if (map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: 0, duration: 400 });
   }, [ready, buildings3d, basemap]);
 
   // Layer visibility.
