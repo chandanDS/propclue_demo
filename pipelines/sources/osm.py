@@ -318,7 +318,10 @@ def _parse(payload: bytes, _params: dict) -> list[dict]:
 
 
 def _line_name(tags: dict) -> str:
-    return tags.get("name:en") or tags.get("name") or tags.get("ref") or "Metro line"
+    """'Purple Line (Whitefield (Kadugodi) → Challaghatta)' becomes 'Purple Line'. Each
+    direction is its own route in OpenStreetMap; the map only needs the line."""
+    name = tags.get("name:en") or tags.get("name") or tags.get("ref") or "Metro line"
+    return re.split(r"\s*[(:]", name, maxsplit=1)[0].strip() or name
 
 
 def _check(record: dict) -> str | None:
