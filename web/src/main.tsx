@@ -12,6 +12,8 @@ const Onboarding = lazy(() => import("./pages/Onboarding"));
 const Builders = lazy(() => import("./pages/Builders"));
 const MapPage = lazy(() => import("./pages/MapPage"));
 const Privacy = lazy(() => import("./pages/Privacy"));
+const PrivacyPolicy = lazy(() => import("./pages/Legal").then((m) => ({ default: m.PrivacyPolicy })));
+const Terms = lazy(() => import("./pages/Legal").then((m) => ({ default: m.Terms })));
 const Search = lazy(() => import("./pages/buyer/Search"));
 const ProjectPage = lazy(() => import("./pages/buyer/ProjectPage"));
 const Compare = lazy(() => import("./pages/buyer/Compare"));
@@ -53,6 +55,8 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/compare" element={<Compare />} />
                 <Route path="/me" element={<RequireAuth><Saved /></RequireAuth>} />
                 <Route path="/privacy" element={<RequireAuth><Privacy /></RequireAuth>} />
+                <Route path="/legal/privacy" element={<PrivacyPolicy />} />
+                <Route path="/legal/terms" element={<Terms />} />
                 <Route path="/builder" element={builder(<Enquiries />)} />
                 <Route path="/builder/portfolio" element={builder(<Portfolio />)} />
                 <Route path="/builder/campaigns" element={builder(<Campaigns />)} />

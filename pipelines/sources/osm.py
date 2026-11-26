@@ -10,15 +10,18 @@ on the map, and these tables stay separate from our own data.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import os
 import time
+from pathlib import Path
 
 import requests
 from shapely.geometry import LineString, MultiLineString
 from shapely.ops import linemerge
 
+from .. import routing
 from ..runner import Entity, Fact, Mapping, Output, Source
 
 OVERPASS_URLS = os.environ.get(
@@ -100,7 +103,15 @@ def _fetch(params: dict) -> tuple[bytes, str]:
 ROAD_CLASSES = {"motorway", "trunk", "primary"}
 RAIL_ROUTES = {"subway", "light_rail", "monorail"}
 # Bump when the subset's shape changes, so cached subsets are rebuilt.
-EXTRACT_VERSION = 3
+EXTRACT_VERSION = 4
+
+
+def _md5(path) -> str:
+    digest = hashlib.md5()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _wanted(tags: dict) -> str | None:
@@ -152,7 +163,7 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
     if cache.exists():
         cached = json.loads(cache.read_text())
         if cached.get("md5") == md5 and cached.get("boxes") == boxes and cached.get("version") == EXTRACT_VERSION \
-                and os.path.exists(cached["subset"]):
+                and os.path.exists(cached["subset"]) and (db.RAW_ROOT / region / routing.GRAPH_FILE).exists():
             with open(cached["subset"], "rb") as handle:
                 return handle.read(), "json"
 
@@ -161,17 +172,24 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
             return False
         return any(b[0] <= lat <= b[2] and b[1] <= lon <= b[3] for b in boxes)
 
-    handle, path = tempfile.mkstemp(suffix=".osm.pbf", dir=os.environ.get("PROPCLUE_TMP"))
-    os.close(handle)
+    # A copy already on disk (PROPCLUE_OSM_CACHE) is used when its checksum matches Geofabrik's.
+    kept = Path(os.environ["PROPCLUE_OSM_CACHE"]) / Path(path_part).name if os.environ.get("PROPCLUE_OSM_CACHE") else None
+    if kept is not None and kept.exists() and _md5(kept) == md5:
+        path = str(kept)
+    else:
+        kept = None
+        handle, path = tempfile.mkstemp(suffix=".osm.pbf", dir=os.environ.get("PROPCLUE_TMP"))
+        os.close(handle)
     try:
-        digest = hashlib.md5()
-        with requests.get(url, headers=HEADERS, stream=True, timeout=600) as response, open(path, "wb") as out:
-            response.raise_for_status()
-            for chunk in response.iter_content(1 << 20):
-                out.write(chunk)
-                digest.update(chunk)
-        if digest.hexdigest() != md5:
-            raise ValueError("The downloaded extract does not match Geofabrik's checksum")
+        if kept is None:
+            digest = hashlib.md5()
+            with requests.get(url, headers=HEADERS, stream=True, timeout=600) as response, open(path, "wb") as out:
+                response.raise_for_status()
+                for chunk in response.iter_content(1 << 20):
+                    out.write(chunk)
+                    digest.update(chunk)
+            if digest.hexdigest() != md5:
+                raise ValueError("The downloaded extract does not match Geofabrik's checksum")
 
         # Metro and light rail routes: name, line number, colour and status from the route
         # relation, stations from its stop members, track from its member ways.
@@ -213,6 +231,7 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
         lat_arr, lon_arr = np.frombuffer(lats, dtype=np.float64)[order], np.frombuffer(lons, dtype=np.float64)[order]
 
         roads, tracks = [], {}
+        edges = routing.EdgeCollector()
         park_parts: dict[int, tuple[float, float, int]] = {}
         for way in osmium.FileProcessor(path, osmium.osm.WAY):
             in_route = way.id in route_ways
@@ -228,13 +247,18 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
                     slots = slots[sorted_ids[slots] == refs]
                     if len(slots):
                         park_parts[way.id] = (float(lat_arr[slots].sum()), float(lon_arr[slots].sum()), len(slots))
-            if kind is None:
+            drivable = tags.get("highway") in routing.SPEEDS
+            if kind is None and not drivable:
                 continue
             refs = np.fromiter((n.ref for n in way.nodes), dtype=np.int64)
             if not len(refs) or not len(sorted_ids):
                 continue
             slots = np.clip(np.searchsorted(sorted_ids, refs), 0, len(sorted_ids) - 1)
             found = sorted_ids[slots] == refs
+            if drivable:
+                edges.add(tags, slots, found)
+            if kind is None:
+                continue
             if not found.any():
                 continue
             points = [{"lat": round(float(lat_arr[s]), 7), "lon": round(float(lon_arr[s]), 7)} for s in slots[found]]
@@ -253,8 +277,10 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
             if n:
                 centre = {"lat": sum(part[0] for part in parts) / n, "lon": sum(part[1] for part in parts) / n}
                 places.append({"type": "relation", "id": rel["id"], "center": centre, "tags": rel["tags"]})
+        graph = routing.EdgeCollector.save(edges, db.RAW_ROOT / region / routing.GRAPH_FILE, lat_arr, lon_arr)
     finally:
-        os.remove(path)
+        if kept is None:
+            os.remove(path)
 
     places.sort(key=lambda e: (e["type"], e["id"]))
     roads.sort(key=lambda e: e["id"])
@@ -266,7 +292,7 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
     lines.sort(key=lambda e: e["id"])
     station_lines = {str(ref): ids for ref, ids in stop_lines.items()}
     payload = json.dumps({"extract": url, "md5": md5, "cities": cities, "version": EXTRACT_VERSION,
-                          "places": places, "roads": roads, "metro_lines": lines, "station_lines": station_lines},
+                          "places": places, "roads": roads, "road_graph": graph, "metro_lines": lines, "station_lines": station_lines},
                          sort_keys=True).encode()
     subset = db.RAW_ROOT / region / "latest-subset.json"
     subset.parent.mkdir(parents=True, exist_ok=True)

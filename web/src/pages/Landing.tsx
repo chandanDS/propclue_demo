@@ -236,6 +236,7 @@ export default function Landing() {
           <div><b>Your account</b>{user ? <><Link to={homeFor(user.role)}>Home</Link><Link to="/privacy">Privacy</Link></> : <><Link to="/signin">Sign in</Link><Link to="/signup">Create account</Link></>}</div>
           <div><b>For builders</b><Link to="/signup">List your projects</Link><Link to="/signin?next=/builder">Builder sign in</Link></div>
         </div>
+        <p className="foot-legal"><Link to="/legal/privacy">Privacy policy</Link> · <Link to="/legal/terms">Terms of use</Link></p>
         <p className="foot-credits">Boundaries: DataMeet (CC BY 4.0) and the GBA ward map via OpenCity. Places and metro: © OpenStreetMap contributors. Basemap: OpenFreeMap. Some figures are generated estimates and are labelled as such.</p>
       </footer>
     </div>

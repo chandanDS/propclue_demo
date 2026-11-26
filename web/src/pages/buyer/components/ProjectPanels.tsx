@@ -83,14 +83,13 @@ export function Nearby({ listing, project }: { listing: ListingDetail; project: 
             return (
               <div key={key} className={`row ${p ? "" : "na"}`}>
                 <dt>{label}</dt>
-                <dd>{p ? <>{p.name} · {kmText(p.km)}{p.minutes ? ` · about ${p.minutes} min by road` : ""}</> : "None found within 9 km"}</dd>
+                <dd>{p ? <>{p.name} · {kmText(p.road_km ?? p.km)}{p.road_km != null ? " by road" : ""}{p.minutes ? ` · ${p.method === "routed" ? "" : "about "}${p.minutes} min${p.method === "routed" ? " drive" : ", estimated"}` : ""}</> : "None found within 9 km"}</dd>
               </div>
             );
           })}
         </dl>
         <p className="fine">
-          Worked out {project?.nearby?.computed_at ? when(project.nearby.computed_at) : "recently"}. Distances are straight-line from the
-          project's map point. Times are estimates until road routing is added. Map data from OpenStreetMap.
+          Worked out {project?.nearby?.computed_at ? when(project.nearby.computed_at) : "recently"}. {project?.nearby?.method} Map data from OpenStreetMap.
         </p>
       </div>
     );

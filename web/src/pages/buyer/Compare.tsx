@@ -1,4 +1,4 @@
-// Compare up to four projects or three areas side by side. The link carries the selection
+// Compare up to four projects or four areas side by side. The link carries the selection
 // (?projects=1,2 or ?areas=a,b), so a comparison can be shared and opened signed out.
 // Ported from app.show_compare, compare_ui.render_project_compare and render_compare.
 import { useEffect, useState } from "react";
@@ -6,9 +6,10 @@ import { Link, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { http, qs } from "../../lib/http";
 import { useBuyerProfile } from "../../lib/profile";
+import { Disclaimer } from "../Legal";
 import { AppShell, PageTitle } from "../../shell/AppShell";
 import { Button, Empty, ErrorNote, Field, Select, Spinner, Tabs, useToast } from "../../ui/kit";
-import { cityFor, TRAY_MAX, useBuyerAction, useTray, type City, type ListingCard, type MatrixSection } from "./components/data";
+import { cityFor, TRAY_MAX, useBuyerAction, useTray, writeAreaTray, type City, type ListingCard, type MatrixSection } from "./components/data";
 import { Matrix } from "./components/Matrix";
 import { NeedsPanel } from "./components/Needs";
 import "./buyer.css";
@@ -16,7 +17,7 @@ import "./buyer.css";
 type Mode = "projects" | "areas";
 interface ProjectHead { id: number; name: string; area: string; city: string; builder: string | null; photo: string | null; representative_photo: boolean; has_sample: boolean }
 interface AreaHead { slug: string; name: string; city: string; source: string; generated: boolean }
-const AREA_MAX = 3;
+const AREA_MAX = 4;
 
 function ids(value: string | null): number[] {
   return (value ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
@@ -36,10 +37,11 @@ export default function Compare() {
     <AppShell>
       <PageTitle title="Compare" actions={<Button onClick={share}>Copy link</Button>}>
         {mode === "projects" ? "Up to four projects side by side. The highlight in each row shows a fact, like the lowest price. Which one suits you depends on what you need."
-          : "Up to three areas side by side, with the stronger figure in green and the weaker in red."}
+          : "Up to four areas side by side, with the stronger figure in green and the weaker in red."}
       </PageTitle>
       <Tabs tabs={[["projects", "Projects"], ["areas", "Areas"]]} value={mode} onChange={setMode} />
       {mode === "projects" ? <Projects /> : <Areas />}
+      <Disclaimer />
     </AppShell>
   );
 }
@@ -103,7 +105,7 @@ function Areas() {
   const toast = useToast();
   const client = useQueryClient();
   const selected = (params.get("areas") ?? "").split(",").filter(Boolean).slice(0, AREA_MAX);
-  const choose = (next: string[]) => setParams({ areas: next.join(",") }, { replace: true });
+  const choose = (next: string[]) => { writeAreaTray(next); setParams({ areas: next.join(",") }, { replace: true }); };
   const [city, setCity] = useState("");
   const list = useQuery({ queryKey: ["areas", city], queryFn: () => http.get<{ items: { slug: string; name: string; city: string; projects: number }[]; cities: City[] }>(`/api/areas${qs({ city })}`), placeholderData: keepPreviousData });
   useEffect(() => {
@@ -132,7 +134,7 @@ function Areas() {
           <Field label="City">
             <Select value={city} onChange={(e) => setCity(e.target.value)} options={[["", "All cities"], ...(list.data?.cities ?? []).map((c) => [c.slug, c.name] as [string, string])]} />
           </Field>
-          <Field label={selected.length >= AREA_MAX ? "Three areas is the most you can compare" : "Add an area"}>
+          <Field label={selected.length >= AREA_MAX ? "Four areas is the most you can compare" : "Add an area"}>
             <Select value="" disabled={selected.length >= AREA_MAX} onChange={(e) => e.target.value && choose([...selected, e.target.value])}
               options={[["", list.isPending ? "Loading areas" : "Pick an area"], ...options]} />
           </Field>
@@ -140,7 +142,7 @@ function Areas() {
         {selected.length >= 2 && <Button tone="primary" onClick={saveComparison}>Save this comparison</Button>}
       </div>
       {!selected.length ? (
-        <Empty title="No areas to compare yet">Add up to three areas above to see them side by side.</Empty>
+        <Empty title="No areas to compare yet">Add up to four areas above to see them side by side.</Empty>
       ) : q.isPending ? <Spinner label="Loading the comparison" /> : q.isError ? <ErrorNote error={q.error} /> : (
         <>
           <Matrix

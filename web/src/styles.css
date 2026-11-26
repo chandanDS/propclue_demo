@@ -603,3 +603,5 @@ button { font: inherit; color: inherit; }
 .pp-none { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-2); }
 .pp-link { margin-top: 6px; font-size: 13px; font-weight: 650; color: var(--accent-ink); }
 .pp-src { font-size: 11px; color: var(--ink-2); }
+.panel-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; }

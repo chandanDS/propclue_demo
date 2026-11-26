@@ -1,9 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router";
+import { http } from "../lib/http";
+import { Button, useToast } from "../ui/kit";
+import { AREA_TRAY_MAX, readAreaTray, useBuyerAction, writeAreaTray } from "../pages/buyer/components/data";
 import { api, type Crumb, type Field, type LocalityDetail, type PlaceDetail, type ProjectDetail } from "../api";
 import { count, fieldText, km, LEVEL_NAME, rupees } from "../format";
 import type { Selection } from "../map/MapView";
 import type { Amenity } from "../lib/profile";
 import { AreaFit, Fit } from "./Fit";
+import { Disclaimer } from "../pages/Legal";
 import { ProjectHero } from "./ProjectHero";
 import { scoreHome } from "../lib/score";
 
@@ -195,22 +200,49 @@ function ProjectBody({ data, fit }: { data: ProjectDetail; fit: FitProps }) {
               <div className={`row ${place ? "" : "na"}`} key={key}>
                 <dt>{label}</dt>
                 <dd>
-                  {place ? <>{place.name || "Unnamed"} · {km(place.km)}{place.minutes ? ` · ${place.minutes} min` : ""}</> : "Not available"}
-                  {place && <Method method="derived" />}
+                  {place ? <>{place.name || "Unnamed"} · {km(place.road_km ?? place.km)}{place.road_km != null ? " by road" : ""}{place.minutes ? ` · ${place.minutes} min` : ""}</> : "Not available"}
+                  {place && <Method method={place.method === "routed" ? "derived" : "estimated"} />}
                 </dd>
               </div>
             );
           })}
         </dl>
         <p className="fine">
-          {data.nearby ? "Straight-line distance from OpenStreetMap, with an estimated drive time." : "Nearby places haven't been worked out for this project yet."}
+          {data.nearby ? data.nearby.method : "Nearby places haven't been worked out for this project yet."}
         </p>
       </section>
       <section>
         <h3>Project facts</h3>
         <FieldRows fields={data.fields} skip={["name", "location", ...Object.keys(NEARBY_LABEL).map((k) => `nearest_${k}`)]} />
       </section>
+      <Disclaimer />
     </>
+  );
+}
+
+function AreaActions({ slug, name }: { slug: string; name: string }) {
+  const navigate = useNavigate();
+  const guard = useBuyerAction();
+  const toast = useToast();
+  const client = useQueryClient();
+  const compare = () => {
+    const now = readAreaTray().filter((s) => s !== slug);
+    const next = [...now.slice(-(AREA_TRAY_MAX - 1)), slug];
+    writeAreaTray(next);
+    navigate(`/compare?areas=${next.map(encodeURIComponent).join(",")}`);
+  };
+  const save = () => guard(async () => {
+    try {
+      await http.put(`/api/me/saved-areas/${encodeURIComponent(slug)}`);
+      toast(`Saved ${name} to your areas.`);
+      client.invalidateQueries({ queryKey: ["saved"] });
+    } catch (e) { toast((e as Error).message, "bad"); }
+  });
+  return (
+    <div className="panel-actions">
+      <Button tone="secondary" size="sm" onClick={compare}>Compare with other areas</Button>
+      <Button tone="ghost" size="sm" onClick={save}>Save area</Button>
+    </div>
   );
 }
 
@@ -223,6 +255,7 @@ function LocalityBody({ data, onSelect, fit }: { data: LocalityDetail; fit: FitP
     <>
       {generated && <p className="notice">Most figures for this locality are generated estimates. Check them before you rely on them.</p>}
       {data.boundary && <p className="fine">Area on the map: {data.boundary.note}</p>}
+      <AreaActions slug={data.id} name={data.name} />
       <div className="stats">
         <Stat label="Price per sq ft" value={price ? rupees(price) : null} />
         <Stat label="Rental yield" value={yieldPct ? `${yieldPct}%` : null} />
@@ -243,6 +276,7 @@ function LocalityBody({ data, onSelect, fit }: { data: LocalityDetail; fit: FitP
         <h3>Locality facts</h3>
         <FieldRows fields={data.fields} skip={["name", "location"]} />
       </section>
+      <Disclaimer />
     </>
   );
 }

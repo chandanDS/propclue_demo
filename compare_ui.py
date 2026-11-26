@@ -17,7 +17,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-MAX_AREAS = 3
+MAX_AREAS = 4
 GRADE_ORDER = {"A+": 6, "A": 5, "A-": 4, "B+": 3, "B": 2, "B-": 1, "C": 0}
 LEVEL_ORDER = {"very low": 0, "low": 1, "moderate": 2, "medium": 2, "high": 3, "very high": 4}
 

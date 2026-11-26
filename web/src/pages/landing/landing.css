@@ -131,3 +131,6 @@
 
 .not-yet { margin: 0 auto; max-width: 900px; padding: 14px 18px; border-radius: 14px; background: var(--gen-soft); color: #6b4700; font-size: 14px; }
 .not-yet b { color: #5a3c00; }
+.foot-legal { max-width: 1160px; margin: 24px auto 0; font-size: 13px; }
+.foot-legal a { color: #b8c7cc; }
+.foot-legal a:hover { color: #fff; }

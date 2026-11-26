@@ -201,3 +201,16 @@ export function cityFor(name: string | undefined, cities: City[]): string {
 export function mapLink(pipelineId: string): string {
   return `/map?at=project:${encodeURIComponent(pipelineId)}`;
 }
+
+// Areas picked for comparison, kept on this device so "Compare" on the map adds to the same set.
+const AREA_TRAY_KEY = "pc.compare.areas";
+export const AREA_TRAY_MAX = 4;
+export function readAreaTray(): string[] {
+  try {
+    const slugs = JSON.parse(localStorage.getItem(AREA_TRAY_KEY) ?? "[]");
+    return Array.isArray(slugs) ? slugs.filter((s) => typeof s === "string").slice(0, AREA_TRAY_MAX) : [];
+  } catch { return []; }
+}
+export function writeAreaTray(slugs: string[]) {
+  try { localStorage.setItem(AREA_TRAY_KEY, JSON.stringify(slugs.slice(0, AREA_TRAY_MAX))); } catch { /* private mode */ }
+}

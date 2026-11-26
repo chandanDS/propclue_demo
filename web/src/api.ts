@@ -46,7 +46,10 @@ export interface LocalityDetail {
   projects: { id: string; name: string }[];
 }
 
-export interface NearbyPlace { km: number; minutes?: number; name: string; osm_id?: string; lat?: number; lon?: number; status?: string }
+export interface NearbyPlace {
+  km: number; minutes?: number; road_km?: number; method?: "routed" | "estimated"; name: string; osm_id?: string;
+  lat?: number; lon?: number; status?: string;
+}
 
 export interface ProjectDetail {
   id: string;

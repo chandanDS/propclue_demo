@@ -82,6 +82,15 @@ export default function Search() {
     if (next.city || next.budget || next.size) { setFilters(next); setFromProfile(true); }
   }, [cities, profile]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Preferences that match nothing would greet the buyer with an empty page. Widen them one
+  // step at a time (budget, then size) and say what changed.
+  const [widened, setWidened] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fromProfile || settled !== params.toString() || result.isFetching || !result.data || result.data.items.length) return;
+    if (filters.budget) { setFilters({ ...filters, budget: "" }); setWidened("Nothing matched your budget, so this shows every budget."); }
+    else if (filters.size) { setFilters({ ...filters, size: "" }); setWidened("Nothing matched your budget or size, so this shows every budget and size."); }
+  }, [fromProfile, settled, result.isFetching, result.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Typing filters as you go. A search is saved to your recent ones on Enter, or once you pause.
   const historyCity = filters.city;
   const recent = useQuery({
@@ -134,7 +143,7 @@ export default function Search() {
             <b>Filters{count > 0 && <em>{count}</em>}</b>
             {count > 0 && <button type="button" className="b-fclear" onClick={resetAll}>Reset all</button>}
           </div>
-          {fromProfile && <p className="b-from-profile">Starting from your preferences. Change anything.</p>}
+          {fromProfile && <p className="b-from-profile">{widened ?? "Starting from your preferences."} Change anything.</p>}
           {panel(filters, setFilters)}
         </aside>
 

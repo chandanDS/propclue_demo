@@ -102,7 +102,7 @@ export function AccountMenu() {
           {user.role === "buyer" && <Link to="/me" onClick={() => setOpen(false)}>Saved and requests</Link>}
           {user.role === "buyer" && <Link to={`/start?edit=1&next=${encodeURIComponent(window.location.pathname + window.location.search)}`} onClick={() => setOpen(false)}>Your preferences</Link>}
           <Link to="/privacy" onClick={() => setOpen(false)}>Privacy and sign-in</Link>
-          <button type="button" onClick={async () => { setOpen(false); await signOut(); navigate("/"); }}>Sign out</button>
+          <button type="button" onClick={async () => { setOpen(false); await signOut(); window.location.replace("/"); }}>Sign out</button>
         </div>
       )}
     </div>

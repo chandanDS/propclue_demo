@@ -194,6 +194,7 @@ export default function Builders() {
           <div><b>For buyers</b><Link to="/">Home</Link><Link to="/map">Map</Link><Link to="/search">Search homes</Link></div>
           <div><b>Partners</b><Link to="/signup?role=partner">Channel partner sign-up</Link></div>
         </div>
+        <p className="foot-legal"><Link to="/legal/privacy">Privacy policy</Link> · <Link to="/legal/terms">Terms of use</Link></p>
         <p className="foot-credits">Boundaries: DataMeet (CC BY 4.0) and the GBA ward map via OpenCity. Places and metro: © OpenStreetMap contributors. Basemap: OpenFreeMap.</p>
       </footer>
     </div>

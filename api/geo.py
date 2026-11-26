@@ -117,6 +117,21 @@ def _number(fact: dict | None) -> float | None:
         return None
 
 
+def source_name(source_id: str | None) -> str | None:
+    """The registry's readable name for a source id, so the page never shows an internal id."""
+    if not source_id:
+        return None
+    global _SOURCE_NAMES
+    if _SOURCE_NAMES is None:
+        from pipelines.ondemand import CONTEXT
+        from pipelines.sources import ALL
+        _SOURCE_NAMES = {s.id: s.name for s in [*ALL, CONTEXT]}
+    return _SOURCE_NAMES.get(source_id, source_id)
+
+
+_SOURCE_NAMES: dict[str, str] | None = None
+
+
 def fields(entity: str, facts: dict[str, dict]) -> list[dict]:
     """Every field title in the target schema, with its value or None."""
     out = []
@@ -125,7 +140,7 @@ def fields(entity: str, facts: dict[str, dict]) -> list[dict]:
         out.append({"key": key, "label": label, "type": kind, "required": required,
                     "value": fact["value"] if fact else None,
                     "method": fact["method"] if fact else None,
-                    "source": fact["source"] if fact else None,
+                    "source": source_name(fact["source"]) if fact else None,
                     "as_of": fact["as_of"] if fact else None})
     return out
 

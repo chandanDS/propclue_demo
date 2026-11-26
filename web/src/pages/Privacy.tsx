@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth";
 import { http } from "../lib/http";
@@ -28,6 +28,16 @@ export default function Privacy() {
       toast("Your choices are saved, with the time you made them.");
     } catch (e) { toast((e as Error).message, "bad"); } finally { setBusy(false); }
   };
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const remove = async () => {
+    setDeleting(true);
+    try {
+      await http.post("/api/me/delete");
+      try { for (const key of Object.keys(localStorage)) if (key.startsWith("pc.")) localStorage.removeItem(key); } catch { /* nothing kept */ }
+      window.location.replace("/");
+    } catch (e) { toast((e as Error).message, "bad"); setDeleting(false); }
+  };
   const everywhere = async () => {
     await http.post("/api/auth/signout-everywhere");
     setUser(null);
@@ -36,7 +46,7 @@ export default function Privacy() {
 
   return (
     <AppShell>
-      <PageTitle title="Privacy and sign-in">Choose what PropClue may do with your data. Every change is kept with its date.</PageTitle>
+      <PageTitle title="Privacy and sign-in">Choose what PropClue may do with your data. Every change is kept with its date. Read the <Link to="/legal/privacy">privacy policy</Link>.</PageTitle>
       {q.isPending ? <Spinner /> : q.isError ? <ErrorNote error={q.error} /> : (
         <div className="two-col">
           <Card className="stack">
@@ -52,6 +62,22 @@ export default function Privacy() {
             <h2 className="card-title">Signed-in devices</h2>
             <p className="muted">PropClue keeps you signed in for 14 days on each device where you ticked "Keep me signed in". If you used a shared or lost device, sign out everywhere. You'll need to sign in again here too.</p>
             <div><Button tone="danger" onClick={everywhere}>Sign out on all devices</Button></div>
+          </Card>
+          <Card className="stack span-2">
+            <h2 className="card-title">Your data</h2>
+            <p className="muted">Download everything PropClue holds about you as a JSON file: your account, answers, saved homes and areas, searches, requests and choices.</p>
+            <div><a className="btn btn-secondary btn-md" href="/api/me/export" download>Download my data</a></div>
+            {!confirming ? (
+              <div><Button tone="danger" onClick={() => setConfirming(true)}>Delete my account</Button></div>
+            ) : (
+              <div className="stack">
+                <p className="notice">Deleting removes your sign-in, answers, saved homes and areas, searches and notifications. Builders you contacted keep the request on their board, without your name, phone or email. This can't be undone.</p>
+                <div className="row-actions">
+                  <Button tone="danger" busy={deleting} onClick={remove}>Delete my account for good</Button>
+                  <Button tone="ghost" onClick={() => setConfirming(false)}>Keep my account</Button>
+                </div>
+              </div>
+            )}
           </Card>
           <Card className="stack span-2">
             <h2 className="card-title">History</h2>

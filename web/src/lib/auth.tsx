@@ -35,6 +35,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await http.post("/api/auth/signout");
     setUser(null);
     client.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "places" });
+    // Leave nothing of this account on a shared device: answers, compare lists and saved views.
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith("pc.")) localStorage.removeItem(key);
+    } catch { /* storage blocked: nothing was kept */ }
   };
   return (
     <Context.Provider value={{ user: me.data?.user ?? null, loading: me.isPending, setUser, signOut }}>

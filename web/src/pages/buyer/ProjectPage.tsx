@@ -5,6 +5,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { priceRange } from "../../format";
 import { http } from "../../lib/http";
+import { Disclaimer } from "../Legal";
 import { AppShell } from "../../shell/AppShell";
 import { Badge, Button, Card, Empty, ErrorNote, Spinner, Tabs } from "../../ui/kit";
 import { CompareTray } from "./components/CompareTray";
@@ -35,6 +36,7 @@ export default function ProjectPage() {
         : q.isError ? <ErrorNote error={q.error} />
         : <Project listing={q.data} />}
       <CompareTray />
+      <Disclaimer />
     </AppShell>
   );
 }

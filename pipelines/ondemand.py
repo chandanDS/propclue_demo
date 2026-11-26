@@ -21,8 +21,19 @@ from .sources.osm import OSM_NEARBY
 CATEGORIES = ["school", "hospital", "mall", "dining", "office", "park"]
 RADIUS_DEG = 0.08     # about 9 km of latitude; enough to find the nearest of each kind
 ROAD_FACTOR = 1.35    # roads are longer than the straight line
-CITY_SPEED_KMPH = 22  # a typical Bengaluru daytime average; replaced by routing later (T105)
-METHOD_NOTE = f"Straight line x {ROAD_FACTOR} at {CITY_SPEED_KMPH} km/h. An estimate until routing replaces it."
+CITY_SPEED_KMPH = 22  # a typical Bengaluru daytime average; the fallback when routing can't reach (T105)
+METHOD_NOTE = f"Straight line x {ROAD_FACTOR} at {CITY_SPEED_KMPH} km/h. An estimate, used where road routing isn't available."
+
+
+def method_note(nearest: dict) -> str:
+    """How the times were worked out, in words for the page."""
+    from .routing import METHOD_NOTE as ROUTED
+    methods = {item.get("method") for item in nearest.values() if item.get("minutes")}
+    if methods == {"routed"}:
+        return ROUTED
+    if "routed" in methods:
+        return f"{ROUTED} Where a place couldn't be routed: {METHOD_NOTE}"
+    return METHOD_NOTE
 
 
 def enqueue(kind: str, subject_id: str, requested_by: str | None = None) -> int | None:
@@ -65,9 +76,16 @@ def _nearby(conn, lat: float, lon: float, types: tuple[str, ...]):
          "w": lon - RADIUS_DEG, "e": lon + RADIUS_DEG}).all()
 
 
-def nearest_to(conn, lat: float, lon: float, within_km: float = 1.0) -> tuple[dict, dict]:
-    """Nearest place of each kind to a point, and how many of each lie within `within_km`."""
-    nearest: dict[str, dict] = {}
+CANDIDATES = 8  # routed: try this many of the straight-line nearest, and keep the quickest
+
+
+def nearest_to(conn, lat: float, lon: float, within_km: float = 1.0, route: bool = False) -> tuple[dict, dict]:
+    """Nearest place of each kind to a point, and how many of each lie within `within_km`.
+
+    With `route`, the place kept is the quickest to drive to on the OSM road graph, with routed
+    minutes and road km. Without it, or where the graph doesn't reach, it is the nearest in a
+    straight line with estimated minutes. Each item's `method` says which."""
+    found: dict[str, list[dict]] = {}
     counts: dict[str, int] = {}
     for row in _nearby(conn, lat, lon, ("poi", "metro_station")):
         kind = "metro" if row.entity_type == "metro_station" else (row.attrs or {}).get("category")
@@ -76,21 +94,50 @@ def nearest_to(conn, lat: float, lon: float, within_km: float = 1.0) -> tuple[di
         km = _km(lat, lon, row.lat, row.lon)
         if km <= within_km:
             counts[kind] = counts.get(kind, 0) + 1
-        if kind not in nearest or km < nearest[kind]["km"]:
-            nearest[kind] = {"name": row.name or "Unnamed", "km": round(km, 2), "minutes": _minutes(km),
-                             "osm_id": row.entity_id, "lat": row.lat, "lon": row.lon}
-    # Distance to a road line, in km, on a local flat projection.
+        found.setdefault(kind, []).append({"name": row.name or "Unnamed", "km": round(km, 2), "osm_id": row.entity_id,
+                                            "lat": row.lat, "lon": row.lon})
+    # Distance to a road line, in km, on a local flat projection; the target is its closest point.
     scale = math.cos(math.radians(lat))
     here = Point(lon * scale * 111.32, lat * 110.57)
     for row in _nearby(conn, lat, lon, ("road",)):
         coords = (row.geometry or {}).get("coordinates") or []
         if len(coords) < 2:
             continue
-        km = LineString([(x * scale * 111.32, y * 110.57) for x, y in coords]).distance(here)
-        if "major_road" not in nearest or km < nearest["major_road"]["km"]:
-            nearest["major_road"] = {"name": row.name or (row.attrs or {}).get("class", "Major road"),
-                                     "km": round(km, 2), "road_class": (row.attrs or {}).get("class"),
-                                     "osm_id": row.entity_id}
+        line = LineString([(x * scale * 111.32, y * 110.57) for x, y in coords])
+        km = line.distance(here)
+        point = line.interpolate(line.project(here))
+        found.setdefault("major_road", []).append({
+            "name": row.name or (row.attrs or {}).get("class", "Major road"), "km": round(km, 2),
+            "road_class": (row.attrs or {}).get("class"), "osm_id": row.entity_id,
+            "lat": point.y / 110.57, "lon": point.x / scale / 111.32})
+
+    reach = None
+    if route:
+        from . import routing
+        try:
+            reach = routing.reach_from(lat, lon)
+        except Exception:  # a missing or broken graph falls back to the estimate, never fails the page
+            reach = None
+    nearest: dict[str, dict] = {}
+    for kind, items in found.items():
+        items.sort(key=lambda item: item["km"])
+        best = None
+        if reach is not None:
+            for item in items[:CANDIDATES]:
+                trip = reach.to(item["lat"], item["lon"])
+                if trip and (best is None or trip["seconds"] < best[1]["seconds"]):
+                    best = (item, trip)
+        if best:
+            item, trip = best
+            nearest[kind] = {**item, "minutes": trip["minutes"], "road_km": trip["road_km"], "method": "routed"}
+        else:
+            item = items[0]
+            nearest[kind] = {**item, "method": "estimated"}
+            if kind != "major_road":
+                nearest[kind]["minutes"] = _minutes(item["km"])
+        if kind == "major_road":
+            nearest[kind].pop("lat", None)
+            nearest[kind].pop("lon", None)
     return nearest, counts
 
 
@@ -99,19 +146,20 @@ def compute(conn, project_id: str) -> dict:
                                 "AND entity_id = :p"), {"p": project_id}).first()
     if project is None or project.lat is None:
         raise ValueError(f"{project_id} has no location, so nothing nearby can be worked out")
-    nearest, _counts = nearest_to(conn, project.lat, project.lon)
+    nearest, _counts = nearest_to(conn, project.lat, project.lon, route=True)
     for item in nearest.values():
         item.pop("lat", None)
         item.pop("lon", None)
     return {"project_id": project_id, "project": project.name, "lat": project.lat, "lon": project.lon,
-            "nearest": nearest, "method": METHOD_NOTE}
+            "nearest": nearest, "method": method_note(nearest)}
 
 
 def _to_schema(records: list[dict], _params: dict) -> Output:
     out = Output()
     for record in records:
         for kind, item in record["nearest"].items():
-            out.facts.append(Fact("project", record["project_id"], f"nearest_{kind}", item, "estimated", "km"))
+            method = "derived" if item.get("method") == "routed" else "estimated"
+            out.facts.append(Fact("project", record["project_id"], f"nearest_{kind}", item, method, "km"))
     return out
 
 
@@ -120,7 +168,7 @@ CONTEXT = Source(
     url="Worked out from loaded OpenStreetMap places", licence="Ours, built on ODbL data",
     access="Runs when a project page asks", levels="Project", cycle_hours=None, status="active",
     notes=METHOD_NOTE,
-    maps=[Mapping(f"nearest {kind}", f"project.nearest_{kind}", "Name, km and estimated minutes")
+    maps=[Mapping(f"nearest {kind}", f"project.nearest_{kind}", "Name, km, and minutes routed on OSM roads (estimated where routing can't reach)")
           for kind in CATEGORIES + ["metro"]]
     + [Mapping("nearest motorway, trunk or primary road", "project.nearest_major_road", "Name and km")],
     fetch=lambda params: (json.dumps(params["computed"], sort_keys=True).encode(), "json"),
@@ -151,7 +199,7 @@ def handle(job) -> dict:
             VALUES (:p, CAST(:c AS jsonb), :m, now(), :j)
             ON CONFLICT (project_id) DO UPDATE SET context = EXCLUDED.context, method = EXCLUDED.method,
                 computed_at = now(), job_id = EXCLUDED.job_id
-        """), {"p": job.subject_id, "c": json.dumps(computed["nearest"]), "m": METHOD_NOTE, "j": job.id})
+        """), {"p": job.subject_id, "c": json.dumps(computed["nearest"]), "m": computed["method"], "j": job.id})
     steps.append(f"worked out {len(computed['nearest'])} nearest places")
     return {"steps": steps, "nearest": len(computed["nearest"]), "run": result.get("run_id")}
 

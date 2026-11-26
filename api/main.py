@@ -20,7 +20,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import accounts, builder, buyer, geo
+from . import accounts, builder, buyer, geo, my_data
 from .deps import CSRF_HEADER
 
 app = FastAPI(title="PropClue API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -118,6 +118,7 @@ def _warm() -> None:
 
 
 app.include_router(accounts.router)
+app.include_router(my_data.router)
 app.include_router(buyer.router)
 app.include_router(builder.router)
 

@@ -114,7 +114,7 @@ export function SignUp() {
         )}
         {role === "Channel partner" && <Field label="Your company (optional)"><Input value={form.partner_company} onChange={set("partner_company")} /></Field>}
         <Button tone="primary" size="lg" type="submit" busy={busy}>Create account</Button>
-        <p className="fine">By creating an account you agree that PropClue stores your details to run your account. You choose about analytics on the next screen.</p>
+        <p className="fine">By creating an account you accept the <Link to="/legal/terms">terms of use</Link>, and PropClue stores your details to run your account as the <Link to="/legal/privacy">privacy policy</Link> explains. You choose about analytics on the next screen.</p>
       </form>
     </AuthFrame>
   );
