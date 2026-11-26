@@ -33,6 +33,21 @@ class MapAssistantTest(unittest.TestCase):
         self.assertEqual(r["focus"], "whitefield")
         self.assertIn("Whitefield:", r["text"])
 
+    def test_a_question_about_one_area_opens_it_and_leads_with_what_was_asked(self):
+        r = ask("How is Whitefield for families?")
+        self.assertEqual(r["focus"], "whitefield")
+        self.assertEqual(r["ranked"], [])
+        self.assertTrue(r["text"].startswith("Whitefield: livability 7.5 / 10"))
+        r = ask("is whitefield well connected?")
+        self.assertTrue(r["text"].startswith("Whitefield: connectivity 8.2 / 10"))
+        r = ask("what do flats cost in hsr layout")
+        self.assertTrue(r["text"].startswith("HSR Layout: apartments"))
+
+    def test_a_ranking_that_mentions_an_area_still_ranks(self):
+        r = ask("which areas are cheaper than whitefield")
+        self.assertEqual(r["focus"], None)
+        self.assertTrue(r["ranked"])
+
     def test_near_work_needs_a_pin(self):
         self.assertIn("haven't dropped a work pin", ask("best connected near my office")["text"])
 

@@ -25,6 +25,9 @@ _SAFE = ("safe", "safety", "crime", "secure")
 _WORK = ("work", "office", "job", "workplace")
 _HOME = ("my home", "near home", "from home", "home pin", "my house", "my place", "parents")
 _NEAR = ("near", "close", "closest", "around", "nearby", "within", "commute")
+# Words that ask for a list of areas. Without them, a question that names an area is about it.
+_RANKING = ("best", "top", "cheapest", "cheaper", "most", "least", "which", "where", "areas", "rank", "list",
+            "affordable", "safest", "under", "below")
 
 EXAMPLES = "Try \"cheapest areas here\", \"best connected areas near my office\" or \"tell me about Whitefield\"."
 
@@ -104,9 +107,13 @@ def answer(question: str, areas: list[dict], pins: list[dict], metric: str, scop
             return {**reply, "text": msg, "speech": _spoken(msg)}
 
     named = _named_area(text, areas)
-    if named and not (wants or safety or anchor):
+    if named and not anchor and not ((wants or safety) and _has(text, _RANKING)):
+        # "How is Whitefield for families?" is about Whitefield: open it, lead with what was asked.
         parts = [f"livability {_figure(named, 'livability')}", f"connectivity {_figure(named, 'connectivity')}",
                  f"apartments {_figure(named, 'price')}"]
+        lead = {"livability": 0, "connectivity": 1, "price": 2}.get(wants or "")
+        if lead:
+            parts.insert(0, parts.pop(lead))
         safe = _num(named.get("safety"))
         if safe is not None:
             parts.append(f"safety {safe:.1f} / 10")
