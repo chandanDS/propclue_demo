@@ -78,7 +78,19 @@ def data_sources(user: User = Depends(ADMIN), session: Session = Depends(db)) ->
               "coverage": x.coverage, "licensing": x.licensing_status, "verification": x.verification_status,
               "priority": x.priority, "substitute": x.demo_substitute} for x in rows]
     return {"items": items, "tracked": len(items),
-            "synthetic": sum(i["type"].lower() == "synthetic" for i in items)}
+            "synthetic": sum(i["type"].lower() == "synthetic" for i in items), "connected": _connected_sources()}
+
+
+def _connected_sources() -> list[dict]:
+    """Outside sources the pipelines load today: active, with data, and not PropClue's own."""
+    try:
+        from pipelines import status
+        from pipelines.sources import ALL
+        doc = status.export(ALL, runs_per_source=0, jobs=0)
+    except Exception:  # the pipeline database is down: say nothing rather than guess
+        return []
+    return [{"name": x["name"], "licence": x["licence"], "facts": x["current_facts"]} for x in doc["sources"]
+            if x["status"] == "active" and x["current_facts"] and not x["licence"].startswith("Ours")]
 
 
 @router.get("/admin/pipelines")

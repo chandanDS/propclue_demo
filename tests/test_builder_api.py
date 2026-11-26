@@ -339,6 +339,9 @@ class BuilderApiTest(unittest.TestCase):
         self.assertEqual(platform["reset_word"], "RESET")
         sources = client.get("/api/admin/data-sources").json()
         self.assertEqual(sources["tracked"], len(sources["items"]))
+        for source in sources["connected"]:  # outside sources only, never PropClue's own data
+            self.assertFalse(source["licence"].startswith("Ours"))
+            self.assertGreater(source["facts"], 0)
         self.assertIn("available", client.get("/api/admin/pipelines").json())
 
     def test_reset_needs_the_typed_word_and_an_admin(self):

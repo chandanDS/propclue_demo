@@ -34,7 +34,7 @@ export default function DataCoverage() {
 }
 
 function DataSources() {
-  const q = useQuery({ queryKey: ["admin", "sources"], queryFn: () => http.get<Sources>("/api/admin/data-sources") });
+  const q = useQuery({ queryKey: ["admin", "sources"], queryFn: () => http.get<Sources & { connected: { name: string; licence: string; facts: number }[] }>("/api/admin/data-sources") });
   const [find, setFind] = useState("");
   if (q.isPending) return <Spinner />;
   if (q.isError) return <ErrorNote error={q.error} />;
@@ -44,7 +44,8 @@ function DataSources() {
     <div className="stack">
       <KpiRow>
         <Kpi label="Tracked datasets" value={q.data.tracked} />
-        <Kpi label="Connected real sources" value={0} note="None of the tracked datasets has a licensed feed yet" />
+        <Kpi label="Open data sources loading" value={q.data.connected.length}
+          note={q.data.connected.length ? "Through the pipelines. No paid or licensed feed is connected yet" : "None loading, or the pipeline database is down"} />
         <Kpi label="Synthetic demo sources" value={q.data.synthetic} tag="Generated" />
       </KpiRow>
       <Input aria-label="Filter datasets" placeholder="Filter by dataset, source or status" value={find} onChange={(e) => setFind(e.target.value)} />
