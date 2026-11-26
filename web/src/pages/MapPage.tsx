@@ -10,6 +10,7 @@ import { useBuyerProfile, type Amenity } from "../lib/profile";
 import { AccountMenu, Bell, Brand } from "../shell/AppShell";
 import { AmenityMenu, POI_AMENITIES } from "../ui/AmenityMenu";
 import { AskPanel, type Ranked } from "../ui/AskPanel";
+import { HoverCard } from "../panels/ProjectHero";
 import { LayerMenu, Legend } from "../ui/LayerMenu";
 import { SearchBox } from "../ui/SearchBox";
 import { CITIES } from "./Onboarding";
@@ -55,6 +56,7 @@ export default function MapPage() {
   const [links, setLinks] = useState<GeoJSON.FeatureCollection | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [ranked, setRanked] = useState<Ranked[]>([]);
+  const [hover, setHover] = useState<{ id: string; x: number; y: number; score: number | null } | null>(null);
   const boundsRef = useRef<() => [number, number, number, number] | null>(() => null);
   const client = useQueryClient();
 
@@ -108,7 +110,7 @@ export default function MapPage() {
   return (
     <div className={`app ${selection ? "has-panel" : ""}`}>
       <MapView basemap={basemap} visible={visible} amenities={poiAmenities} links={links} buildings3d={buildings3d}
-        budget={profile?.budget} scoreAmenities={amenities} ranked={ranked} onReady={(get) => { boundsRef.current = get; }}
+        budget={profile?.budget} scoreAmenities={amenities} ranked={ranked} onReady={(get) => { boundsRef.current = get; }} onHoverProject={setHover} hideTip={!!hover}
         selection={selection} focus={focus} panelOpen={!!selection} onSelect={select} />
       <header className="topbar">
         <Brand />
@@ -124,6 +126,7 @@ export default function MapPage() {
         <AccountMenu />
       </header>
       <Legend visible={visible} amenities={poiAmenities} />
+      {hover && <HoverCard pipelineId={hover.id} x={hover.x} y={hover.y} score={hover.score} />}
       <AskPanel open={askOpen} onClose={() => setAskOpen(false)} bbox={() => boundsRef.current()} profile={profile}
         scope={profile?.city ?? ""} onAnswer={(r, focus) => { setRanked(r); if (focus) select({ kind: "locality", id: focus }); }}
         onPick={(id) => select({ kind: "locality", id })} />

@@ -4,6 +4,8 @@ import { count, fieldText, km, LEVEL_NAME, rupees } from "../format";
 import type { Selection } from "../map/MapView";
 import type { Amenity } from "../lib/profile";
 import { Fit } from "./Fit";
+import { ProjectHero } from "./ProjectHero";
+import { scoreHome } from "../lib/score";
 
 interface Props {
   selection: Selection;
@@ -173,20 +175,17 @@ const NEARBY_LABEL: Record<string, string> = {
 };
 
 function ProjectBody({ data, fit }: { data: ProjectDetail; fit: FitProps }) {
+  const scored = data.nearby ? scoreHome(Object.fromEntries(Object.entries(data.nearby.places).filter(([, v]) => v)) as never, fit.amenities) : null;
   const get = (k: string) => data.fields.find((f) => f.key === k);
-  const min = get("price_min")?.value as number | null;
-  const max = get("price_max")?.value as number | null;
   const nearby = data.nearby?.places ?? {};
   return (
     <>
+      <ProjectHero pipelineId={data.id} score={scored?.score ?? null} />
       <div className="stats">
-        <Stat label="Price" value={min || max ? [min, max].filter(Boolean).map((v) => rupees(v as number)).join(" to ") : null} />
-        <Stat label="Status" value={fieldText("text", get("status")?.value)} />
         <Stat label="Builder" value={fieldText("text", get("builder")?.value)} />
         <Stat label="RERA" value={fieldText("text", get("rera_number")?.value)} />
       </div>
       {data.lat != null && data.lon != null && <Fit lat={data.lat} lon={data.lon} {...fit} />}
-      <a className="btn btn-primary btn-md full" href={`/projects/${encodeURIComponent(data.id)}`}>Open full details</a>
       <section>
         <h3>Nearby</h3>
         <dl className="fields">

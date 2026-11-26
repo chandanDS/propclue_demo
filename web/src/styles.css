@@ -538,3 +538,46 @@ button { font: inherit; color: inherit; }
 @media (max-width: 720px) {
   .ask { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 60vh; border-radius: 18px 18px 0 0; z-index: 7; }
 }
+
+/* ---------- project photos on the map ---------- */
+.phero { margin: 12px -18px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.panel-body > * { min-width: 0; }
+.hover-card.below { transform: translate(-50%, 40px); }
+.phero-gallery { position: relative; background: #0f1a1e; }
+.phero-gallery > img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+.phero-note, .phero-status, .phero-count { position: absolute; font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 999px; background: rgba(15, 26, 30, .72); color: #fff; }
+.phero-note { top: 10px; left: 10px; }
+.phero-status { top: 10px; right: 10px; background: rgba(255, 255, 255, .92); color: var(--ink); }
+.phero-count { bottom: 62px; right: 10px; }
+.phero-nav { position: absolute; top: calc(50% - 40px); width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .9); font-size: 22px; line-height: 1; cursor: pointer; box-shadow: var(--shadow-sm); }
+.phero-nav.prev { left: 10px; }
+.phero-nav.next { right: 10px; }
+.phero-strip { display: flex; gap: 4px; padding: 6px; overflow-x: auto; background: #0f1a1e; }
+.phero-strip button { flex: none; width: 64px; height: 42px; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer; opacity: .65; background: none; }
+.phero-strip button[aria-selected="true"] { border-color: #fff; opacity: 1; }
+.phero-strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.phero-facts { padding: 0 18px; display: grid; gap: 10px; }
+.phero-price { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.phero-price b { font-size: 22px; letter-spacing: -.02em; }
+.phero-price .pill-score { font-size: 12px; padding: 2px 8px; }
+.phero-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.phero-chips span { font-size: 12.5px; font-weight: 550; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.phero-chips span.ok { background: var(--ok-soft); color: var(--ok); }
+.phero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.phero-actions .btn-primary { flex: 1 1 100%; }
+.phero-actions .btn-secondary:not(.icon-btn) { flex: 1 1 0; min-width: 0; }
+.phero-actions .is-on { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+.icon-btn { width: 40px; padding: 0; }
+.icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+.icon-btn.is-on svg { fill: #e5484d; stroke: #e5484d; }
+.hero-skel { margin: 12px -18px 0; aspect-ratio: 16 / 10; background: linear-gradient(90deg, var(--surface-2), var(--line-2), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+.hover-card {
+  position: fixed; z-index: 8; transform: translate(-50%, calc(-100% - 14px)); width: 260px; pointer-events: none;
+  background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; animation: fade .12s ease;
+}
+.hover-card img { display: block; width: 100%; height: 130px; object-fit: cover; }
+.hover-card div { padding: 10px 12px 12px; display: grid; gap: 2px; }
+.hover-card b { font-size: 14px; }
+.hover-card span { font-size: 12.5px; }
+.hover-card .muted { color: var(--ink-3); }
+.hover-card .pill-score { justify-self: start; margin: 4px 0 0; }

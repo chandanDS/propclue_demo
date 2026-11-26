@@ -1,7 +1,7 @@
 // One project: overview, photos, details, nearby, area, legal and a sample 3D floor plan, with
 // the buyer's fit, favourite, compare and requests. Ported from app.property_details_dialog.
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { priceRange } from "../../format";
 import { http } from "../../lib/http";
@@ -41,7 +41,12 @@ export default function ProjectPage() {
 
 function Project({ listing }: { listing: ListingDetail }) {
   const [tab, setTab] = useState<Tab>("overview");
-  const [request, setRequest] = useState<"visit" | "enquiry" | null>(null);
+  const [params] = useSearchParams();
+  // The map's card links here with ?request=visit to open the form straight away.
+  const [request, setRequest] = useState<"visit" | "enquiry" | null>(() => {
+    const asked = params.get("request");
+    return asked === "visit" || asked === "enquiry" ? asked : null;
+  });
   const favourite = useFavourite();
   const guard = useBuyerAction();
   const { tray, toggle } = useTray();

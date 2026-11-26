@@ -29,6 +29,10 @@ interface Props {
   ranked: { id: string; name: string; lat: number; lon: number }[];
   /** Hands the parent a way to read the visible area, for Ask PropClue. */
   onReady?: (getBounds: () => [number, number, number, number] | null) => void;
+  /** Pointer resting on a project marker, for the hover card. */
+  onHoverProject?: (hover: { id: string; x: number; y: number; score: number | null } | null) => void;
+  /** Hide the shape tooltip, for example while a project's hover card shows. */
+  hideTip?: boolean;
   selection: Selection | null;
   focus: Focus | null;
   panelOpen: boolean;
@@ -75,7 +79,7 @@ function padding(panelOpen: boolean) {
   return { top: 90, bottom: 40, left: 40, right: panelOpen ? 440 : 40 };
 }
 
-export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, ranked, onReady, selection, focus, panelOpen, onSelect, onZoom }: Props) {
+export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, ranked, onReady, onHoverProject, hideTip, selection, focus, panelOpen, onSelect, onZoom }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const hovered = useRef<{ source: string; id: string | number } | null>(null);
@@ -89,8 +93,8 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   const buildingsRef = useRef(buildings3d);
   const tilted = useRef(false);
   buildingsRef.current = buildings3d;
-  const handlers = useRef({ onSelect, onZoom });
-  handlers.current = { onSelect, onZoom };
+  const handlers = useRef({ onSelect, onZoom, onHoverProject });
+  handlers.current = { onSelect, onZoom, onHoverProject };
   const basemapRef = useRef(basemap);
   basemapRef.current = basemap;
 
@@ -312,7 +316,16 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       el.setAttribute("aria-label", `Project ${p.name}`);
       el.dataset.min = String(p.price_min ?? "");
       el.dataset.max = String(p.price_max ?? "");
-      el.addEventListener("click", (event) => { event.stopPropagation(); handlers.current.onSelect({ kind: "project", id }); });
+      el.addEventListener("click", (event) => { event.stopPropagation(); handlers.current.onHoverProject?.(null); handlers.current.onSelect({ kind: "project", id }); });
+      let hoverTimer = 0;
+      el.addEventListener("mouseenter", () => {
+        hoverTimer = window.setTimeout(() => {
+          const box = el.getBoundingClientRect();
+          const score = el.dataset.score ? Number(el.dataset.score) : null;
+          handlers.current.onHoverProject?.({ id, x: box.left + box.width / 2, y: box.top, score });
+        }, 180);
+      });
+      el.addEventListener("mouseleave", () => { window.clearTimeout(hoverTimer); handlers.current.onHoverProject?.(null); });
       const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
         .setLngLat(f.geometry.coordinates as [number, number]).addTo(map);
       markers.current.set(id, { marker, el, nearest: (p.nearest as Record<string, { km: number }>) ?? {} });
@@ -325,8 +338,9 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       const badge = el.querySelector(".pill-score") as HTMLElement | null;
       if (!badge) continue;
       const result = scoreAmenities.length && Object.keys(nearest).length ? scoreHome(nearest as never, scoreAmenities) : null;
-      if (!result || result.score === null) { badge.hidden = true; continue; }
+      if (!result || result.score === null) { badge.hidden = true; delete el.dataset.score; continue; }
       badge.hidden = false;
+      el.dataset.score = String(result.score);
       badge.textContent = `${result.score}%`;
       badge.className = `pill-score ${result.score >= 70 ? "good" : result.score >= 45 ? "mid" : "low"}`;
       badge.title = `Your fit: ${result.score} out of 100, from distance to ${scoreAmenities.join(", ").replace(/_/g, " ")}`;
@@ -390,7 +404,7 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   return (
     <div className={`map ${showPills ? "" : "hide-pills"} ${zoom >= 12 ? "pills-full" : ""}`}>
       <div ref={box} className="map-canvas" />
-      {tip && (
+      {tip && !hideTip && (
         <div className="tip" style={{ left: tip.x, top: tip.y }} role="status">
           <b>{tip.title}</b>
           <span>{tip.sub}</span>
