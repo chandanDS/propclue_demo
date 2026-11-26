@@ -89,6 +89,16 @@ class BuyerApiTests(unittest.TestCase):
         prices = [i["price_min"] or i["price_max"] for i in by_price]
         self.assertEqual(prices, sorted(prices))
 
+    def test_possession_filter_keeps_homes_ready_by_that_year(self):
+        body = self.signed_out().get("/api/catalogue").json()
+        years = body["facets"]["possession"]
+        if years:
+            found = self.client.get(f"/api/catalogue?possession={years[0]}").json()["items"]
+            for item in found:
+                self.assertTrue(item["ready"] or int(item["possession"].split()[-1]) <= int(years[0]))
+        ready = self.client.get("/api/catalogue?possession=ready").json()["items"]
+        self.assertTrue(all(i["ready"] for i in ready))
+
     def test_pipeline_ids_follow_the_catalogue_rule(self):
         for item in self.items:
             if item["pipeline_id"]:
