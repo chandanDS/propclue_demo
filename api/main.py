@@ -7,8 +7,11 @@ proxy in development and through nginx in production. See docs/map-first-app.md.
 """
 from __future__ import annotations
 
+import contextvars
+import gzip
 import hashlib
 import os
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -21,19 +24,49 @@ from . import accounts, builder, buyer, geo
 from .deps import CSRF_HEADER
 
 app = FastAPI(title="PropClue API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 _origins = [o for o in os.environ.get("PROPCLUE_API_ORIGINS", "http://localhost:5173").split(",") if o]
 app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_credentials=True,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-PropClue"])
+
+
+# Big layers (district and ward boundaries run to megabytes) are serialised, hashed and
+# gzipped once per cached result, not once per request. Keyed by the result object, which the
+# geo caches hand back unchanged until they rebuild.
+_ENCODED: dict[int, tuple[Any, bytes, str, bytes | None]] = {}
+_ACCEPTS_GZIP: contextvars.ContextVar[bool] = contextvars.ContextVar("accepts_gzip", default=False)
+_ENCODE_ONCE_FROM = 64 * 1024
+
+
+def _encoded(value) -> tuple[bytes, str, bytes | None]:
+    hit = _ENCODED.get(id(value))
+    if hit and hit[0] is value:
+        return hit[1], hit[2], hit[3]
+    body = geo.dumps(value).encode()
+    tag = '"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"'
+    packed = gzip.compress(body, compresslevel=6) if len(body) >= _ENCODE_ONCE_FROM else None
+    if len(body) >= _ENCODE_ONCE_FROM:
+        if len(_ENCODED) > 64:
+            _ENCODED.clear()
+        _ENCODED[id(value)] = (value, body, tag, packed)
+    return body, tag, packed
 
 
 def _json(value, max_age: int = 300) -> Response:
     """JSON with an ETag. Browsers revalidate every time and get a quick 304 when the data is
     unchanged, so a pipeline run shows up at once instead of after a cache expires.
     `max_age` is kept for call sites; revalidation makes it unnecessary today."""
-    body = geo.dumps(value)
-    tag = '"' + hashlib.blake2b(body.encode(), digest_size=12).hexdigest() + '"'
-    return Response(body, media_type="application/json", headers={"Cache-Control": "no-cache", "ETag": tag})
+    body, tag, packed = _encoded(value)
+    headers = {"Cache-Control": "no-cache", "ETag": tag, "Vary": "Accept-Encoding"}
+    if packed is not None and _ACCEPTS_GZIP.get():
+        return Response(packed, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+    return Response(body, media_type="application/json", headers=headers)
+
+
+@app.middleware("http")
+async def _note_encoding(request: Request, call_next):
+    _ACCEPTS_GZIP.set("gzip" in request.headers.get("accept-encoding", ""))
+    return await call_next(request)
 
 
 @app.middleware("http")

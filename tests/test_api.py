@@ -124,6 +124,43 @@ class MapApiTests(unittest.TestCase):
         self.assertIn("couldn't find", missing.json()["error"])
         self.assertIn("nothing at this address", self.client.get("/api/nope").json()["error"])
 
+    def test_big_layers_are_gzipped_once_and_keep_their_etag(self):
+        plain = self.client.get("/api/places?level=district", headers={"Accept-Encoding": "identity"})
+        packed = self.client.get("/api/places?level=district", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(packed.headers.get("content-encoding"), "gzip")
+        self.assertNotIn("content-encoding", plain.headers)
+        self.assertEqual(plain.headers["etag"], packed.headers["etag"])
+        self.assertEqual(plain.json(), packed.json())
+        again = self.client.get("/api/places?level=district", headers={"If-None-Match": plain.headers["etag"]})
+        self.assertEqual(again.status_code, 304)
+
+
+class CacheTests(unittest.TestCase):
+    def test_expired_results_are_served_while_one_refresh_runs(self):
+        import threading
+        import time
+        calls = []
+        gate = threading.Event()
+
+        @geo.cached(0)
+        def slow(x):
+            calls.append(x)
+            if len(calls) > 1:
+                gate.wait(2)
+            return len(calls)
+
+        self.assertEqual(slow(1), 1)
+        started = time.monotonic()
+        self.assertEqual(slow(1), 1)  # expired: the old result comes back at once
+        self.assertEqual(slow(1), 1)  # and only one refresh is started
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(len(calls), 2)  # one refresh, however many callers
+        gate.set()
+        for _ in range(50):
+            if slow(1) == 2:
+                break
+            time.sleep(0.02)
+
 
 if __name__ == "__main__":
     unittest.main()

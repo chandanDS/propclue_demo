@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import time
 from collections import defaultdict
 from functools import wraps
@@ -30,14 +31,35 @@ _RANK = {source: i for i, source in enumerate(PRECEDENCE)}
 
 
 def cached(seconds: int) -> Callable:
-    """Keep a result in memory for a while. The data changes hourly at most."""
+    """Keep a result in memory for a while. The data changes hourly at most.
+
+    Once a result has been built, nobody waits for it again: after it expires, callers get the
+    previous result while one background thread builds the next (stale while revalidate)."""
     def wrap(fn):
         store: dict[tuple, tuple[float, Any]] = {}
+        building: set[tuple] = set()
+        lock = threading.Lock()
+
+        def rebuild(args):
+            try:
+                store[args] = (time.monotonic(), fn(*args))
+            except Exception:  # keep serving the old result; the next expiry tries again
+                pass
+            finally:
+                with lock:
+                    building.discard(args)
 
         @wraps(fn)
         def inner(*args):
             hit = store.get(args)
             if hit and time.monotonic() - hit[0] < seconds:
+                return hit[1]
+            if hit:
+                with lock:
+                    start = args not in building
+                    building.add(args)
+                if start:
+                    threading.Thread(target=rebuild, args=(args,), name=f"refresh-{fn.__name__}", daemon=True).start()
                 return hit[1]
             value = fn(*args)
             if len(store) > 2000:  # keyed by arguments, so bound it
