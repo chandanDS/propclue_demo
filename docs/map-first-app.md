@@ -1,6 +1,6 @@
 # Map-first PropClue: plan for the React app
 
-Date: 26 November 2026. Owner: Amar. Tracker: phase K in PropFTX/propclue-map-tracker.
+Date: 26 November 2026. Owner: Amar. Tracker: phase K (T111 to T124) in PropFTX/propclue-map-tracker.
 
 ## Why
 
@@ -54,30 +54,37 @@ colouring. Each layer is a MapLibre style layer, so turning one on or off costs 
 
 Each stage ends with something that runs and is checked at desktop and 390px phone width.
 
-1. **API foundation (K1, K2).** FastAPI app, settings, health, CORS for development, error
+1. **API foundation (T111, T112).** FastAPI app, settings, health, CORS for development, error
    format, OpenAPI. Read endpoints: places as GeoJSON by level, one place with its summary,
    localities, projects, one project with card and nearby context, metro stations, search.
    Tests with the FastAPI test client.
-2. **Web shell and map (K3, K4).** Vite, React, TypeScript, React Router, TanStack Query,
+2. **Web shell and map (T113).** Vite, React, TypeScript, React Router, TanStack Query,
    MapLibre GL. Full-screen map, search box on top, panel on the right (a bottom sheet on a
    phone), layer menu, zoom controls, breadcrumb. Design tokens in one CSS file.
-3. **Zoom ladder with real data (K5).** State and district shapes with hover highlight via
+3. **Zoom ladder with real data (T114).** State and district shapes with hover highlight via
    feature state, click to fly in, locality circles, project pills, metro stations, places
    nearby around a selected project.
-4. **Panels (K6).** Place panel, locality panel, project panel with every field title and the
+4. **Panels (T115).** Place panel, locality panel, project panel with every field title and the
    method and source of each value.
-5. **Search (K7).** One box for states, districts, localities and projects. Arrow keys, enter
+5. **Search (T116).** One box for states, districts, localities and projects. Arrow keys, enter
    to fly there.
-6. **Accounts (K8).** Sign in, sign up, sign out, reset, stay signed in, with the HttpOnly
+6. **Accounts (T117).** Sign in, sign up, sign out, reset, stay signed in, with the HttpOnly
    cookie. Same rules and tables as Streamlit, so an account works in both.
-7. **Favourites, saved searches and compare (K9).** The buyer pages from phase J, on the map.
-8. **Assistant beside the map (K10).** The rule-based Ask PropClue answers first. When it
+7. **Favourites, saved searches and compare (T118).** The buyer pages from phase J, on the map.
+8. **Assistant beside the map (T119).** The rule-based Ask PropClue answers first. When it
    names places or projects, the map flies there and highlights them. An LLM comes later.
-9. **Landing page (K11).** Search first, then into the map.
-10. **Builder workspace (K12).** Portfolio, listings and enquiries pages from phase J.
-11. **Deploy (K13).** API as a systemd unit, nginx for the static build, a new hostname behind
+9. **Landing page (T120).** Search first, then into the map.
+10. **Builder workspace (T121).** Portfolio, listings and enquiries pages from phase J.
+11. **Deploy (T122).** API as a systemd unit, nginx for the static build, a new hostname behind
     Cloudflare. No new open ports.
-12. **Retire Streamlit (K14).** When the React app covers what people use.
+12. **Vector tiles (T123).** Once locality shapes and parcels arrive, serve them as tiles.
+13. **Retire Streamlit (T124).** When the React app covers what people use.
+
+## Progress
+
+Stages 1 to 5 run locally on branch `amar/map-first-app` (26 November 2026): the API, the
+shell, the zoom ladder on states and districts, the three panels and search. Next is T117,
+accounts.
 
 ## Not in scope yet
 
