@@ -103,6 +103,9 @@ def _pipeline() -> tuple[dict[str, tuple[float, float] | None], dict[str, dict]]
 
 # ---------- the catalogue ----------
 
+CITY_LABELS = {"Bangalore": "Bengaluru"}
+
+
 @cached(120)
 def _catalogue() -> dict:
     try:
@@ -114,6 +117,11 @@ def _catalogue() -> dict:
     except Exception:
         photos = {}
     points, contexts = _pipeline()
+    # The catalogue spells the city "Bangalore"; the map and the official ward data say Bengaluru.
+    # Only the label changes: slugs stay "bangalore", so links and joins are unaffected.
+    localities = localities.assign(city=localities["city"].replace(CITY_LABELS))
+    if "city" in listings:
+        listings = listings.assign(city=listings["city"].replace(CITY_LABELS))
 
     cities = {str(r.city_slug): str(r.city) for r in localities[["city_slug", "city"]].dropna().drop_duplicates().itertuples(index=False)}
     area_rows = {str(r["slug"]): r for r in localities.to_dict("records")}

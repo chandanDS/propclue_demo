@@ -97,6 +97,13 @@ function pickAt(map: MapLibre, point: maplibregl.Point): MapGeoJSONFeature | und
 }
 
 /** The card an amenity or station opens on click. Built with text nodes, never HTML strings. */
+/** A station's status in words: open, or its stage, target year and where that comes from. */
+function metroStatus(p: Record<string, unknown>): string[] {
+  if (p.status !== "planned") return ["Open"];
+  const year = p.target_year ? `Target year ${p.target_year}` : "No target year published in OpenStreetMap";
+  return [`${p.stage ?? "Planned"}, not open yet`, `${year}. Source: OpenStreetMap`];
+}
+
 function placeCard(p: Record<string, unknown>, kind: "poi" | "metro", lat: number, lon: number): HTMLElement {
   const el = (tag: string, cls: string, text?: string) => {
     const node = document.createElement(tag);
@@ -110,7 +117,7 @@ function placeCard(p: Record<string, unknown>, kind: "poi" | "metro", lat: numbe
   const card = el("div", "pp");
   card.append(el("span", "pp-kind", word), el("b", "pp-name", name || `Unnamed ${word.toLowerCase()}`));
   const facts = kind === "metro"
-    ? [p.line ? String(p.line) : "", p.status === "planned" ? "Planned, not open yet" : "Open"].filter(Boolean)
+    ? [p.line ? String(p.line) : "", ...metroStatus(p)].filter(Boolean)
     : String(p.details ?? "").split(" · ").filter(Boolean);
   if (facts.length) {
     const list = el("ul", "pp-facts");

@@ -605,3 +605,10 @@ button { font: inherit; color: inherit; }
 .pp-src { font-size: 11px; color: var(--ink-2); }
 .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Phone widths: the header keeps Sign in (its page links to sign-up), and nav pills scroll without a bar. */
+.nav, .tabs { scrollbar-width: none; }
+.nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none; }
+@media (max-width: 560px) {
+  .head-auth .head-signup { display: none; }
+}

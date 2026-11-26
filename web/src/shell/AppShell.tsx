@@ -87,7 +87,7 @@ export function AccountMenu() {
     return (
       <div className="head-auth">
         <Button tone="ghost" onClick={() => navigate("/signin")}>Sign in</Button>
-        <Button tone="primary" onClick={() => navigate("/signup")}>Create account</Button>
+        <Button tone="primary" className="head-signup" onClick={() => navigate("/signup")}>Create account</Button>
       </div>
     );
   }

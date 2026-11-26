@@ -118,7 +118,8 @@ TARGET: dict[str, dict] = {
         "fields": [
             ("name", "Name", "text", True),
             ("colour", "Line colour", "text", False),
-            ("status", "Open or planned", "text", True),
+            ("status", "Open, under construction or proposed", "text", True),
+            ("target_year", "Target opening year", "text", False),
             ("geometry", "Track", "geometry", True),
         ],
     },

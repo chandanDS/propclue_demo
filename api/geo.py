@@ -137,8 +137,11 @@ def fields(entity: str, facts: dict[str, dict]) -> list[dict]:
     out = []
     for key, label, kind, required in TARGET[entity]["fields"]:
         fact = facts.get(key)
+        value = fact["value"] if fact else None
+        if key == "city" and value == "Bangalore":
+            value = "Bengaluru"  # the catalogue's spelling; the map and ward data say Bengaluru
         out.append({"key": key, "label": label, "type": kind, "required": required,
-                    "value": fact["value"] if fact else None,
+                    "value": value,
                     "method": fact["method"] if fact else None,
                     "source": source_name(fact["source"]) if fact else None,
                     "as_of": fact["as_of"] if fact else None})
@@ -338,7 +341,7 @@ def metro() -> dict:
     for r in rows:
         attrs = r.attrs or {}
         colour, ids, name = attrs.get("colour"), list(attrs.get("lines") or []), attrs.get("line")
-        if tree is not None and not colour:
+        if tree is not None and not ids:  # not a stop on any line relation: take the nearest line
             here = Point(r.lon, r.lat)
             near = [lines[i] for i in tree.query(here.buffer(0.0025), predicate="intersects")]
             near.sort(key=lambda item: item[2].distance(here))
@@ -347,7 +350,9 @@ def metro() -> dict:
                 ids = sorted({item[0] for item in near if item[1].get("name") == near[0][1].get("name")})
                 name = near[0][1].get("name")
         features.append(_feature(r.entity_id, _point(r.lat, r.lon), {
-            "name": r.name, "line": name, "status": attrs.get("status"), "colour": colour, "lines": ",".join(ids)}))
+            "name": r.name, "line": name, "status": attrs.get("status"), "colour": colour, "lines": ",".join(ids),
+            **({"stage": attrs.get("stage") or "Planned", "target_year": attrs.get("target_year")}
+               if attrs.get("status") == "planned" else {})}))
     return _collection(features)
 
 
@@ -357,7 +362,8 @@ def metro_lines() -> dict:
                  "WHERE entity_type = 'metro_line' AND geometry IS NOT NULL")
     return _collection([_feature(r.entity_id, r.geometry, {
         "name": r.name, "colour": (r.attrs or {}).get("colour"), "status": (r.attrs or {}).get("status"),
-        "ref": (r.attrs or {}).get("ref"), "network": (r.attrs or {}).get("network")}) for r in rows])
+        "ref": (r.attrs or {}).get("ref"), "network": (r.attrs or {}).get("network"),
+        "stage": (r.attrs or {}).get("stage"), "target_year": (r.attrs or {}).get("target_year")}) for r in rows])
 
 
 POI_CATEGORIES = ("school", "hospital", "mall", "office", "dining", "park")

@@ -103,7 +103,7 @@ def _fetch(params: dict) -> tuple[bytes, str]:
 ROAD_CLASSES = {"motorway", "trunk", "primary"}
 RAIL_ROUTES = {"subway", "light_rail", "monorail"}
 # Bump when the subset's shape changes, so cached subsets are rebuilt.
-EXTRACT_VERSION = 4
+EXTRACT_VERSION = 5
 
 
 def _md5(path) -> str:
@@ -131,7 +131,8 @@ def _wanted(tags: dict) -> str | None:
     name = (tags.get("name") or "").casefold()
     if tags.get("landuse") == "commercial" and any(word in name for word in ("tech", "it park", "sez", "business park")):
         return "place"
-    if tags.get("station") == "subway" or (tags.get("public_transport") == "station" and tags.get("subway") == "yes"):
+    if tags.get("station") == "subway" or (tags.get("public_transport") == "station" and tags.get("subway") == "yes") \
+            or _future_station(tags):
         return "place"
     return None
 
@@ -203,7 +204,7 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
                     park_rels.append({"id": rel.id, "tags": tags, "ways": outer})
                     park_ways.update(outer)
                 continue
-            if tags.get("route") not in RAIL_ROUTES and tags.get("disused:route") not in RAIL_ROUTES:
+            if not metro_route(tags):
                 continue
             ways = [m.ref for m in rel.members if m.type == "w" and m.role in ("", "forward", "backward")]
             stops = [m.ref for m in rel.members if m.type == "n" and (m.role.startswith("stop") or m.role.startswith("platform"))]
@@ -301,6 +302,45 @@ def _fetch_extract(region: str, params: dict) -> tuple[bytes, str]:
     return payload, "json"
 
 
+def metro_route(tags: dict) -> bool:
+    """A metro, light rail or monorail route relation: running, under construction or proposed.
+    OpenStreetMap tags future lines as construction=subway or state=proposed, not route=subway."""
+    if tags.get("type") not in (None, "route"):
+        return False
+    if any(tags.get(key) in RAIL_ROUTES for key in ("route", "disused:route", "construction", "proposed:route", "proposed")):
+        return True
+    return tags.get("state") in ("proposed", "construction") and "metro" in (tags.get("network") or "").casefold()
+
+
+def stage(tags: dict) -> str | None:
+    """Under construction or proposed, for a planned line or station. None when it runs today."""
+    if tags.get("state") == "construction" or "construction" in tags or "construction:railway" in tags \
+            or tags.get("railway") == "construction" or "u/c" in (tags.get("name") or "").casefold() \
+            or "under construction" in (tags.get("name") or "").casefold():
+        return "Under construction"
+    if tags.get("state") == "proposed" or "proposed" in tags or "proposed:railway" in tags or "proposed:route" in tags \
+            or tags.get("railway") == "proposed" or "proposed" in (tags.get("name") or "").casefold():
+        return "Proposed"
+    return None
+
+
+def target_year(tags: dict) -> str | None:
+    """The opening year OpenStreetMap records for a planned line or station, when it has one."""
+    for key in ("opening_date", "start_date", "opening_date:planned"):
+        match = re.search(r"(20\d\d)", str(tags.get(key) or ""))
+        if match:
+            return match.group(1)
+    return None
+
+
+def _future_station(tags: dict) -> bool:
+    """A metro station still being built or only proposed. These often lack station=subway."""
+    future = tags.get("construction:railway") == "station" or tags.get("proposed:railway") == "station" \
+        or (tags.get("railway") in ("construction", "proposed") and "station" in (tags.get("construction"), tags.get("proposed")))
+    metro = tags.get("subway") == "yes" or tags.get("station") == "subway" or "metro" in (tags.get("network") or "").casefold()
+    return future and metro
+
+
 def station_status(tags: dict) -> str:
     """OpenStreetMap maps some future stations too. Treat those as planned, not open."""
     name = " ".join(str(tags.get(key, "")) for key in ("name", "name:en")).casefold()
@@ -312,7 +352,7 @@ def station_status(tags: dict) -> str:
 
 def category(tags: dict) -> str | None:
     amenity, shop, office = tags.get("amenity"), tags.get("shop"), tags.get("office")
-    if tags.get("station") == "subway" or tags.get("subway") == "yes":
+    if tags.get("station") == "subway" or tags.get("subway") == "yes" or _future_station(tags):
         return "metro_station"
     if amenity in ("school", "college", "university", "kindergarten"):
         return "school"
@@ -458,14 +498,19 @@ def _to_schema(records: list[dict], _params: dict) -> Output:
             mid = lines[0].interpolate(0.5, normalized=True)
             status, colour = line_status(tags), line_colour(tags)
             attrs = {"ref": tags.get("ref"), "colour": colour, "status": status, "network": tags.get("network"),
-                     "operator": tags.get("operator"), "mode": tags.get("route") or tags.get("disused:route")}
+                     "operator": tags.get("operator"),
+                     "mode": tags.get("route") or tags.get("construction") or tags.get("disused:route") or tags.get("proposed:route")}
+            if status == "planned":
+                attrs.update({"stage": stage(tags) or "Planned", "target_year": target_year(tags)})
             geometry = {"type": "MultiLineString", "coordinates": coords}
             out.entities.append(Entity("metro_line", rid, _line_name(tags), mid.y, mid.x, geometry, attrs))
             out.facts += [Fact("metro_line", rid, "name", _line_name(tags), "measured"),
-                          Fact("metro_line", rid, "status", status, "measured"),
+                          Fact("metro_line", rid, "status", attrs.get("stage") or "Open", "measured"),
                           Fact("metro_line", rid, "geometry", f"{sum(len(c) for c in coords)} points", "measured")]
             if colour:
                 out.facts.append(Fact("metro_line", rid, "colour", colour, "measured"))
+            if attrs.get("target_year"):
+                out.facts.append(Fact("metro_line", rid, "target_year", attrs["target_year"], "measured"))
             continue
         if record["kind"] == "road":
             line = LineString(record["line"]).simplify(0.0002)
@@ -482,10 +527,14 @@ def _to_schema(records: list[dict], _params: dict) -> Output:
             line_name = ", ".join(sorted({m["name"] for m in member})) if member else \
                 (tags.get("line") or tags.get("colour") or tags.get("network"))
             status = station_status(tags)
+            if status == "planned" and name:
+                name = re.sub(r"\s*\((u/c|proposed|under construction)\)\s*$", "", name, flags=re.I).strip() or name
+            extra_attrs = {"stage": stage(tags) or "Planned", "target_year": target_year(tags)} if status == "planned" else {}
             out.entities.append(Entity("metro_station", rid, name, record["lat"], record["lon"],
                                        attrs={"line": line_name, "status": status,
                                               "lines": [m["id"] for m in member],
-                                              "colour": next((m["colour"] for m in member if m["colour"]), None)}))
+                                              "colour": next((m["colour"] for m in member if m["colour"]), line_colour(tags)),
+                                              **extra_attrs}))
             out.facts += [Fact("metro_station", rid, "name", name, "measured"),
                           Fact("metro_station", rid, "line", line_name, "measured"),
                           Fact("metro_station", rid, "status", status, "measured"),
@@ -518,7 +567,8 @@ MAPS = [
     Mapping("way geometry", "road.geometry", "Simplified to about 20 m"),
     Mapping("route=subway, light_rail or monorail relation", "metro_line.name", "English name when present"),
     Mapping("relation tags.colour", "metro_line.colour", "Hex colour, or a colour name turned into hex"),
-    Mapping("relation state, construction or proposed tags", "metro_line.status", "Open or planned"),
+    Mapping("relation state, construction or proposed tags", "metro_line.status", "Open, under construction or proposed"),
+    Mapping("opening_date or start_date", "metro_line.target_year", "Year, when OpenStreetMap records one"),
     Mapping("member ways", "metro_line.geometry", "Joined and simplified to about 9 m"),
     Mapping("relation stop members", "metro_station.line", "Lines the station is a stop on"),
 ]
