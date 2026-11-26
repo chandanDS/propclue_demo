@@ -55,5 +55,6 @@ export function fieldText(type: string, value: unknown, key = ""): string | null
 }
 
 export const LEVEL_NAME: Record<string, string> = {
-  country: "Country", state: "State", district: "District", locality: "Locality", project: "Project",
+  country: "Country", state: "State", district: "District", corporation: "City corporation", ward: "Ward",
+  locality: "Locality", project: "Project",
 };

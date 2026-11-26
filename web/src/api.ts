@@ -1,7 +1,7 @@
 // Typed calls to the PropClue API (api/main.py). Every path is relative, so the same build
 // works behind the Vite proxy and behind nginx.
 
-export type Level = "country" | "state" | "district";
+export type Level = "country" | "state" | "district" | "corporation" | "ward";
 export type Kind = Level | "locality" | "project";
 
 export interface Field {
@@ -28,6 +28,9 @@ export interface PlaceDetail {
   median_locality_price_psf: { value: number; localities: number; method: string } | null;
   fields: Field[];
   updated_at: string | null;
+  attrs?: { ward_number?: string; corporation?: string; zone?: string; assembly?: string };
+  localities?: { id: string; name: string }[];
+  projects?: { id: string; name: string }[];
 }
 
 export interface LocalityDetail {
@@ -37,6 +40,7 @@ export interface LocalityDetail {
   lon: number | null;
   chain: Crumb[];
   fields: Field[];
+  boundary: { method: string; note: string; bbox: [number, number, number, number] } | null;
   projects: { id: string; name: string }[];
 }
 
@@ -73,6 +77,7 @@ export const api = {
   places: (level: Level) => get<GeoJSON.FeatureCollection>(`/api/places?level=${level}`),
   place: (id: string) => get<PlaceDetail>(`/api/places/${encodeURIComponent(id)}`),
   localities: () => get<GeoJSON.FeatureCollection>("/api/localities"),
+  localityAreas: () => get<GeoJSON.FeatureCollection>("/api/locality-areas"),
   locality: (id: string) => get<LocalityDetail>(`/api/localities/${encodeURIComponent(id)}`),
   projects: () => get<GeoJSON.FeatureCollection>("/api/projects"),
   project: (id: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`),

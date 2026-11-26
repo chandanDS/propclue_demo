@@ -9,3 +9,4 @@ deploy/.env.local
 deploy/backups/
 deploy/data/
 data/raw/
+data/inbox/

@@ -23,11 +23,11 @@ interface Props {
   onZoom?: (zoom: number) => void;
 }
 
-const SOURCE_FOR: Partial<Record<Kind, keyof OverlayData>> = {
-  state: "states", district: "districts", locality: "localities",
+const SOURCES_FOR: Partial<Record<Kind, (keyof OverlayData)[]>> = {
+  state: ["states"], district: ["districts"], corporation: ["corporations"], ward: ["wards"], locality: ["localities", "areas"],
 };
 const KIND_FOR_LAYER: Record<string, Kind | "metro" | "poi"> = {
-  "states-fill": "state", "districts-fill": "district", "localities-circle": "locality",
+  "states-fill": "state", "districts-fill": "district", "corporations-fill": "corporation", "wards-fill": "ward", "localities-circle": "locality", "areas-fill": "locality",
   "metro-circle": "metro", "pois-circle": "poi",
 };
 
@@ -37,9 +37,18 @@ function tipFor(layer: string, f: MapGeoJSONFeature): Tip | null {
   const p = f.properties as Record<string, unknown>;
   const kind = KIND_FOR_LAYER[layer];
   const name = String(p.name ?? "");
+  if (kind === "locality" && layer === "areas-fill") {
+    const price = typeof p.price_psf === "number" ? `${rupees(p.price_psf)}/sq ft, generated estimate` : "Price not available";
+    return { x: 0, y: 0, title: name, sub: `Locality · ${price}` };
+  }
   if (kind === "locality") {
     const price = typeof p.price_psf === "number" ? `${rupees(p.price_psf)}/sq ft, generated estimate` : "Price not available";
     return { x: 0, y: 0, title: name, sub: `Locality · ${price}` };
+  }
+  if (kind === "ward") {
+    const bits = [`Ward ${p.ward_number ?? ""}`.trim(), p.corporation ? `${p.corporation} corporation` : null,
+      typeof p.population === "number" ? `${Math.round(p.population).toLocaleString("en-IN")} people` : null];
+    return { x: 0, y: 0, title: name, sub: bits.filter(Boolean).join(" · ") };
   }
   if (kind === "metro") return { x: 0, y: 0, title: name, sub: `Metro · ${words(String(p.status ?? ""))}${p.line ? ` · ${p.line}` : ""}` };
   if (kind === "poi") return { x: 0, y: 0, title: name || "Unnamed place", sub: words(String(p.category ?? "")) };
@@ -56,7 +65,7 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const hovered = useRef<{ source: string; id: string | number } | null>(null);
-  const selected = useRef<{ source: string; id: string } | null>(null);
+  const selected = useRef<{ source: string; id: string }[]>([]);
   const markers = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement }>>(new Map());
   const dataRef = useRef<OverlayData>({});
   const [ready, setReady] = useState(0);
@@ -69,7 +78,10 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
 
   const states = useQuery({ queryKey: ["places", "state"], queryFn: () => api.places("state"), staleTime: Infinity });
   const districts = useQuery({ queryKey: ["places", "district"], queryFn: () => api.places("district"), staleTime: Infinity });
+  const corporations = useQuery({ queryKey: ["places", "corporation"], queryFn: () => api.places("corporation"), staleTime: Infinity });
+  const wards = useQuery({ queryKey: ["places", "ward"], queryFn: () => api.places("ward"), staleTime: Infinity });
   const localities = useQuery({ queryKey: ["localities"], queryFn: api.localities, staleTime: 15 * 60_000 });
+  const areas = useQuery({ queryKey: ["locality-areas"], queryFn: api.localityAreas, staleTime: 15 * 60_000 });
   const metro = useQuery({ queryKey: ["metro"], queryFn: api.metro, staleTime: Infinity });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects, staleTime: 5 * 60_000 });
 
@@ -96,7 +108,7 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
 
     map.on("style.load", () => {
       addOverlays(map, dataRef.current, basemapRef.current === "dark");
-      selected.current = null;
+      selected.current = [];
       setReady((n) => n + 1);
     });
 
@@ -161,15 +173,19 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
   // Feed data into sources as it arrives (and again after a style reload).
   useEffect(() => {
     dataRef.current = { ...dataRef.current, states: states.data, districts: districts.data,
-      localities: localities.data, metro: metro.data };
+      corporations: corporations.data, wards: wards.data,
+      localities: localities.data, areas: areas.data, metro: metro.data };
     const map = mapRef.current;
     if (!map || !ready) return;
     setData(map, "states", states.data);
     setData(map, "districts", districts.data);
+    setData(map, "corporations", corporations.data);
+    setData(map, "wards", wards.data);
     setData(map, "localities", localities.data);
+    setData(map, "areas", areas.data);
     setData(map, "metro", metro.data);
     if (dataRef.current.pois) setData(map, "pois", dataRef.current.pois);
-  }, [ready, states.data, districts.data, localities.data, metro.data]);
+  }, [ready, states.data, districts.data, corporations.data, wards.data, localities.data, areas.data, metro.data]);
 
   // Layer visibility.
   useEffect(() => {
@@ -210,17 +226,24 @@ export function MapView({ basemap, visible, poiCategories, selection, focus, pan
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
-    if (selected.current && map.getSource(selected.current.source)) {
-      map.setFeatureState(selected.current, { selected: false });
+    for (const key of selected.current) {
+      if (map.getSource(key.source)) map.setFeatureState(key, { selected: false });
     }
-    selected.current = null;
-    const source = selection ? SOURCE_FOR[selection.kind] : undefined;
-    if (selection && source && map.getSource(source)) {
-      map.setFeatureState({ source, id: selection.id }, { selected: true });
-      selected.current = { source, id: selection.id };
+    selected.current = [];
+    const keys = ((selection && SOURCES_FOR[selection.kind]) || []).map((source) => ({ source, id: selection!.id }));
+    // A locality inside an official ward lights up its ward too.
+    if (selection?.kind === "locality") {
+      const f = localities.data?.features.find((x) => x.id === selection.id);
+      const ward = f?.properties?.place as string | undefined;
+      if (ward?.startsWith("gba-ward-")) keys.push({ source: "wards", id: ward });
+    }
+    for (const key of keys) {
+      if (!map.getSource(key.source)) continue;
+      map.setFeatureState(key, { selected: true });
+      selected.current.push(key);
     }
     for (const [id, m] of markers.current) m.el.classList.toggle("is-selected", selection?.kind === "project" && selection.id === id);
-  }, [ready, selection, states.data, districts.data, localities.data]);
+  }, [ready, selection, states.data, districts.data, corporations.data, wards.data, localities.data, areas.data]);
 
   // Project pills as HTML markers: few of them, and they read like Brickfi's labels.
   useEffect(() => {

@@ -11,13 +11,16 @@ from __future__ import annotations
 
 TARGET: dict[str, dict] = {
     "place": {
-        "label": "Country, state, district",
+        "label": "Country, state, district, corporation, ward",
         "fields": [
             ("name", "Name", "text", True),
             ("level", "Level", "text", True),
             ("parent", "Parent place", "text", True),
             ("boundary", "Boundary", "geometry", True),
             ("census_code", "Census 2011 code", "text", False),
+            ("ward_number", "Ward number", "text", False),
+            ("zone", "Zone", "text", False),
+            ("assembly_constituency", "Assembly constituency", "text", False),
             ("population", "Population", "number", False),
             ("guidance_value_psf", "Guidance value per sq ft", "money", False),
             ("price_index", "House price index", "number", False),

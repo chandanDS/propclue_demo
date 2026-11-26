@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..runner import Mapping, Source
 from .boundaries import BOUNDARIES
+from .gba_wards import GBA_WARDS
 from .catalogue import AREA_DNA, BUILDERS, LOCALITIES, PROJECTS
 from .osm import OSM_NEARBY, OSM_REGIONS
 from .portfolio import PORTFOLIO
@@ -55,6 +56,6 @@ WAITING = [
              [("date of incorporation", "builder.founded_year", "Year")]),
 ]
 
-ACTIVE = [BOUNDARIES, PROJECTS, LOCALITIES, BUILDERS, AREA_DNA, PORTFOLIO, *OSM_REGIONS, OSM_NEARBY]
+ACTIVE = [BOUNDARIES, GBA_WARDS, PROJECTS, LOCALITIES, BUILDERS, AREA_DNA, PORTFOLIO, *OSM_REGIONS, OSM_NEARBY]
 ALL = ACTIVE + WAITING
 BY_ID = {source.id: source for source in ALL}

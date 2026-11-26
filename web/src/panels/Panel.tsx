@@ -89,10 +89,19 @@ function Stat({ label, value, note }: { label: string; value: string | null; not
 function PlaceBody({ data, onSelect }: { data: PlaceDetail } & Pick<Props, "onSelect">) {
   const c = data.counts;
   const price = data.median_locality_price_psf;
-  const childLevel = data.level === "country" ? "states" : data.level === "state" ? "districts" : null;
+  const childLevel = { country: "states", state: "districts", district: "areas", corporation: "wards" }[data.level as string] ?? null;
+  const people = data.fields.find((f) => f.key === "population")?.value as number | null;
+  const deep = data.level === "ward" || data.level === "corporation";
   return (
     <>
+      {data.attrs && Object.keys(data.attrs).length > 0 && (
+        <p className="meta-line">
+          {[data.attrs.ward_number && `Ward ${data.attrs.ward_number}`, data.attrs.zone && `${data.attrs.zone} zone`,
+            data.attrs.assembly && `Assembly ${data.attrs.assembly}`].filter(Boolean).join(" · ")}
+        </p>
+      )}
       <div className="stats">
+        {deep && <Stat label="Population" value={people ? count(people) : null} note={people ? "As given in the GBA ward map" : undefined} />}
         <Stat label="Localities" value={c.localities ? count(c.localities) : null} />
         <Stat label="Projects" value={c.projects ? count(c.projects) : null} />
         <Stat label="Metro stations" value={c.metro_stations ? count(c.metro_stations) : null} />
@@ -115,6 +124,27 @@ function PlaceBody({ data, onSelect }: { data: PlaceDetail } & Pick<Props, "onSe
         <h3>{LEVEL_NAME[data.level]} facts</h3>
         <FieldRows fields={data.fields} skip={["name", "level", "parent", "boundary"]} />
       </section>
+      {deep && (data.localities?.length ?? 0) > 0 && (
+        <section>
+          <h3>Localities here</h3>
+          <ul className="chips">
+            {data.localities!.map((l) => (
+              <li key={l.id}><button type="button" onClick={() => onSelect({ kind: "locality", id: l.id }, true)}>{l.name}</button></li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {deep && (data.projects?.length ?? 0) > 0 && (
+        <section>
+          <h3>Projects here</h3>
+          <ul className="chips">
+            {data.projects!.map((p) => (
+              <li key={p.id}><button type="button" onClick={() => onSelect({ kind: "project", id: p.id }, true)}>{p.name}</button></li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {data.level === "ward" && <p className="fine">Boundary: GBA ward map, December 2025, published on OpenCity.</p>}
       {childLevel && data.children.length > 0 && (
         <section>
           <h3>{data.children.length} {childLevel}</h3>
@@ -183,6 +213,7 @@ function LocalityBody({ data, onSelect }: { data: LocalityDetail } & Pick<Props,
   return (
     <>
       {generated && <p className="notice">Most figures for this locality are generated estimates. Check them before you rely on them.</p>}
+      {data.boundary && <p className="fine">Area on the map: {data.boundary.note}</p>}
       <div className="stats">
         <Stat label="Price per sq ft" value={price ? rupees(price) : null} />
         <Stat label="Rental yield" value={yieldPct ? `${yieldPct}%` : null} />

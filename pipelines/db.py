@@ -121,6 +121,15 @@ CREATE TABLE IF NOT EXISTS mart.project_card (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS mart.locality_area (
+    locality_id text PRIMARY KEY,
+    city text,
+    geometry jsonb NOT NULL,
+    method text NOT NULL,
+    note text,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS mart.project_context (
     project_id text PRIMARY KEY,
     context jsonb NOT NULL,

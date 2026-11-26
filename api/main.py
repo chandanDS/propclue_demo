@@ -7,9 +7,10 @@ proxy in development and through nginx in production. See docs/map-first-app.md.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
@@ -24,8 +25,21 @@ app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_credentials=Tru
 
 
 def _json(value, max_age: int = 300) -> Response:
-    return Response(geo.dumps(value), media_type="application/json",
-                    headers={"Cache-Control": f"public, max-age={max_age}"})
+    """JSON with an ETag. Browsers revalidate every time and get a quick 304 when the data is
+    unchanged, so a pipeline run shows up at once instead of after a cache expires.
+    `max_age` is kept for call sites; revalidation makes it unnecessary today."""
+    body = geo.dumps(value)
+    tag = '"' + hashlib.blake2b(body.encode(), digest_size=12).hexdigest() + '"'
+    return Response(body, media_type="application/json", headers={"Cache-Control": "no-cache", "ETag": tag})
+
+
+@app.middleware("http")
+async def _not_modified(request: Request, call_next):
+    response = await call_next(request)
+    tag = response.headers.get("etag")
+    if tag and request.method == "GET" and request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers={"ETag": tag, "Cache-Control": "no-cache"})
+    return response
 
 
 def _missing(what: str) -> HTTPException:
@@ -48,7 +62,7 @@ def methods() -> Response:
 
 
 @app.get("/api/places")
-def places(level: str = Query("state", pattern="^(country|state|district)$")) -> Response:
+def places(level: str = Query("state", pattern="^(country|state|district|corporation|ward)$")) -> Response:
     return _json(geo.places(level), 3600)
 
 
@@ -63,6 +77,11 @@ def place(place_id: str) -> Response:
 @app.get("/api/localities")
 def localities() -> Response:
     return _json(geo.localities(), 900)
+
+
+@app.get("/api/locality-areas")
+def locality_areas() -> Response:
+    return _json(geo.locality_areas(), 900)
 
 
 @app.get("/api/localities/{locality_id}")

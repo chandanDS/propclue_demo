@@ -14,6 +14,8 @@ export type Basemap = keyof typeof BASEMAPS;
 // LOCALITY_MIN the localities and projects take over and boundaries become thin outlines.
 export const STATE_MAX = 5;
 export const LOCALITY_MIN = 9;
+// Where official wards exist (Bengaluru), corporations take over at LOCALITY_MIN and wards here.
+export const WARD_MIN = 10.3;
 
 export const COLOURS = {
   accent: "#0d9488",
@@ -41,7 +43,10 @@ const state = (key: string): ExpressionSpecification => ["boolean", ["feature-st
 export interface OverlayData {
   states?: GeoJSON.FeatureCollection;
   districts?: GeoJSON.FeatureCollection;
+  corporations?: GeoJSON.FeatureCollection;
+  wards?: GeoJSON.FeatureCollection;
   localities?: GeoJSON.FeatureCollection;
+  areas?: GeoJSON.FeatureCollection;
   metro?: GeoJSON.FeatureCollection;
   pois?: GeoJSON.FeatureCollection;
 }
@@ -58,7 +63,7 @@ export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): vo
   const ink = dark ? "#e2e8f0" : "#1f2a30";
   const halo = dark ? "#0f172a" : "#ffffff";
 
-  for (const [id, fc] of Object.entries({ states: data.states, districts: data.districts, localities: data.localities,
+  for (const [id, fc] of Object.entries({ states: data.states, districts: data.districts, corporations: data.corporations, wards: data.wards, localities: data.localities, areas: data.areas,
     metro: data.metro, pois: data.pois })) {
     if (!map.getSource(id)) map.addSource(id, { type: "geojson", data: fc ?? EMPTY, promoteId: "id" });
   }
@@ -88,8 +93,54 @@ export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): vo
     "line-dasharray": [3, 2],
   } }, before);
 
-  // Localities: soft circles until we have locality shapes.
-  map.addLayer({ id: "localities-circle", type: "circle", source: "localities", minzoom: LOCALITY_MIN - 1.5, paint: {
+  // Bengaluru: city corporations, then official GBA wards.
+  map.addLayer({ id: "corporations-fill", type: "fill", source: "corporations", minzoom: LOCALITY_MIN - 0.5, maxzoom: WARD_MIN, paint: {
+    "fill-color": COLOURS.accent,
+    "fill-opacity": ["case", state("selected"), 0.18, state("hover"), 0.12, 0.0],
+  } }, before);
+  map.addLayer({ id: "wards-fill", type: "fill", source: "wards", minzoom: WARD_MIN - 0.5, paint: {
+    "fill-color": priceColour,
+    "fill-opacity": ["interpolate", ["linear"], ["zoom"], WARD_MIN - 0.5, 0,
+      WARD_MIN, ["case", state("selected"), 0.7, state("hover"), 0.62, 0.38],
+      16, ["case", state("selected"), 0.45, state("hover"), 0.38, 0.12]],
+  } }, before);
+  map.addLayer({ id: "wards-line", type: "line", source: "wards", minzoom: WARD_MIN - 0.5, paint: {
+    "line-color": ["case", state("selected"), COLOURS.accentDark, state("hover"), COLOURS.hover, "#ffffff"],
+    "line-width": ["interpolate", ["linear"], ["zoom"],
+      10, ["case", state("selected"), 3, state("hover"), 2.4, 0.8],
+      15, ["case", state("selected"), 3.4, state("hover"), 2.6, 1.6]],
+    "line-opacity": ["interpolate", ["linear"], ["zoom"], WARD_MIN - 0.5, 0, WARD_MIN, 0.95],
+  } }, before);
+  map.addLayer({ id: "corporations-line", type: "line", source: "corporations", minzoom: LOCALITY_MIN - 1, paint: {
+    "line-color": ["case", state("selected"), COLOURS.accentDark, state("hover"), COLOURS.hover, "#35515c"],
+    "line-width": ["interpolate", ["linear"], ["zoom"],
+      8, ["case", state("selected"), 2.8, state("hover"), 2.4, 1.2],
+      14, ["case", state("selected"), 3.2, state("hover"), 2.6, 2.2]],
+    "line-opacity": 0.75,
+  } }, before);
+  map.addLayer({ id: "wards-label", type: "symbol", source: "wards", minzoom: 12.2, layout: {
+    "text-field": ["get", "name"], "text-size": ["interpolate", ["linear"], ["zoom"], 12, 10.5, 16, 13],
+    "text-font": ["Noto Sans Italic"], "text-max-width": 8, "text-optional": true, "text-padding": 4,
+  }, paint: { "text-color": dark ? "#9fb3bb" : "#4b6670", "text-halo-color": halo, "text-halo-width": 1.4 } });
+
+  // Locality areas, coloured by price. Drawn by the pipelines until official shapes exist.
+  map.addLayer({ id: "areas-fill", type: "fill", source: "areas", minzoom: LOCALITY_MIN - 1.5, paint: {
+    "fill-color": priceColour,
+    "fill-opacity": ["interpolate", ["linear"], ["zoom"], LOCALITY_MIN - 1.5, 0,
+      LOCALITY_MIN - 0.5, ["case", state("selected"), 0.72, state("hover"), 0.66, 0.42],
+      15, ["case", state("selected"), 0.5, state("hover"), 0.42, 0.2]],
+  } }, before);
+  map.addLayer({ id: "areas-line", type: "line", source: "areas", minzoom: LOCALITY_MIN - 1, paint: {
+    "line-color": ["case", state("selected"), COLOURS.accentDark, state("hover"), COLOURS.hover, "#ffffff"],
+    "line-width": ["interpolate", ["linear"], ["zoom"],
+      9, ["case", state("selected"), 2.8, state("hover"), 2.2, 0.6],
+      14, ["case", state("selected"), 2.8, state("hover"), 2.2, 1.4]],
+    "line-opacity": ["interpolate", ["linear"], ["zoom"], LOCALITY_MIN - 1, 0, LOCALITY_MIN, 0.9],
+  } }, before);
+
+  // Localities without an area yet stay as soft circles.
+  map.addLayer({ id: "localities-circle", type: "circle", source: "localities", minzoom: LOCALITY_MIN - 1.5,
+    filter: ["all", ["!=", ["get", "has_area"], true], ["!=", ["get", "in_ward"], true]], paint: {
     "circle-color": priceColour,
     "circle-radius": ["interpolate", ["linear"], ["zoom"], 7.5, 2.5, 10, 6, 13, 12, 16, 20],
     "circle-opacity": ["interpolate", ["linear"], ["zoom"], 7.5, 0.0, 8.5, 0.75, 14, 0.55],
@@ -98,8 +149,9 @@ export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): vo
     "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 7.5, 0, 8.5, 0.9],
   } });
   map.addLayer({ id: "localities-label", type: "symbol", source: "localities", minzoom: 11.5, layout: {
-    "text-field": ["get", "name"], "text-size": 11.5, "text-offset": [0, 1.4], "text-anchor": "top",
-    "text-font": ["Noto Sans Regular"], "text-max-width": 9, "text-optional": true,
+    "text-field": ["get", "name"], "text-size": 12, "text-offset": ["case", ["get", "in_ward"], ["literal", [0, 0]], ["literal", [0, 1.4]]],
+    "text-anchor": ["case", ["get", "in_ward"], "center", "top"],
+    "text-font": ["Noto Sans Bold"], "text-max-width": 9, "text-optional": true,
   }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.4, "text-opacity": 0.85 } });
 
   // Metro stations.
@@ -135,8 +187,9 @@ export function setData(map: MapLibre, id: keyof OverlayData, fc: GeoJSON.Featur
 
 /** Layer groups the layer menu switches. */
 export const LAYER_GROUPS = {
-  boundaries: ["states-fill", "states-line", "districts-fill", "districts-line"],
-  localities: ["localities-circle", "localities-label"],
+  boundaries: ["states-fill", "states-line", "districts-fill", "districts-line", "corporations-fill", "corporations-line",
+    "wards-fill", "wards-line", "wards-label"],
+  localities: ["areas-fill", "areas-line", "localities-circle", "localities-label"],
   metro: ["metro-circle", "metro-label"],
   pois: ["pois-circle", "pois-label"],
   projects: [] as string[],
@@ -144,4 +197,5 @@ export const LAYER_GROUPS = {
 export type LayerGroup = keyof typeof LAYER_GROUPS;
 
 /** Layers you can point at, in the order the top one wins. */
-export const POINTABLE = ["metro-circle", "pois-circle", "localities-circle", "districts-fill", "states-fill"];
+export const POINTABLE = ["metro-circle", "pois-circle", "localities-circle", "wards-fill", "corporations-fill", "areas-fill",
+  "districts-fill", "states-fill"];

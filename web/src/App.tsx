@@ -8,7 +8,7 @@ import { Panel } from "./panels/Panel";
 import { LayerMenu, Legend } from "./ui/LayerMenu";
 import { SearchBox } from "./ui/SearchBox";
 
-const KINDS: Kind[] = ["country", "state", "district", "locality", "project"];
+const KINDS: Kind[] = ["country", "state", "district", "corporation", "ward", "locality", "project"];
 const ZOOM_FOR: Partial<Record<Kind, number>> = { locality: 13.5, project: 15 };
 
 function readSelection(value: string | null): Selection | null {
@@ -52,6 +52,7 @@ export function App() {
     try {
       const data = await client.fetchQuery({ queryKey: [sel.kind, sel.id], queryFn });
       if ("bbox" in data && data.bbox) setFocus({ key: Date.now(), bbox: data.bbox });
+      else if ("boundary" in data && data.boundary) setFocus({ key: Date.now(), bbox: data.boundary.bbox });
       else if ("lat" in data && data.lat != null && data.lon != null) {
         setFocus({ key: Date.now(), center: [data.lon, data.lat], zoom: ZOOM_FOR[sel.kind] });
       }
