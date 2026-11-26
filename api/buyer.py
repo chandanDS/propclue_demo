@@ -72,6 +72,7 @@ def catalogue_search(q: str = Query("", max_length=120), city: str = "", areas: 
                               types=_split(types), statuses=_split(statuses), builders=_split(builders),
                               documents=_split(documents), include_unpriced=include_unpriced, size=size, possession=possession,
                               favourites=saved if favourites else None, sort=sort)
+    city = buyer_data.city_slug(city)
     scoped = [i for i in items if not city or i["city_slug"] == city]
     return {"items": [{**buyer_data.card(i), "favourite": i["id"] in saved} for i in found],
             "total": len(scoped), "cities": buyer_data.cities(), "facets": buyer_data.facets(items, city),

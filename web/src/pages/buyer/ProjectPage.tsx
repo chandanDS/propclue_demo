@@ -20,7 +20,8 @@ const TABS: [Tab, string][] = [["overview", "Overview"], ["photos", "Photos"], [
 
 export default function ProjectPage() {
   const { id } = useParams();
-  const listingId = Number(id);
+  // The map links with pipeline ids (listing-55); search links with the bare number.
+  const listingId = Number((id ?? "").replace(/^listing-/, ""));
   const q = useQuery({
     queryKey: ["listing", listingId],
     queryFn: () => http.get<ListingDetail>(`/api/listings/${listingId}`),

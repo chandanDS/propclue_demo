@@ -6,6 +6,8 @@ label, so the React app can say so next to it.
 """
 from __future__ import annotations
 
+import re
+
 import difflib
 import json
 import math
@@ -233,10 +235,21 @@ def areas(city_slug: str | None = None) -> list[dict]:
 
 # ---------- filters, ported from app.show_source_catalog ----------
 
+# The map and the first-visit questions use today's city names; the catalogue uses its own slugs.
+CITY_ALIASES = {"bengaluru": "bangalore", "delhi-ncr": "delhi", "new-delhi": "delhi", "gurugram": "delhi",
+                "noida": "delhi", "bombay": "mumbai", "abu-dhabi": "abu-dhabi"}
+
+
+def city_slug(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (value or "").casefold()).strip("-")
+    return CITY_ALIASES.get(slug, slug)
+
+
 def search(items: list[dict], *, q: str = "", city: str = "", areas_: list[str] | None = None, budget_min: float | None = None,
            budget_max: float | None = None, types: list[str] | None = None, statuses: list[str] | None = None,
            builders: list[str] | None = None, documents: list[str] | None = None, include_unpriced: bool = True,
            size: str = "", possession: str = "", favourites: set[int] | None = None, sort: str = "updated") -> list[dict]:
+    city = city_slug(city)
     out = [i for i in items if not city or i["city_slug"] == city]
     if q.strip():
         needle = q.strip().casefold()
@@ -313,6 +326,7 @@ def _possession_match(item: dict, wanted: str) -> bool:
 
 
 def facets(items: list[dict], city: str = "") -> dict:
+    city = city_slug(city)
     scoped = [i for i in items if not city or i["city_slug"] == city]
 
     def options(key: str, label_key: str | None = None) -> list[list[str]]:
