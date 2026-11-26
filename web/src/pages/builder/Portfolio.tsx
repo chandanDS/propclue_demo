@@ -1,12 +1,155 @@
-// Placeholder. Ported from the Streamlit app in the next step.
+// Portfolio: headline figures for the builder's projects, then the listings buyers see.
+// Ported from app.py show_portfolio_page / show_builder_portfolio and portfolio_editor.py.
+import { useState } from "react";
+import { Link } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { http, qs } from "../../lib/http";
 import { AppShell, PageTitle } from "../../shell/AppShell";
-import { Empty } from "../../ui/kit";
+import { Badge, Button, Card, Empty, ErrorNote, Select, Spinner } from "../../ui/kit";
+import { Bars, Kpi, KpiRow, Meter, SourceNote, plural } from "./components/bits";
+import { ListingEditor, type Listing, type ListingOptions } from "./components/ListingEditor";
+import { useAct } from "./components/useAct";
+import "./builder.css";
+
+interface Summary {
+  builder: { id: number; name: string }; cities: string[]; city: string;
+  projects: { id: number; name: string; locality: string }[]; selected: number | null;
+  sample: {
+    bookings_30: number; bookings_prev_30: number; weeks: number[]; windows: Record<string, number>;
+    completion: { name: string; pct: number }[]; units_available: number; stages: Record<string, number>;
+    engaged_leads: number; followups_due: number;
+  };
+  requests: { waiting: number; upcoming: number; won: number };
+  campaigns: { live: number; simulated_enquiries: number };
+  counts: { projects: number; leads: number };
+}
+interface Listings { items: Listing[]; stand_in_note: string | null; blank: Listing["data"]; options: ListingOptions }
+
+function trend(now: number, before: number): string {
+  if (!now && !before) return "No change on the 30 days before";
+  if (!before) return "New this month";
+  if (before < 10) return now > before ? `Up from ${before} the 30 days before` : now < before ? `Down from ${before} the 30 days before` : "Same as the 30 days before";
+  const change = (now - before) / before;
+  return `${change > 0 ? "Up" : "Down"} ${Math.abs(Math.round(change * 100))}% on the 30 days before`;
+}
 
 export default function Portfolio() {
+  const [city, setCity] = useState("");
+  const [project, setProject] = useState<number | "">("");
+  const summary = useQuery({ queryKey: ["builder", "portfolio", city, project],
+    queryFn: () => http.get<Summary>(`/api/builder/portfolio${qs({ city, project_id: project })}`) });
+  const listings = useQuery({ queryKey: ["builder", "listings"], queryFn: () => http.get<Listings>("/api/builder/listings"),
+    enabled: summary.isSuccess });
+  const [editing, setEditing] = useState<Listing | "new" | null>(null);
+  const { run, busy } = useAct([["builder", "listings"]]);
+  const s = summary.data;
+
   return (
     <AppShell>
-      <PageTitle title="Portfolio" />
-      <Empty title="Coming next">This page is being moved over from the Streamlit app.</Empty>
+      <PageTitle title="Portfolio" actions={s && (
+        <div className="bw-row">
+          {s.cities.length > 1 && <Select aria-label="Market" value={s.city} options={s.cities}
+            onChange={(e) => { setCity(e.target.value); setProject(""); }} />}
+          {s.projects.length > 1 && <Select aria-label="Project" value={String(project)}
+            options={[["", "All projects"], ...s.projects.map((p) => [String(p.id), `${p.name} · ${p.locality}`] as [string, string])]}
+            onChange={(e) => setProject(e.target.value ? Number(e.target.value) : "")} />}
+        </div>
+      )}>
+        {s ? `${s.builder.name} · ${s.city || "No market yet"}. ${plural(s.counts.projects, "project")} in this market.` : "Your projects, follow-ups and buyer interest in one place."}
+      </PageTitle>
+
+      {summary.isPending ? <Spinner label="Loading your portfolio" /> : summary.isError ? <ErrorNote error={summary.error} /> : !s!.projects.length ? (
+        <Empty title="No projects in this market">{s!.cities.length ? "Pick another market at the top to see your projects." : "When your company's projects are in PropClue, they show up here."}</Empty>
+      ) : (
+        <>
+          <div className="bw-tiles">
+            <Card className="bw-tile span-2">
+              <div className="bw-tile-head"><span>Bookings, last 30 days</span><Badge tone="gen">Sample</Badge></div>
+              <b className="bw-big">{s!.sample.bookings_30}</b>
+              <small className="muted">{trend(s!.sample.bookings_30, s!.sample.bookings_prev_30)}</small>
+              <Bars values={s!.sample.weeks} label="Bookings per week for the last 13 weeks, sample figures" />
+              <div className="bw-windows">{Object.entries(s!.sample.windows).map(([k, v]) => <span key={k}><em>{k}</em>{v}</span>)}</div>
+            </Card>
+            <Card className="bw-tile">
+              <div className="bw-tile-head"><span>Construction progress</span><Badge tone="gen">Sample</Badge></div>
+              <div className="stack tight">
+                {s!.sample.completion.slice(0, 4).map((c) => <div key={c.name}><small>{c.name}</small><Meter pct={c.pct} /></div>)}
+              </div>
+            </Card>
+            <Card className="bw-tile">
+              <div className="bw-tile-head"><span>Buyer requests</span><Link to="/builder" className="link">Enquiries</Link></div>
+              <b className="bw-big">{s!.requests.waiting}</b>
+              <small className="muted">waiting for a reply</small>
+              <div className="bw-pills"><span>{plural(s!.requests.upcoming, "visit")} coming up</span><span>{s!.requests.won} won</span></div>
+            </Card>
+          </div>
+          <KpiRow>
+            <Kpi label="Engaged leads, 30 days" value={s!.sample.engaged_leads} tag="Sample" />
+            <Kpi label="Follow-ups due" value={s!.sample.followups_due} tag="Sample" tone={s!.sample.followups_due ? "bad" : undefined}
+              note={s!.sample.followups_due ? <Link className="link" to="/builder/leads">Open leads</Link> : "All caught up"} />
+            <Kpi label="Units available" value={s!.sample.units_available.toLocaleString("en-IN")} tag="Sample"
+              note={Object.entries(s!.sample.stages).map(([k, v]) => `${k} ${v}`).join(" · ")} />
+            <Kpi label="Live campaigns" value={s!.campaigns.live}
+              note={<>{s!.campaigns.simulated_enquiries.toLocaleString("en-IN")} simulated enquiries so far</>} />
+          </KpiRow>
+          <SourceNote kind="Sample">Bookings, units, leads and construction progress are sample figures for this demo. Buyer requests and campaigns come from your Enquiries and Campaigns pages, and campaign results are simulated.</SourceNote>
+
+          <section className="stack">
+            <div className="bw-section-head">
+              <div>
+                <h2>Your listings</h2>
+                <p className="muted">What buyers see for each project. Switch a project off to hide it from buyers.</p>
+              </div>
+              <Button tone="primary" onClick={() => setEditing("new")} disabled={!listings.data}>Add a project</Button>
+            </div>
+            {listings.isPending ? <Spinner label="Loading listings" /> : listings.isError ? <ErrorNote error={listings.error} /> : (
+              <>
+                <p className="muted small">
+                  {listings.data.items.filter((i) => i.status === "Active").length} of {listings.data.items.length} projects are live for buyers.
+                  {listings.data.stand_in_note && ` ${listings.data.stand_in_note}`}
+                </p>
+                {!listings.data.items.length ? <Empty title="No listings yet">Use Add a project to create your first listing.</Empty> : (
+                  <div className="grid-cards">
+                    {listings.data.items.map((item) => (
+                      <Card key={item.id} className="bw-listing">
+                        <div className="bw-cover" style={item.cover ? { backgroundImage: `url("${item.cover}")` } : undefined}>
+                          <Badge tone={item.status === "Active" ? "good" : item.status === "Draft" ? "warn" : "neutral"}>{item.status === "Active" ? "Live" : item.status}</Badge>
+                          <em>{item.photo_count} photos{item.representative ? " · representative" : ""}</em>
+                        </div>
+                        <div className="bw-listing-body">
+                          <b>{item.name}</b>
+                          <small className="muted">{item.data.locality || "Area not set"} · {item.data.stage} · {plural(item.data.units?.length ?? 0, "unit type")}</small>
+                          <Meter pct={item.score} />
+                          {!!item.missing.length && <small className="bw-missing">To add: {item.missing.slice(0, 3).join(", ").toLowerCase()}{item.missing.length > 3 ? " and more" : ""}</small>}
+                          <div className="bw-pills">
+                            {item.activity.requests ? <span className="warn">{item.activity.requests} waiting for a reply</span> : null}
+                            {item.activity.visits ? <span>{plural(item.activity.visits, "visit")} booked</span> : null}
+                            {item.activity.campaign ? <span className="gen">{item.activity.campaign} simulated campaign enquiries</span> : null}
+                            {!item.activity.requests && !item.activity.visits && !item.activity.campaign && <span className="quiet">No buyer activity yet</span>}
+                          </div>
+                          <div className="bw-listing-foot">
+                            <label className="bw-switch">
+                              <input type="checkbox" checked={item.status === "Active"} disabled={busy === `live-${item.id}`}
+                                onChange={(e) => run(`live-${item.id}`, () => http.patch(`/api/builder/listings/${item.id}/live`, { live: e.target.checked }),
+                                  e.target.checked ? `${item.name} is live for buyers.` : `${item.name} is hidden from buyers.`)} />
+                              <span>Live for buyers</span>
+                            </label>
+                            <Button size="sm" onClick={() => setEditing(item)}>Edit details</Button>
+                          </div>
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </>
+      )}
+      {editing && listings.data && (
+        <ListingEditor item={editing === "new" ? null : editing} blank={listings.data.blank} options={listings.data.options}
+          onClose={() => setEditing(null)} />
+      )}
     </AppShell>
   );
 }
