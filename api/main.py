@@ -62,6 +62,23 @@ async def _error(_request, exc: HTTPException):
     return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
 
+@app.on_event("startup")
+def _warm() -> None:
+    """Build the map's cached layers in the background, so the first visitor after a restart
+    doesn't wait for them."""
+    import threading
+
+    def run():
+        for call in (lambda: geo.places("state"), lambda: geo.places("district"), lambda: geo.places("corporation"),
+                     lambda: geo.places("ward"), geo.localities, geo.locality_areas, geo.projects, geo.metro,
+                     geo.metro_lines, geo.coverage, lambda: geo.search("ba")):
+            try:
+                call()
+            except Exception:  # a missing table must not stop the API starting
+                pass
+    threading.Thread(target=run, name="warm-caches", daemon=True).start()
+
+
 app.include_router(accounts.router)
 app.include_router(buyer.router)
 app.include_router(builder.router)
