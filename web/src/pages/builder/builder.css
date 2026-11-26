@@ -225,3 +225,18 @@
 .page-main > *, .stack > *, .two-col > * { min-width: 0; }
 @media (max-width: 720px) { .bw-kpi b { font-size: 18px; } }
 .table-wrap { position: relative; }
+
+/* Site insights: one row per figure, one column per area. */
+.site-compare th[scope="row"], .site-compare thead th { text-transform: none; letter-spacing: 0; color: var(--ink); font-size: 13.5px; }
+.site-compare th[scope="row"] { font-weight: 600; white-space: nowrap; vertical-align: top; width: 210px; background: var(--surface); }
+.site-compare th[scope="row"] small, .site-compare td small { display: block; color: var(--ink-2); font-weight: 400; font-size: 12px; }
+.site-compare thead th { vertical-align: bottom; min-width: 220px; }
+.site-compare thead th b { display: block; font-size: 15px; }
+.site-actions { display: flex; gap: 14px; font-size: 12.5px; font-weight: 500; margin-top: 4px; }
+.site-actions a, .site-actions .link-button { color: var(--accent-ink); text-decoration: none; text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+.site-actions a:hover { text-decoration: underline; }
+.site-picker { max-width: 300px; }
+.site-group th { background: var(--surface-2); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); padding-top: 10px; }
+.site-projects { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.na-value { color: var(--gen); font-weight: 600; }
+.na-value small { font-weight: 400; color: var(--ink-2); }

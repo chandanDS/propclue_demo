@@ -96,7 +96,7 @@ export default function Builders() {
           <div className="l-head">
             <p className="eyebrow">Plan your next project</p>
             <h2>Where to build, and what to build there</h2>
-            <p>Look at an area the way your buyers will, before you commit to land.</p>
+            <p>Pick a home size and budget. Site insights sets buyer demand against what's already offered, and compares candidate areas side by side.</p>
           </div>
           <div className="purposes">
             <article className="purpose">
@@ -114,6 +114,11 @@ export default function Builders() {
               <h3>Prices and rents by area</h3>
               <p>Price per sq ft, rent and yield across areas, to test a project's pricing. Most of these are estimates today, and they're labelled as estimates.</p>
             </article>
+          </div>
+          <div className="l-actions centre">
+            <Button tone="primary" size="lg" onClick={() => navigate(signedInBuilder ? "/builder/sites" : "/signup?role=builder")}>
+              {signedInBuilder ? "Open site insights" : "Try site insights"}
+            </Button>
           </div>
           <p className="not-yet"><b>Not available yet:</b> land parcels and survey records, guidance values and registered sale prices. Each needs official or licensed data, and we'll add them as access is agreed.</p>
         </section>

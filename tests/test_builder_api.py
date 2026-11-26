@@ -344,6 +344,33 @@ class BuilderApiTest(unittest.TestCase):
             self.assertGreater(source["facts"], 0)
         self.assertIn("available", client.get("/api/admin/pipelines").json())
 
+    def test_site_insights_compare_two_areas_with_labels_and_gaps(self):
+        if not self.catalog_ok:
+            self.skipTest("catalogue not available")
+        client = self.client_for(self.builder_user())
+        body = client.get("/api/builder/site-insights", params={"market": "bangalore", "size": "3 BHK",
+                                                                "budget": "₹1.5 Cr to ₹3 Cr"}).json()
+        self.assertEqual((body["size"], body["budget"]), ("3 BHK", "₹1.5 Cr to ₹3 Cr"))
+        self.assertGreaterEqual(len(body["compare"]), 1)
+        for area in body["compare"]:
+            d = area["demand"]
+            self.assertEqual(d["matching"], d["real"] + d["sample"])  # real and sample always apart
+            self.assertAlmostEqual(area["gap"], round(d["matching"] / (area["supply_matching"] + 1), 2))
+            self.assertEqual({p["key"] for p in area["prices"]}, {"price_psf", "rental_yield", "price_trend_6m"})
+            self.assertEqual(len(area["not_available"]), 3)  # parcels, guidance value, sale prices
+            self.assertIn("counts", area["surroundings"])
+            for project in area["supply"]["projects"]:
+                self.assertEqual(project["sizes_method"], "sample")
+        gaps = [a["gap"] for a in body["shortlist"]]
+        self.assertEqual(gaps, sorted(gaps, reverse=True))
+        picked = [a["slug"] for a in body["areas"][:2]]
+        chosen = client.get("/api/builder/site-insights", params={"market": "bangalore", "areas": ",".join(picked)}).json()
+        self.assertEqual([a["slug"] for a in chosen["compare"]], picked)
+
+    def test_site_insights_are_for_builders(self):
+        buyer = self.make_user("buyer", "site-insights")
+        self.assertEqual(self.client_for(buyer).get("/api/builder/site-insights").status_code, 403)
+
     def test_reset_needs_the_typed_word_and_an_admin(self):
         self.assertEqual(self.client_for(self.admin_user()).post("/api/admin/reset-demo", json={"confirm": "reset please"},
                                                                  headers=HEADERS).status_code, 400)

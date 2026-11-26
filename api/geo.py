@@ -415,6 +415,47 @@ def area_amenities(kind: str, area_id: str, categories: tuple[str, ...]) -> dict
     return collection
 
 
+SURROUND_KM = 2.0
+
+
+@cached(600)
+def surroundings(lat: float, lon: float, radius_km: float = SURROUND_KM) -> dict:
+    """What sits around a site: amenities by kind and metro stations (open and planned) within
+    `radius_km`, the nearest main road, and the ward it falls in with its official population.
+    Counts come from OpenStreetMap and the GBA ward map, so they are measured, not estimated."""
+    dlat = radius_km / 110.57
+    dlon = radius_km / (111.32 * math.cos(math.radians(lat)))
+    box = {"s": lat - dlat, "n": lat + dlat, "w": lon - dlon, "e": lon + dlon}
+
+    def km(r) -> float:
+        return math.hypot((r.lat - lat) * 110.57, (r.lon - lon) * 111.32 * math.cos(math.radians(lat)))
+
+    counts: dict[str, int] = {c: 0 for c in POI_CATEGORIES}
+    for r in _rows("SELECT lat, lon, attrs->>'category' AS category FROM core.entities WHERE entity_type = 'poi' "
+                   "AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e", **box):
+        if r.category in counts and km(r) <= radius_km:
+            counts[r.category] += 1
+    metro = {"open": 0, "planned": 0}
+    for r in _rows("SELECT lat, lon, coalesce(attrs->>'status', 'open') AS status FROM core.entities "
+                   "WHERE entity_type = 'metro_station' AND lat BETWEEN :s AND :n AND lon BETWEEN :w AND :e", **box):
+        if km(r) <= radius_km:
+            metro["planned" if r.status == "planned" else "open"] += 1
+    road = None
+    with db.engine().connect() as conn:
+        from pipelines import ondemand
+        nearest, _counts = ondemand.nearest_to(conn, lat, lon)
+    if nearest.get("major_road"):
+        road = {"name": nearest["major_road"]["name"], "km": nearest["major_road"]["km"]}
+    ward = None
+    hit = Point(lon, lat)
+    for f in places("ward")["features"]:
+        if f["geometry"] and shape(f["geometry"]).contains(hit):
+            ward = {"id": f["id"], "name": f["properties"]["name"], "population": f["properties"].get("population")}
+            break
+    return {"radius_km": radius_km, "counts": counts, "metro": metro, "main_road": road, "ward": ward,
+            "method": "measured", "source": "OpenStreetMap; ward and population from the GBA ward map"}
+
+
 # ---------- search ----------
 
 @cached(600)
