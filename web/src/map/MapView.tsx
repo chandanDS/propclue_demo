@@ -189,8 +189,9 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     const map = new maplibregl.Map({
       container: box.current,
       style: BASEMAPS[basemap].url,
-      center: [80.5, 22.5],
-      zoom: window.innerWidth < 720 ? 3.3 : 3.9,
+      // Open on India at any screen width, not a fixed zoom that shows most of Asia on a wide screen.
+      bounds: [[68.1, 6.5], [97.4, 35.7]],
+      fitBoundsOptions: { padding: { top: 70, bottom: 20, left: window.innerWidth < 720 ? 10 : 400, right: 20 } },
       minZoom: 2.5,
       maxZoom: 18,
       attributionControl: { compact: true },

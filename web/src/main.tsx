@@ -53,7 +53,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/search" element={<Search />} />
                 <Route path="/projects/:id" element={<ProjectPage />} />
                 <Route path="/compare" element={<Compare />} />
-                <Route path="/me" element={<RequireAuth><Saved /></RequireAuth>} />
+                <Route path="/me" element={<RequireAuth roles={["buyer"]}><Saved /></RequireAuth>} />
                 <Route path="/privacy" element={<RequireAuth><Privacy /></RequireAuth>} />
                 <Route path="/legal/privacy" element={<PrivacyPolicy />} />
                 <Route path="/legal/terms" element={<Terms />} />

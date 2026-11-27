@@ -24,6 +24,7 @@ from database import AreaComparison, ListingComparison, ListingFavourite, SavedA
 from search_history import recent_searches, record_search
 
 from . import buyer_compare, buyer_data
+from .builder_common import catalog
 from .deps import db, optional_user, role
 
 router = APIRouter(prefix="/api", tags=["buyer"])
@@ -253,7 +254,8 @@ def send_request(listing_id: int, body: RequestIn, user: User = Depends(buyer), 
     listing = {"id": listing_id, "project_name": item["name"], "builder_name": item["builder"], "Locality": item["locality"] or ""}
     try:
         row = enquiries.submit(session, user, listing, body.kind, name=body.name, phone=body.phone, email=body.email,
-                               message=text, visit_date=body.visit_date, visit_slot=body.visit_slot, visitors=body.visitors)
+                               message=text, visit_date=body.visit_date, visit_slot=body.visit_slot, visitors=body.visitors,
+                               listings=catalog()[1])
     except SQLAlchemyError:
         session.rollback()
         raise HTTPException(500, "Your request couldn't be sent just now. Try again in a moment.")

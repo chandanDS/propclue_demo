@@ -259,7 +259,7 @@ function LocalityBody({ data, onSelect, fit }: { data: LocalityDetail; fit: FitP
       <div className="stats">
         <Stat label="Price per sq ft" value={price ? rupees(price) : null} />
         <Stat label="Rental yield" value={yieldPct ? `${yieldPct}%` : null} />
-        <Stat label="Projects on PropClue" value={data.projects.length ? count(data.projects.length) : null} />
+        <Stat label="Projects on PropClue" value={data.projects.length ? count(data.projects.length) : "None yet"} />
       </div>
       <AreaFit kind="locality" id={data.id} name={data.name} {...fit} />
       {data.projects.length > 0 && (

@@ -168,11 +168,16 @@ def places(level: str) -> dict:
     return _collection(features)
 
 
+def display_name(name: str | None) -> str | None:
+    """Boundary datasets still use the old city name. Show the one people use today."""
+    return re.sub(r"\bBangalore\b", "Bengaluru", name) if name else name
+
+
 @cached(900)
 def _place_index() -> dict[str, dict]:
     rows = _rows("SELECT entity_id, name, attrs->>'level' AS level, attrs->>'parent' AS parent, lat, lon "
                  "FROM core.entities WHERE entity_type = 'place'")
-    return {r.entity_id: {"id": r.entity_id, "name": r.name, "level": r.level, "parent": r.parent,
+    return {r.entity_id: {"id": r.entity_id, "name": display_name(r.name), "level": r.level, "parent": r.parent,
                           "lat": r.lat, "lon": r.lon} for r in rows}
 
 
@@ -215,7 +220,7 @@ def place(place_id: str) -> dict | None:
                        "AND place_id = ANY(:ids) ORDER BY name", ids=ids):
             inside["localities" if r.entity_type == "locality" else "projects"].append({"id": r.entity_id, "name": r.name})
     centre = _place_index().get(place_id, {})
-    return {"id": place_id, "name": row.name, "level": attrs.get("level"), "bbox": bbox, **inside,
+    return {"id": place_id, "name": display_name(row.name), "level": attrs.get("level"), "bbox": bbox, **inside,
             "lat": centre.get("lat"), "lon": centre.get("lon"),
             "attrs": {k: attrs.get(k) for k in ("ward_number", "corporation", "zone", "assembly") if attrs.get(k)},
             "chain": place_chain(place_id), "children": sorted(children, key=lambda c: c["name"]),

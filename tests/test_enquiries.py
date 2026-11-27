@@ -98,6 +98,28 @@ class EnquiryTests(unittest.TestCase):
             self.assertIn("Information docket for Godrej Woods", titles)
             self.assertEqual(len(enq.events(db, visit.id)), 6)
 
+    def test_stand_in_builder_gets_requests_for_builders_without_accounts(self):
+        import pandas as pd
+        from database import Builder
+        listings = pd.DataFrame([{"id": 7, "builder_name": "Prestige Group", "city_slug": "bangalore"},
+                                 {"id": 4, "builder_name": LISTING["builder_name"], "city_slug": "bangalore"}])
+        with Session(self.engine) as db:
+            stand_in = Builder(name="Aster Habitat", city="Bengaluru", segment="Mid")
+            db.add(stand_in)
+            db.flush()
+            db.add(User(role="builder", name="Aster user", email="aster@propclue-qa.in", builder_id=stand_in.id))
+            db.commit()
+            buyer = db.get(User, 1)
+            item = enq.submit(db, buyer, {"id": 7, "project_name": "Eaton Park", "builder_name": "Prestige Group"}, "enquiry",
+                              name="Asha Rao", phone="9876543210", email="asha@propclue-qa.in", message="Price?",
+                              listings=listings)
+            self.assertEqual(item.builder_name, "Prestige Group")  # the buyer still sees the real builder
+            self.assertIn(item, enq.builder_requests(db, stand_in))
+            # A builder with its own account keeps its own requests.
+            godrej = enq.submit(db, buyer, LISTING, "enquiry", name="Asha Rao", phone="9876543210",
+                                email="asha@propclue-qa.in", message="Price?", listings=listings)
+            self.assertEqual(godrej.builder_key, enq.builder_key(LISTING["builder_name"]))
+
 
 if __name__ == "__main__":
     unittest.main()

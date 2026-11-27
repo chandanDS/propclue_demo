@@ -172,13 +172,27 @@ def phone_problem(phone: str) -> str | None:
     return None
 
 
+def route_key(db, listings, listing_id: int, key: str) -> str:
+    """Whose board a request lands on. Normally the listing's own builder. When nobody from that builder
+    has an account yet, a builder showing this listing as a stand-in gets it, so the demo loop closes."""
+    if builder_users(db, key) or listings is None or listings.empty:
+        return key
+    with_accounts = db.scalars(select(Builder).where(Builder.id.in_(
+        select(User.builder_id).where(User.role == "builder", User.builder_id.is_not(None)))).order_by(Builder.id)).all()
+    for builder in with_accounts:
+        own, stand_in = own_listings(listings, builder)
+        if stand_in and int(listing_id) in {int(i) for i in own["id"]}:
+            return builder_key(builder.name)
+    return key
+
+
 def submit(db, buyer: User, listing: dict, kind: str, *, name: str, phone: str, email: str, message: str = "",
-           visit_date: date | None = None, visit_slot: str = "", visitors: int = 1) -> CatalogEnquiry:
+           visit_date: date | None = None, visit_slot: str = "", visitors: int = 1, listings=None) -> CatalogEnquiry:
     builder_name = str(listing.get("builder_name") or "the builder")
     first = FLOWS[kind][0].status
     enquiry = CatalogEnquiry(
         buyer_id=buyer.id, listing_id=int(listing["id"]), project_name=str(listing["project_name"]),
-        builder_name=builder_name, builder_key=builder_key(builder_name), locality=str(listing.get("Locality") or ""),
+        builder_name=builder_name, builder_key=route_key(db, listings, int(listing["id"]), builder_key(builder_name)), locality=str(listing.get("Locality") or ""),
         kind=kind, contact_name=name.strip()[:100], phone=phone.strip()[:20], email=email.strip()[:180],
         message=message.strip()[:2000], visit_date=visit_date if kind == "visit" else None,
         visit_slot=visit_slot if kind == "visit" else "", visitors=max(1, int(visitors or 1)), status=first)
