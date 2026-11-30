@@ -142,8 +142,8 @@ def site_insights(market: str = Query("", max_length=60), size: str = Query("", 
     keyed = tuple((slug, _num(base.get(slug, {}).get("price_psf")), _num(base.get(slug, {}).get("lifestyle")),
                    _num(base.get(slug, {}).get("connectivity"))) for slug in names)
     sample = bd.sample_demand(keyed)
-    real = bd.real_demand(session, listings)
-    records = pd.concat([sample, real], ignore_index=True) if not real.empty else sample
+    # This older size/budget simulation never reads individual buyer requests.
+    records = sample
     records = records[records["slug"].isin(names)]
     demand = _demand(records, size, budget)
     supply = _supply(listings[listings["city_slug"] == market], size, budget)
@@ -180,6 +180,6 @@ def site_insights(market: str = Query("", max_length=60), size: str = Query("", 
                    "areas_with_demand": sum(1 for d in demand.values() if d.get("matching"))},
         "method": ("Gap = matching buyers / (projects already offering that size in that budget + 1). "
                    "Higher means more buyers per matching project."),
-        "note": ("Demand mixes real PropClue requests with a sample of buyer interest made up for this demo; each "
-                 "count shows both. Listing sizes come from demo details in the catalogue."),
+        "note": ("Sample-only size/budget simulation; no measured buyer activity is included. "
+                 "Use Buyer demand for privacy-protected measured activity. Listing sizes come from demo details."),
     }

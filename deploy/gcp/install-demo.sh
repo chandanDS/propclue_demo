@@ -149,6 +149,10 @@ User=propclue-demo
 Group=propclue-demo
 WorkingDirectory=$APP
 EnvironmentFile=$CONF/app.env
+EnvironmentFile=-$CONF/assets.env
+EnvironmentFile=-$CONF/email.env
+EnvironmentFile=-$CONF/llm.env
+EnvironmentFile=-$CONF/care.env
 StateDirectory=propclue-demo
 ExecStart=$APP/venv/bin/uvicorn api.main:app --host 127.0.0.1 --port $API_PORT --workers 2 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header
 Restart=always
@@ -167,6 +171,70 @@ NoExecPaths=/
 ExecPaths=/usr/bin $APP/venv /usr/lib /lib /lib64
 CPUQuota=80%
 MemoryMax=1500M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# Mail configuration is managed separately and survives redeploys.
+cat > /etc/systemd/system/propclue-demo-email.service <<UNIT
+[Unit]
+Description=PropClue transactional email outbox
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=$CONF/email.env
+
+[Service]
+User=propclue-demo
+Group=propclue-demo
+WorkingDirectory=$APP
+EnvironmentFile=$CONF/app.env
+EnvironmentFile=$CONF/email.env
+ExecStart=$APP/venv/bin/python -m api.email_worker
+Restart=always
+RestartSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StateDirectory=propclue-demo
+MemoryMax=512M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# Durable customer-care deliveries, partner requests and timed visit reminders.
+cat > /etc/systemd/system/propclue-demo-care.service <<UNIT
+[Unit]
+Description=PropClue visit assistance and reminder worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=propclue-demo
+Group=propclue-demo
+WorkingDirectory=$APP
+EnvironmentFile=$CONF/app.env
+EnvironmentFile=-$CONF/email.env
+EnvironmentFile=-$CONF/care.env
+ExecStart=$APP/venv/bin/python -m api.care_worker
+Restart=always
+RestartSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StateDirectory=propclue-demo
+MemoryMax=768M
 StandardOutput=journal
 StandardError=journal
 
@@ -266,8 +334,8 @@ echo ">> pipeline tables"
 runuser -u propclue-demo -- bash -c "set -a; . $CONF/app.env; set +a; cd $APP; exec venv/bin/python -m pipelines init"
 
 systemctl daemon-reload
-systemctl enable propclue-demo propclue-demo-api propclue-demo-worker propclue-demo-pipelines.timer >/dev/null 2>&1
-systemctl restart propclue-demo propclue-demo-api propclue-demo-worker
+systemctl enable propclue-demo propclue-demo-api propclue-demo-worker propclue-demo-email propclue-demo-care propclue-demo-pipelines.timer >/dev/null 2>&1
+systemctl restart propclue-demo propclue-demo-api propclue-demo-worker propclue-demo-email propclue-demo-care
 systemctl start propclue-demo-pipelines.timer
 # First run in the background; the Bengaluru map extract takes about 20 minutes.
 systemctl start --no-block propclue-demo-pipelines.service

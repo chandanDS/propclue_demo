@@ -38,9 +38,11 @@ def ensure_tables() -> None:
         return
     database.init_db()
     with database.SessionLocal() as session:
-        enquiries.ensure_demo_builder(session)
+        from project_access import demo_mode
+        if demo_mode():
+            enquiries.ensure_demo_builder(session)
         password = os.environ.get("PROPCLUE_DEMO_PASSWORD", "")
-        if password:
+        if password and demo_mode():
             auth.ensure_demo_credentials(session, password, os.environ.get("PROPCLUE_DEMO_ACCOUNTS", ""))
     _ready = True
 

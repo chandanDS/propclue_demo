@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime, timedelta
 
 os.environ.setdefault("PROPCLUE_DEMO_PASSWORD", "")
@@ -21,6 +22,7 @@ import enquiries as enq  # noqa: E402
 from api.builder_common import catalog  # noqa: E402
 from api.deps import COOKIE, ensure_tables  # noqa: E402
 from api.main import app  # noqa: E402
+from api.models import ListingPublication, ListingRevision, PortfolioListingOwner, BuilderCampaignOwner, ListingBuyerControls  # noqa: E402
 from campaign_studio import SocialCampaign  # noqa: E402
 from database import (AuditLog, Builder, Campaign, ChannelPartnerProfile, ConsentRecord, Lead, LeadActivity,  # noqa: E402
                       Project, ProjectInventory, User)
@@ -33,6 +35,9 @@ TEST_TAG = "apitest.builder"
 class BuilderApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        mode = patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"})
+        mode.start()
+        cls.addClassCleanup(mode.stop)
         ensure_tables()
         cls.catalog_ok = catalog()[2]
 
@@ -55,10 +60,15 @@ class BuilderApiTest(unittest.TestCase):
             s.execute(delete(enq.EnquiryEvent).where(enq.EnquiryEvent.enquiry_id.in_(self.enquiries)))
             s.execute(delete(enq.CatalogEnquiry).where(enq.CatalogEnquiry.id.in_(self.enquiries)))
         if self.listings:
+            s.execute(delete(ListingBuyerControls).where(ListingBuyerControls.public_id.in_([-i for i in self.listings])))
+            s.execute(delete(PortfolioListingOwner).where(PortfolioListingOwner.listing_id.in_(self.listings)))
+            s.execute(delete(ListingPublication).where(ListingPublication.listing_id.in_(self.listings)))
+            s.execute(delete(ListingRevision).where(ListingRevision.listing_id.in_(self.listings)))
             s.execute(delete(PortfolioListing).where(PortfolioListing.id.in_(self.listings)))
         if self.campaigns:
             s.execute(delete(SocialCampaign).where(SocialCampaign.id.in_(self.campaigns)))
         if self.previews:
+            s.execute(delete(BuilderCampaignOwner).where(BuilderCampaignOwner.campaign_id.in_(self.previews)))
             s.execute(delete(Campaign).where(Campaign.id.in_(self.previews)))
         # Notifications and audit rows written during the test by the accounts it used.
         actors = self.users + [self.builder_user().id, self.aster_user().id, self.admin_user().id]
@@ -154,16 +164,16 @@ class BuilderApiTest(unittest.TestCase):
         past = client.post(f"/api/builder/enquiries/{item.id}/advance", json={"visit_date": date.today().isoformat()}, headers=HEADERS)
         self.assertEqual(past.status_code, 400)
 
-        cab = client.post(f"/api/builder/enquiries/{item.id}/care", json={"action": "cab", "pickup": "Hebbal", "cab_type": "SUV"},
-                          headers=HEADERS).json()
-        self.assertIn("Simulated", cab["message"])
-        self.assertEqual(cab["trip"]["cab"], "SUV")
-        for action in ("docket", "reminder", "location", "loan"):
-            r = client.post(f"/api/builder/enquiries/{item.id}/care", json={"action": action}, headers=HEADERS)
-            self.assertEqual(r.status_code, 200, r.text)
+        # No partner actions or outbound messages without the buyer's explicit care consent.
+        import uuid
+        for action in ("cab", "docket", "reminder", "location", "loan"):
+            response = client.post(f"/api/builder/enquiries/{item.id}/care", json={"action": action,
+                "idempotency_key": str(uuid.uuid4())}, headers=HEADERS)
+            self.assertEqual(response.status_code, 403, response.text)
+            self.assertNotIn("trip", response.json())
         closed = client.post(f"/api/builder/enquiries/{item.id}/close", json={"reason": "Bought elsewhere"}, headers=HEADERS).json()
         self.assertEqual(closed["item"]["status_label"], "Lost")
-        self.assertGreaterEqual(len(closed["item"]["events"]), 9)
+        self.assertGreaterEqual(len(closed["item"]["events"]), 5)
         told = self.session.scalars(select(enq.Notification).where(enq.Notification.user_id == item.buyer_id)).all()
         self.assertGreaterEqual(len(told), 8)
 
@@ -202,10 +212,12 @@ class BuilderApiTest(unittest.TestCase):
         listing = made.json()
         self.listings.append(listing["id"])
         self.assertEqual(listing["data"]["photos"], [])  # files aren't stored
-        saved = client.put(f"/api/builder/listings/{listing['id']}", json={"status": "Active", "data": {**listing["data"], "rera": "PRM/KA/1"}},
+        saved = client.put(f"/api/builder/listings/{listing['id']}", json={"status": "Draft", "data": {**listing["data"], "rera": "PRM/KA/1"}},
                            headers=HEADERS).json()
-        self.assertEqual(saved["status"], "Active")
+        self.assertEqual(saved["status"], "Draft")
         self.assertEqual(saved["data"]["rera"], "PRM/KA/1")
+        self.assertFalse(saved["review"]["live"])
+        self.assertEqual(client.patch(f"/api/builder/listings/{listing['id']}/live", json={"live": True}, headers=HEADERS).status_code, 400)
         off = client.patch(f"/api/builder/listings/{listing['id']}/live", json={"live": False}, headers=HEADERS).json()
         self.assertEqual(off["status"], "Inactive")
         nameless = client.post("/api/builder/listings", json={"data": {"name": "  "}}, headers=HEADERS)
@@ -290,13 +302,13 @@ class BuilderApiTest(unittest.TestCase):
                            headers=HEADERS)
         self.assertEqual(none.status_code, 400)
 
-    def test_demand_mixes_real_and_sample(self):
+    def test_demand_defaults_to_protected_measured_data(self):
         if not self.catalog_ok:
             self.skipTest("The PropClue catalogue isn't reachable.")
-        body = self.client_for(self.builder_user()).get("/api/builder/demand?size=2+BHK").json()
-        self.assertTrue(body["areas"])
-        self.assertIn("sample", body["note"])
-        self.assertTrue(all(set(a["mix"]["sizes"]) <= {"2 BHK"} for a in body["areas"]))
+        body = self.client_for(self.builder_user()).get("/api/builder/demand").json()
+        self.assertEqual(body["source"], "measured")
+        self.assertGreaterEqual(body["minimum_buyers"], 5)
+        self.assertTrue(all(a["counts"]["interest"]["min"] >= body["minimum_buyers"] for a in body["areas"]))
 
     # ---------- channel partner ----------
 

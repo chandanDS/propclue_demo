@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import maplibregl, { type Map as MapLibre, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useQuery } from "@tanstack/react-query";
+import { LIVE_LISTINGS } from "../lib/listingFreshness";
 import { api, type Kind } from "../api";
 import { LEVEL_NAME, priceRange, rupees, words } from "../format";
 import type { Amenity } from "../lib/profile";
@@ -181,7 +182,7 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   const areas = useQuery({ queryKey: ["locality-areas"], queryFn: api.localityAreas, staleTime: 15 * 60_000 });
   const metro = useQuery({ queryKey: ["metro"], queryFn: api.metro, staleTime: Infinity });
   const metroLines = useQuery({ queryKey: ["metro-lines"], queryFn: api.metroLines, staleTime: Infinity });
-  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects, staleTime: 5 * 60_000 });
+  const projects = useQuery({ ...LIVE_LISTINGS, queryKey: ["projects"], queryFn: api.projects });
 
   // Create the map once.
   useEffect(() => {
@@ -418,13 +419,13 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       const el = document.createElement("button");
       el.type = "button";
       el.className = "pill";
-      const price = priceRange(p.price_min as number | null, p.price_max as number | null);
+      const price = p.show_price === false ? null : priceRange(p.price_min as number | null, p.price_max as number | null);
       el.innerHTML = `<span class="pill-dot" aria-hidden="true"></span><span class="pill-name"></span><span class="pill-score" hidden></span>`;
       (el.querySelector(".pill-name") as HTMLElement).textContent = String(p.name);
       el.title = [p.name, p.builder, price].filter(Boolean).join(" · ");
       el.setAttribute("aria-label", `Project ${p.name}`);
-      el.dataset.min = String(p.price_min ?? "");
-      el.dataset.max = String(p.price_max ?? "");
+      el.dataset.min = p.show_price === false ? "" : String(p.price_min ?? "");
+      el.dataset.max = p.show_price === false ? "" : String(p.price_max ?? "");
       el.addEventListener("click", (event) => { event.stopPropagation(); handlers.current.onHoverProject?.(null); handlers.current.onSelect({ kind: "project", id }); });
       let hoverTimer = 0;
       el.addEventListener("mouseenter", () => {

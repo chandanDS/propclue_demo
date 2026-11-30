@@ -24,6 +24,8 @@ from database import (AuditLog, Builder, Campaign, ChannelPartnerProfile, Consen
 
 from .builder_common import builder_leads, catalog, city_labels, followup_due, iso, public_lead, the_builder
 from .deps import db, role
+from project_access import demo_mode, owns_workflow, workflow_ids
+from .models import BuilderCampaignOwner
 
 router = APIRouter()
 BUILDER = role("builder")
@@ -37,11 +39,6 @@ LEAD_ACTIONS = ["Contact attempted", "Contacted", "Qualified", "Site visit sched
                 "Follow-up scheduled"]
 CHANNELS = ["SMS", "WhatsApp", "Voice bot"]
 RECENCY = {"Any time": None, "Last 7 days": 7, "Last 30 days": 30, "Last 90 days": 90}
-FILTER_KEYS = {"budget": ("dm-budget", bd.BUDGETS), "size": ("dm-size", bd.SIZES), "buyer": ("dm-type", bd.BUYER_TYPES),
-               "age": ("dm-age", bd.AGES), "household": ("dm-household", bd.HOUSEHOLDS),
-               "timeline": ("dm-timeline", bd.TIMELINES)}
-
-
 # ---------- Buyer demand ----------
 
 def _num(value) -> float | None:
@@ -52,66 +49,54 @@ def _num(value) -> float | None:
 
 
 @router.get("/builder/demand")
-def demand(market: str = Query("", max_length=60), budget: str = "", size: str = "", buyer: str = "", age: str = "",
-           household: str = "", timeline: str = "", user: User = Depends(BUILDER), session: Session = Depends(db)) -> dict:
+def demand(market: str = Query("", max_length=60), source: str = "measured",
+           user: User = Depends(BUILDER), session: Session = Depends(db)) -> dict:
+    import demand_measurement as dm
     localities, listings, ok = catalog()
     if not ok:
         raise HTTPException(503, "Map data isn't available right now. Try again in a minute.")
+    if source not in {"measured", "sample"}:
+        raise HTTPException(400, "Choose measured or sample demand.")
+    if source == "sample" and not demo_mode():
+        raise HTTPException(403, "Sample demand is available only in explicit demo mode.")
     labels = city_labels(localities, listings)
     markets = sorted(labels, key=lambda s: labels[s].casefold())
     market = market if market in labels else ("bangalore" if "bangalore" in labels else (markets[0] if markets else ""))
     areas = localities[(localities["city_slug"] == market) & localities["latitude"].notna() & localities["longitude"].notna()]
-    slugs = tuple(str(s) for s in areas["slug"])
-    try:
-        from source_data import load_area_highlights
-        base = load_area_highlights(slugs) or {}
-    except Exception:
-        base = {}
-    keyed = tuple((s, _num(base.get(s, {}).get("price_psf")), _num(base.get(s, {}).get("lifestyle")),
-                   _num(base.get(s, {}).get("connectivity"))) for s in slugs)
-    chosen = {"budget": budget, "size": size, "buyer": buyer, "age": age, "household": household, "timeline": timeline}
-    filters = {}
-    for name, raw in chosen.items():
-        key, options = FILTER_KEYS[name]
-        picked = tuple(v for v in raw.split("|") if v in options)
-        if picked:
-            filters[key] = picked
-    sample = bd.sample_demand(keyed)
-    real = bd.real_demand(session, listings)
-    import pandas as pd
-    records = pd.concat([sample, real], ignore_index=True) if not real.empty else sample
-    figures = bd.figures(bd.filtered(records, filters))
+    measured = dm.aggregate(session, market, tuple(str(s) for s in areas["slug"]))
+    figures = measured.pop("figures")
+    if source == "sample":
+        generated = bd.sample_demand(tuple((str(s), None, None, None) for s in areas["slug"]))
+        signals = {"Searched": "searches", "Saved": "saves", "Enquired": "enquiries", "Visited": "visits"}
+        figures, combined = {}, {key: 0 for key in ("interest", *dm.KINDS)}
+        for slug, records in generated.groupby("slug") if not generated.empty else []:
+            counts = {"interest": len(records), **{key: int((records["signal"] == label).sum()) for label, key in signals.items()}}
+            figures[str(slug)] = {key: {"min": n, "max": n, "label": str(n)} for key, n in counts.items()}
+            for key, n in counts.items():
+                combined[key] += n
+        measured["totals"] = {key: {"min": n, "max": n, "label": str(n)} for key, n in combined.items()}
     rows = []
     for area in areas.to_dict("records"):
         slug = str(area["slug"])
-        f = figures.get(slug, {})
-        rows.append({"slug": slug, "name": str(area["name"]), "lat": float(area["latitude"]), "lon": float(area["longitude"]),
-                     "price_psf": _num(base.get(slug, {}).get("price_psf")), "lifestyle": _num(base.get(slug, {}).get("lifestyle")),
-                     "connectivity": _num(base.get(slug, {}).get("connectivity")),
-                     "interest": int(f.get("d_interest") or 0), "enquiries": int(f.get("d_enquiries") or 0),
-                     "visits": int(f.get("d_visits") or 0), "budget": f.get("d_budget"), "real": int(f.get("d_real") or 0),
-                     "mix": {k[2:]: f.get(k) or {} for k in ("d_sizes", "d_budgets", "d_timelines", "d_buyers", "d_ages",
-                                                             "d_households", "d_wants")}})
-    rows.sort(key=lambda r: -r["interest"])
-    total = sum(r["interest"] for r in rows)
-    return {
-        "markets": [{"slug": s, "label": labels[s]} for s in markets], "market": market, "areas": rows,
-        "totals": {"interest": total, "enquiries": sum(r["enquiries"] for r in rows), "visits": sum(r["visits"] for r in rows),
-                   "real": sum(r["real"] for r in rows),
-                   "budget": (sum((r["budget"] or 0) * r["interest"] for r in rows) / total) if total else None},
-        "filters": {name: options for name, (_, options) in FILTER_KEYS.items()},
-        "orders": {"sizes": bd.SIZES, "budgets": bd.BUDGETS, "timelines": bd.TIMELINES, "buyers": bd.BUYER_TYPES,
-                   "ages": bd.AGES, "households": bd.HOUSEHOLDS, "wants": bd.PRIORITIES},
-        "note": "Demand combines real enquiries and site visits made on PropClue with a sample of buyer interest "
-                "(searches, saves, enquiries and visits) made up for this demo. Buyer details are shown only as totals.",
-    }
+        if slug in figures:
+            rows.append({"slug": slug, "name": str(area["name"]), "lat": float(area["latitude"]),
+                         "lon": float(area["longitude"]), "counts": figures[slug]})
+    rows.sort(key=lambda r: (-r["counts"]["interest"]["min"], r["name"]))
+    return {**measured, "markets": [{"slug": s, "label": labels[s]} for s in markets], "market": market,
+            "source": source, "sample_available": demo_mode(), "areas": rows,
+            "note": ("Generated sample signals for demonstration. These are not real buyers." if source == "sample" else
+                     "Measured from consenting, signed-in buyers since activity recording was enabled. Each buyer counts once "
+                     "per area and signal in the last 30 completed UTC days. Saves include projects and areas; visits mean visit requests. "
+                     "Searches use selected areas or exact area/project names, not broad result impressions. "
+                     "Small groups are not published; other counts are shown as ranges. Totals deduplicate buyers across published "
+                     "cells only. Areas overlap, so their counts must not be added. Today's activity appears from tomorrow; "
+                     "no sample data or inferred buyer preferences are included.")}
 
 
 # ---------- Leads ----------
 
 def _lead_cities(session: Session, builder: Builder) -> list[str]:
-    return sorted(set(session.scalars(select(User.city).join(Lead, Lead.buyer_id == User.id)
-                                      .where(Lead.builder_id == builder.id)).all()))
+    return sorted({r["city"] for r in builder_leads(session, builder.id)})
 
 
 def _pick_city(session: Session, builder: Builder, user: User, city: str) -> tuple[list[str], str]:
@@ -166,7 +151,7 @@ def lead_update(lead_id: int, body: LeadUpdate, builder_id: int | None = None, u
                 session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
     lead = session.get(Lead, lead_id)
-    if lead is None or lead.builder_id != builder.id:
+    if lead is None or lead.builder_id != builder.id or not owns_workflow(session, builder.id, session.get(Project, lead.project_id)):
         raise HTTPException(404, "We couldn't find that lead in your pipeline.")
     if body.status not in LEAD_STATUSES or body.action not in LEAD_ACTIONS:
         raise HTTPException(400, "Pick a status and an activity from the lists.")
@@ -216,9 +201,10 @@ def eligible_csv(city: str = Query("", max_length=40), locality: str = "", statu
 def inventory(city: str = Query("", max_length=40), builder_id: int | None = None, user: User = Depends(BUILDER),
               session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
-    cities = sorted(set(session.scalars(select(Project.city).where(Project.builder_id == builder.id)).all()))
+    owned = workflow_ids(session, builder.id)
+    cities = sorted(set(session.scalars(select(Project.city).where(Project.builder_id == builder.id, Project.id.in_(owned))).all()))
     city = city if city in cities else (user.city if user.city in cities else (cities[0] if cities else ""))
-    projects = session.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city)
+    projects = session.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city, Project.id.in_(owned))
                                .order_by(Project.name)).all()
     units = session.scalars(select(ProjectInventory).where(ProjectInventory.project_id.in_([p.id for p in projects]))
                             .order_by(ProjectInventory.unit_label)).all() if projects else []
@@ -242,7 +228,7 @@ def inventory_update(unit_id: int, body: UnitUpdate, builder_id: int | None = No
     builder = the_builder(session, user, builder_id)
     unit = session.get(ProjectInventory, unit_id)
     project = session.get(Project, unit.project_id) if unit else None
-    if unit is None or project is None or project.builder_id != builder.id:
+    if unit is None or not owns_workflow(session, builder.id, project):
         raise HTTPException(404, "We couldn't find that unit in your projects.")
     unit.availability, unit.source_name = body.availability, "Builder demo workflow"
     unit.verification_status, unit.updated_at = "Demo entry · not externally verified", datetime.utcnow()
@@ -267,8 +253,10 @@ def audience(city: str = Query("", max_length=40), locality: str = "", project: 
     builder = the_builder(session, user, builder_id)
     _, city = _pick_city(session, builder, user, city)
     workflow, segment = _segment(session, builder, city, locality, project, recency)
-    previews = session.scalars(select(Campaign).where(Campaign.builder_id == builder.id)
-                               .order_by(Campaign.created_at.desc()).limit(10)).all()
+    previews_query = select(Campaign).where(Campaign.builder_id == builder.id)
+    if not demo_mode() and user.role != "admin":
+        previews_query = previews_query.join(BuilderCampaignOwner, BuilderCampaignOwner.campaign_id == Campaign.id).where(BuilderCampaignOwner.user_id == user.id)
+    previews = session.scalars(previews_query.order_by(Campaign.created_at.desc()).limit(10)).all()
     return {"city": city, "submitted": len(workflow), "eligible": len(segment),
             "localities": sorted({r["locality"] for r in workflow}), "projects": sorted({r["project"] for r in workflow}),
             "recency": list(RECENCY), "channels": CHANNELS,
@@ -307,6 +295,8 @@ def campaign_preview(body: Preview, builder_id: int | None = None, user: User = 
                          f"activity {body.recency} · consent eligible"[:120],
                  audience_size=len(workflow), eligible_count=len(segment), simulated_clicks=clicks, status="Simulated")
     session.add(c)
+    session.flush()
+    session.add(BuilderCampaignOwner(campaign_id=c.id, user_id=user.id))
     session.add(AuditLog(actor_id=user.id, action="campaign_simulated", detail=c.name))
     session.commit()
     return {"id": c.id, "name": c.name, "audience": len(workflow), "eligible": len(segment), "simulated_responses": clicks,
@@ -330,7 +320,7 @@ def _referrals(session: Session, user: User, builder_id: int) -> list[dict]:
     out = []
     for a in rows:
         lead = session.get(Lead, a.lead_id)
-        if lead and lead.builder_id == builder_id:
+        if lead and lead.builder_id == builder_id and owns_workflow(session, builder_id, session.get(Project, lead.project_id)):
             buyer, project = session.get(User, lead.buyer_id), session.get(Project, lead.project_id)
             out.append({"ref": f"PC-{lead.id:06d}", "buyer": buyer.name if buyer else "", "project": project.name if project else "",
                         "status": lead.status, "submitted": iso(a.created_at), "updated": iso(lead.last_activity),
@@ -344,7 +334,8 @@ def partner(user: User = Depends(PARTNER), session: Session = Depends(db)) -> di
     if not profile or not profile.builder_id or profile.status not in APPROVED:
         return {"approved": False, "status": profile.status if profile else "No partner profile"}
     builder = session.get(Builder, profile.builder_id)
-    projects = session.scalars(select(Project).where(Project.builder_id == profile.builder_id).order_by(Project.name)).all()
+    projects = session.scalars(select(Project).where(Project.builder_id == profile.builder_id,
+        Project.id.in_(workflow_ids(session, profile.builder_id))).order_by(Project.name)).all()
     return {"approved": True, "status": profile.status, "company": profile.company_name,
             "builder": {"id": builder.id, "name": builder.name} if builder else None,
             "projects": [{"id": p.id, "name": p.name, "locality": p.locality.name if p.locality else "", "city": p.city}
@@ -372,7 +363,7 @@ def referral(body: Referral, user: User = Depends(PARTNER), session: Session = D
     if not body.consent:
         raise HTTPException(400, "Confirm the buyer agreed to share their details with this builder.")
     project = session.get(Project, body.project_id)
-    if project is None or project.builder_id != profile.builder_id:
+    if not owns_workflow(session, profile.builder_id, project):
         raise HTTPException(404, "Pick one of your builder's projects.")
     buyer = session.scalar(select(User).where(User.email == email))
     if buyer and buyer.role != "buyer":

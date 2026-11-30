@@ -2,6 +2,7 @@
 // buyer's own fit score. Ported from property_card.card_html and the Streamlit card actions.
 import { useRef, useState } from "react";
 import { Link } from "react-router";
+import { ListingSource, ListingUnits } from "./ListingFacts";
 import { priceRange } from "../../../format";
 import { useBuyerProfile } from "../../../lib/profile";
 import { scoreWord } from "../../../lib/score";
@@ -95,18 +96,24 @@ export function ProjectCard({ item }: { item: ListingCard }) {
       </div>
       <div className="b-card-body">
         <div className="b-card-top">
-          <div className={`b-price ${price ? "" : "muted"}`}>
+          {item.show_price && <div className={`b-price ${price ? "" : "muted"}`}>
             {price ?? "Price on request"}
             {price && priceSample && <span className="b-sample">Sample</span>}
-          </div>
+          </div>}
           {fit && <FitBadge score={fit.score} compact />}
         </div>
         <h3 className="b-card-name"><Link to={to}>{item.name}</Link></h3>
         <p className="b-card-meta">{item.builder ?? "Builder not provided"} · {item.locality ?? "Area not provided"}, {item.city}</p>
+        <ListingSource listing={item} />
         <div className="b-chips">
           {chips.map(([kind, text]) => <span key={kind} className={`b-chip b-chip-${kind}`}>{text}</span>)}
           {item.rera_registered && <span className="b-chip b-chip-rera">✓ RERA registered</span>}
         </div>
+        {(item.unit_types?.length > 0 || item.amenities?.length > 0 || item.banks?.length > 0) && <details className="listing-card-facts">
+          <summary>Units, amenities and banks</summary><ListingUnits units={item.unit_types} showPrice={item.show_price} compact />
+          {!!item.amenities?.length && <p><b>Amenities: </b>{item.amenities.join(", ")}</p>}
+          {!!item.banks?.length && <p><b>Banks listed: </b>{item.banks.join(", ")}</p>}
+        </details>}
         <div className="b-card-actions">
           <Link className="btn btn-secondary btn-sm b-grow" to={to}>View details</Link>
           <button type="button" className={`btn btn-sm ${added ? "btn-primary" : "btn-ghost"}`} aria-pressed={added}

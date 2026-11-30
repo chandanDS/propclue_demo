@@ -612,3 +612,12 @@ button { font: inherit; color: inherit; }
 @media (max-width: 560px) {
   .head-auth .head-signup { display: none; }
 }
+
+/* Shared grounded question boxes (map and buyer assistant). */
+.qa-box { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.qa-body { min-height: 160px; max-height: 48vh; }
+.ask .qa-body { max-height: none; min-height: 0; }
+.qa-voice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+.qa-voice small { color: var(--ink-3); }
+.qa-disclosure { padding: 0 12px 10px; margin: 0; font-size: 11px; }
+.qa-box .ask-form .input { min-width: 0; flex: 1; }

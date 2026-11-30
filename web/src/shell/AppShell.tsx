@@ -5,14 +5,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { homeFor, useAuth, type Role } from "../lib/auth";
 import { http } from "../lib/http";
 import { Button } from "../ui/kit";
+import { BuyerAssistant } from "../ui/BuyerAssistant";
 
 export const NAV: Record<Role | "visitor", [string, string][]> = {
   visitor: [["/map", "Map"], ["/search", "Search"], ["/compare", "Compare"]],
   buyer: [["/map", "Map"], ["/search", "Search"], ["/compare", "Compare"], ["/me", "Saved"]],
-  builder: [["/builder", "Enquiries"], ["/builder/portfolio", "Portfolio"], ["/builder/campaigns", "Campaigns"],
+  builder: [["/builder", "Enquiries"], ["/builder/projects", "Your projects"], ["/builder/portfolio", "Portfolio"], ["/builder/campaigns", "Campaigns"],
     ["/builder/demand", "Buyer demand"], ["/builder/sites", "Site insights"], ["/builder/leads", "Leads"], ["/map", "Map"]],
   channel_partner: [["/partner", "Referrals"], ["/map", "Map"], ["/search", "Search"]],
-  admin: [["/admin", "Platform"], ["/admin/data", "Data coverage"], ["/admin/markets", "Markets"], ["/map", "Map"],
+  admin: [["/admin", "Platform"], ["/admin/project-claims", "Project claims"], ["/admin/reviews", "Listing reviews"], ["/admin/data", "Data coverage"], ["/admin/markets", "Markets"], ["/map", "Map"],
     ["/search", "Search"]],
 };
 
@@ -77,7 +78,7 @@ function useClickAway(ref: React.RefObject<HTMLElement | null>, onAway: () => vo
   }, [ref, onAway, active]);
 }
 
-export function AccountMenu() {
+export function AccountMenu({ signInLabel = "Sign in" }: { signInLabel?: string } = {}) {
   const { user, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -86,7 +87,7 @@ export function AccountMenu() {
   if (!user) {
     return (
       <div className="head-auth">
-        <Button tone="ghost" onClick={() => navigate("/signin")}>Sign in</Button>
+        <Button tone="ghost" onClick={() => navigate("/signin")}>{signInLabel}</Button>
         <Button tone="primary" className="head-signup" onClick={() => navigate("/signup")}>Create account</Button>
       </div>
     );
@@ -123,6 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="head-actions">
+            {(!user || user.role === "buyer") && <BuyerAssistant />}
             <Bell />
             <AccountMenu />
           </div>

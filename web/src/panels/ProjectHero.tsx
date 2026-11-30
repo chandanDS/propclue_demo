@@ -4,21 +4,23 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { http } from "../lib/http";
+import { LIVE_LISTINGS } from "../lib/listingFreshness";
+import { ListingSource, ListingUnits } from "../pages/buyer/components/ListingFacts";
 import { priceRange } from "../format";
 import { useFavourite, useTray, type ListingDetail } from "../pages/buyer/components/data";
 
 export function listingNumber(pipelineId: string): number | null {
   const n = Number(pipelineId.replace(/^listing-/, ""));
-  return Number.isInteger(n) && n > 0 ? n : null;
+  return /^listing--?\d+$/.test(pipelineId) && Number.isInteger(n) && n !== 0 ? n : null;
 }
 
 export function useListing(pipelineId: string) {
   const id = listingNumber(pipelineId);
   return useQuery({
+    ...LIVE_LISTINGS,
     queryKey: ["listing", id],
     queryFn: () => http.get<ListingDetail>(`/api/listings/${id}`),
     enabled: id !== null,
-    staleTime: 5 * 60_000,
   });
 }
 
@@ -63,11 +65,14 @@ export function ProjectHero({ pipelineId, score }: Props) {
         </div>
       )}
       <div className="phero-facts">
+        <ListingSource listing={l} />
         <div className="phero-price">
-          <b>{price}</b>
+          {l.show_price && <b>{price}</b>}
           {l.has_sample && <span className="badge badge-gen">Some values are sample</span>}
           {score != null && <span className={`pill-score ${tone}`} title="Your fit, out of 100">{score}% fit</span>}
         </div>
+        <ListingUnits units={l.unit_types} showPrice={l.show_price} compact />
+        {!l.take_visits && !l.take_enquiries && <p className="muted small">New visit requests and enquiries are currently paused.</p>}
         <div className="phero-chips">
           {l.configurations?.length > 0 && <span>{l.configurations.join(", ")}</span>}
           {l.area_sqft && <span>{l.area_sqft}</span>}
@@ -75,7 +80,8 @@ export function ProjectHero({ pipelineId, score }: Props) {
           {l.rera_registered && <span className="ok">RERA registered</span>}
         </div>
         <div className="phero-actions">
-          <Link className="btn btn-primary btn-md" to={`/projects/${id}?request=visit`}>Request a site visit</Link>
+          {l.take_visits && <Link className="btn btn-primary btn-md" to={`/projects/${id}?request=visit`}>Request a site visit</Link>}
+          {l.take_enquiries && <Link className="btn btn-secondary btn-md" to={`/projects/${id}?request=enquiry`}>Ask a question</Link>}
           <Link className="btn btn-secondary btn-md" to={`/projects/${id}`}>Full details</Link>
           <button type="button" className={`btn btn-secondary btn-md icon-btn ${l.favourite ? "is-on" : ""}`} aria-pressed={l.favourite}
             aria-label={l.favourite ? "Remove from favourites" : "Save to favourites"} onClick={() => favourite(id, l.name, !l.favourite)}>
@@ -98,6 +104,7 @@ export function HoverCard({ pipelineId, x, y, score, onEnter, onLeave }: {
   const q = useListing(pipelineId);
   const style = { left: Math.min(Math.max(x, 140), window.innerWidth - 140), top: y };
   const cls = `hover-card ${y < 290 ? "below" : ""}`;
+  if (q.isError) return null;
   if (!q.data) {
     // Drawn at once, so the pointer has somewhere to go while the details load.
     return <div className={cls} style={style} onMouseEnter={onEnter} onMouseLeave={onLeave} aria-busy="true"><div className="hover-skel" /></div>;
@@ -112,7 +119,7 @@ export function HoverCard({ pipelineId, x, y, score, onEnter, onLeave }: {
       {photo && <img src={photo.thumb} alt="" />}
       <div>
         <b>{l.name}</b>
-        <span>{priceRange(l.price_min, l.price_max) ?? "Price on request"}{l.configurations?.length ? ` · ${l.configurations.join(", ")}` : ""}</span>
+        <span>{[l.show_price ? priceRange(l.price_min, l.price_max) ?? "Price on request" : "", l.configurations?.join(", ")].filter(Boolean).join(" · ")}</span>
         <span className="muted">{l.builder} · {l.locality}</span>
         {score != null && <span className={`pill-score ${tone}`}>{score}% fit</span>}
         <span className="hover-open">Open full details in a new tab ↗</span>

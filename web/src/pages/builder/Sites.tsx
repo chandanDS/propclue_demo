@@ -91,12 +91,10 @@ export default function Sites() {
 
           <KpiRow>
             <Kpi label="Buyers wanting this" value={n(d.totals.matching)} tag="Sample" note={`${d.size || "Any size"}, ${d.budget || "any budget"}`} />
-            <Kpi label="Of them, real requests" value={n(d.totals.real)} tone="accent" note="From the Enquiries board" />
             <Kpi label="Areas with this demand" value={n(d.totals.areas_with_demand)} note={`Of ${n(d.areas.length)} areas`} />
           </KpiRow>
           <SourceNote kind="Sample">
-            {d.totals.real} of {n(d.totals.matching)} buyers here are real PropClue requests. The rest is sample interest made up for
-            this demo, so treat the shortlist as a demonstration until real demand builds up.
+            This is a sample-only planning simulation. Use Buyer demand for privacy-protected measured activity.
           </SourceNote>
 
           <Card className="stack">
@@ -112,7 +110,7 @@ export default function Sites() {
                   <tbody>{d.shortlist.map((a) => (
                     <tr key={a.slug} className={chosen.includes(a.slug) ? "is-selected" : ""}>
                       <td><b>{a.name}</b></td>
-                      <td>{n(a.demand.matching)} <span className="muted small">({a.demand.real} real, {a.demand.sample} sample)</span></td>
+                      <td>{n(a.demand.matching)} <span className="muted small">({a.demand.sample} sample)</span></td>
                       <td>{a.supply_matching} of {a.projects} on PropClue</td>
                       <td><b>{a.gap.toFixed(1)}</b></td>
                       <td className="muted small">{a.demand.matching} ÷ ({a.supply_matching} + 1)</td>
@@ -150,7 +148,6 @@ export default function Sites() {
                   <tbody>
                     <tr className="site-group"><th colSpan={d.compare.length + 1}>Demand for {d.size || "any size"}, {d.budget || "any budget"}</th></tr>
                     <Row label="Buyers wanting this" cells={d.compare.map((a) => <>{n(a.demand.matching)} <Label kind="sample" /></>)} />
-                    <Row label="Real requests" cells={d.compare.map((a) => a.demand.real ? <b>{a.demand.real}</b> : <span className="muted">None yet</span>)} />
                     <Row label="Enquiries and visits" cells={d.compare.map((a) => <>{a.demand.enquiries} <Label kind="sample" /></>)} />
                     <Row label="Gap" hint="Buyers per matching project" cells={d.compare.map((a) => <><b>{a.gap.toFixed(1)}</b> <span className="muted small">{a.demand.matching} ÷ ({a.supply_matching} + 1)</span></>)} />
 

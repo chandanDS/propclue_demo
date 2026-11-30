@@ -24,7 +24,6 @@ from .models import BuyerProfile
 
 router = APIRouter(prefix="/api", tags=["accounts"])
 log = logging.getLogger("propclue.api")
-SHOW_RESET_LINK = os.environ.get("PROPCLUE_SHOW_RESET_LINK") == "1"  # local development only
 
 
 class SignIn(BaseModel):
@@ -40,6 +39,7 @@ class SignUp(BaseModel):
     role: str = Field(pattern="^(Buyer|Builder|Channel partner)$")
     builder_id: int | None = None
     partner_company: str = Field("", max_length=120)
+    builder_company: str = Field("", max_length=100)
 
 
 class Forgot(BaseModel):
@@ -92,12 +92,18 @@ def sign_in(body: SignIn, request: Request, response: Response, session: Session
 def sign_up(body: SignUp, request: Request, response: Response, session: Session = Depends(db)) -> dict:
     try:
         user = auth.create_account(session, auth.SignupDetails(body.role, body.name, body.email, body.password,
-                                                               body.builder_id, body.partner_company))
+                                                               body.builder_id, body.partner_company, body.builder_company))
     except auth.AuthError as error:
         raise _fail(error)
     token = auth.start_session(session, user, request.headers.get("user-agent", ""))
     _set_cookie(request, response, token, True)
     return {"user": _me(session, user)}
+
+
+@router.get("/auth/options")
+def account_options():
+    from project_access import demo_mode
+    return {"demo_mode": demo_mode()}
 
 
 @router.post("/auth/signout")
@@ -116,13 +122,10 @@ def sign_out_everywhere(response: Response, user: User = Depends(current_user), 
 
 @router.post("/auth/forgot")
 def forgot(body: Forgot, request: Request, session: Session = Depends(db)) -> dict:
-    token = auth.start_password_reset(session, body.email)
-    link = f"{request.headers.get('origin', '')}/reset?token={token}" if token else None
-    if link:
-        # No email provider yet. The link goes to the server log, as in Streamlit.
-        log.warning("Password reset link: %s", link)
-    message = "If that email has a PropClue account, a reset link is on its way. It works for 30 minutes."
-    return {"message": message, **({"dev_link": link} if SHOW_RESET_LINK and link else {})}
+    import transactional_email as mail
+    mail.queue_reset(session, body.email)
+    return {"message": "If that email has a PropClue account, a reset link is on its way. It works for 30 minutes."}
+
 
 
 @router.get("/auth/reset/{token}")

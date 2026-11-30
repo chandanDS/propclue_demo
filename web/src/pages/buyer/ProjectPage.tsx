@@ -1,11 +1,15 @@
-// One project: overview, photos, details, nearby, area, legal and a sample 3D floor plan, with
+import BuilderModel from "./components/BuilderModel";
+import { FloorPlans } from "./components/FloorPlans";
+// One project: overview, photos, details, nearby, area, legal and the builder's 3D model, with
 // the buyer's fit, favourite, compare and requests. Ported from app.property_details_dialog.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { priceRange } from "../../format";
 import { http } from "../../lib/http";
 import { Disclaimer } from "../Legal";
+import { LIVE_LISTINGS } from "../../lib/listingFreshness";
+import { ListingSource, ListingUnits } from "./components/ListingFacts";
 import { AppShell } from "../../shell/AppShell";
 import { Badge, Button, Card, Empty, ErrorNote, Spinner, Tabs } from "../../ui/kit";
 import { CompareTray } from "./components/CompareTray";
@@ -17,13 +21,14 @@ import "./buyer.css";
 
 type Tab = "overview" | "photos" | "details" | "nearby" | "area" | "legal" | "plan";
 const TABS: [Tab, string][] = [["overview", "Overview"], ["photos", "Photos"], ["details", "Details"], ["nearby", "Nearby"],
-  ["area", "Area"], ["legal", "Legal"], ["plan", "3D floor plan"]];
+  ["area", "Area"], ["legal", "Legal"], ["plan", "3D view"]];
 
 export default function ProjectPage() {
   const { id } = useParams();
   // The map links with pipeline ids (listing-55); search links with the bare number.
   const listingId = Number((id ?? "").replace(/^listing-/, ""));
   const q = useQuery({
+    ...LIVE_LISTINGS,
     queryKey: ["listing", listingId],
     queryFn: () => http.get<ListingDetail>(`/api/listings/${listingId}`),
     enabled: Number.isInteger(listingId),
@@ -47,8 +52,11 @@ function Project({ listing }: { listing: ListingDetail }) {
   // The map's card links here with ?request=visit to open the form straight away.
   const [request, setRequest] = useState<"visit" | "enquiry" | null>(() => {
     const asked = params.get("request");
-    return asked === "visit" || asked === "enquiry" ? asked : null;
+    return asked === "visit" && listing.take_visits ? "visit" : asked === "enquiry" && listing.take_enquiries ? "enquiry" : null;
   });
+  useEffect(() => {
+    if (request === "visit" && !listing.take_visits || request === "enquiry" && !listing.take_enquiries) setRequest(null);
+  }, [request, listing.take_visits, listing.take_enquiries]);
   const favourite = useFavourite();
   const guard = useBuyerAction();
   const { tray, toggle } = useTray();
@@ -68,22 +76,27 @@ function Project({ listing }: { listing: ListingDetail }) {
           <div className="b-pills">
             {listing.type_label && <Badge>{listing.type_label}</Badge>}
             {listing.rera_registered && <Badge tone="good">✓ RERA registered</Badge>}
+            {listing.approved_at && <Badge tone="good">Reviewed by PropClue</Badge>}
             {listing.has_sample && <Badge tone="gen">Some values are sample data</Badge>}
           </div>
           <h1>{listing.name}</h1>
+          <ListingSource listing={listing} />
+          {listing.approved_at && <p className="muted small">Listing details and supporting documents reviewed {when(listing.approved_at)}.</p>}
+          {listing.description && <p>{listing.description}</p>}
           <p className="b-hero-sub">{listing.builder ?? "Builder not provided"} · {listing.locality ?? "Area not provided"}, {listing.city}</p>
-          <div className={`b-hero-price ${price ? "" : "muted"}`}>
+          {listing.show_price && <div className={`b-hero-price ${price ? "" : "muted"}`}>
             {price ?? "Price on request"}{price && priceSample && <span className="b-sample">Sample</span>}
-          </div>
+          </div>}
           <div className="b-chips" style={{ borderTop: 0, paddingTop: 0, marginTop: 0 }}>
             {listing.configurations.length > 0 && <span className="b-chip b-chip-config">{listing.configurations.join(", ")}</span>}
             {listing.area_sqft && <span className="b-chip b-chip-area">{listing.area_sqft} sq ft</span>}
             {listing.possession && <span className="b-chip b-chip-date">{listing.possession === "Delivered" ? "Ready to move" : `Possession ${listing.possession}`}</span>}
           </div>
           <div className="b-actions">
-            <Button tone="primary" onClick={() => guard(() => setRequest("visit"))}>Request a site visit</Button>
-            <Button onClick={() => guard(() => setRequest("enquiry"))}>Ask a question</Button>
+            {listing.take_visits && <Button tone="primary" onClick={() => guard(() => setRequest("visit"))}>Request a site visit</Button>}
+            {listing.take_enquiries && <Button onClick={() => guard(() => setRequest("enquiry"))}>Ask a question</Button>}
           </div>
+          {!listing.take_visits && !listing.take_enquiries && <p className="muted small">The builder is not accepting new visit requests or enquiries for this project.</p>}
           <div className="b-actions">
             <Heart inline on={listing.favourite ?? false} label={listing.name} onClick={() => favourite(listing.id, listing.name, !listing.favourite)} />
             <Button size="sm" tone={added ? "primary" : "secondary"} aria-pressed={added} onClick={() => toggle(listing.id)}>{added ? "✓ In compare" : "Add to compare"}</Button>
@@ -107,13 +120,7 @@ function Project({ listing }: { listing: ListingDetail }) {
             {tab === "nearby" && <Nearby listing={listing} project={context.data} />}
             {tab === "area" && <AreaPanel listing={listing} />}
             {tab === "legal" && <LegalPanel listing={listing} />}
-            {tab === "plan" && (
-              <div className="stack">
-                <p className="b-label">Sample floor plan</p>
-                <iframe className="b-frame" src="/api/floorplan" title="Sample 2 BHK floor plan in 3D" allow="fullscreen" loading="lazy" />
-                <p className="fine">A sample 2 BHK layout used for every project. It isn't this project's actual floor plan. Drag to turn it, or pick Walk to look around inside.</p>
-              </div>
-            )}
+            {tab === "plan" && <BuilderModel key={`${listing.id}-${listing.approved_at}`} listing={listing} />}
           </div>
         </div>
         <aside className="b-side">
@@ -126,7 +133,7 @@ function Project({ listing }: { listing: ListingDetail }) {
           )}
         </aside>
       </div>
-      {request && <RequestModal listing={listing} kind={request} onClose={() => setRequest(null)} />}
+      {request && (request === "visit" ? listing.take_visits : listing.take_enquiries) && <RequestModal listing={listing} kind={request} onClose={() => setRequest(null)} />}
     </>
   );
 }
@@ -136,6 +143,7 @@ function Overview({ listing }: { listing: ListingDetail }) {
   const links: [string, string | undefined][] = [["Project page", listing.links.project], ["Brochure", listing.links.brochure], ["Floor plan", listing.links.floor_plan]];
   return (
     <div className="stack">
+      <ListingUnits units={listing.unit_types} showPrice={listing.show_price} />
       <div className="b-facts">
         {listing.facts.map((f) => {
           const value = f.key === "price" ? price : f.value;
@@ -154,6 +162,11 @@ function Overview({ listing }: { listing: ListingDetail }) {
           ))}
         </div>
       )}
+      {Object.entries(listing.media ?? {}).filter(([kind]) => kind !== "photos").map(([kind, urls]) =>
+        urls.length > 0 && <div className="b-links" key={kind}>{urls.map((url, i) =>
+          <a key={url} className="btn btn-secondary btn-sm" href={url} target="_blank" rel="noreferrer">
+            {{ floor_plans: "Floor plan", brochure: "Brochure", model_3d: "3D model" }[kind] ?? kind} {i + 1} &#8599;
+          </a>)}</div>)}
       <p className="fine">
         Last updated {listing.updated_at ? when(listing.updated_at) : "on a date not recorded"}. Bank approval isn't verified yet. Confirm prices and documents with the builder.
       </p>
@@ -162,10 +175,11 @@ function Overview({ listing }: { listing: ListingDetail }) {
 }
 
 function Details({ listing }: { listing: ListingDetail }) {
-  if (!listing.detail_rows.length) return <Empty title="No further details yet">The builder hasn't shared more about this project.</Empty>;
+
   return (
     <div className="stack">
-      <p className="b-label">Sample values for the demo. Real figures will come from the builder and RERA.</p>
+      <p className="b-label">{listing.listing_source === "builder" ? "Details supplied by the builder, reviewed before publication." : "Catalogue details. Sample and generated values still need confirmation."}</p>
+      <FloorPlans listing={listing} />
       <dl className="b-rows">
         {listing.detail_rows.map((r) => (
           <div key={r.key} className="row">

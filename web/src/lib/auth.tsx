@@ -30,7 +30,10 @@ const Context = createContext<AuthState>({ user: null, loading: true, setUser: (
 export function AuthProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const me = useQuery({ queryKey: ["me"], queryFn: () => http.get<{ user: Me | null }>("/api/me"), staleTime: 5 * 60_000 });
-  const setUser = (user: Me | null) => client.setQueryData(["me"], { user });
+  const setUser = (user: Me | null) => {
+    if (me.data?.user?.id !== user?.id) client.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "places" });
+    client.setQueryData(["me"], { user });
+  };
   const signOut = async () => {
     await http.post("/api/auth/signout");
     setUser(null);

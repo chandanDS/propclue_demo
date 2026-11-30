@@ -109,7 +109,7 @@ For a self-hosted deployment that runs the app and both source databases togethe
 
 People sign up with their name, email and a password, and choose Buyer, Builder or Channel partner. Builders and partners also pick their builder company. Passwords are hashed with bcrypt, the scheme the earlier PropClue backend used. After sign-up, a short step asks for the buyer's market and an opt-in (unticked by default) for activity tracking. Admin accounts cannot be created from the sign-up screen.
 
-Forgot password creates a single-use link that expires after 30 minutes. Email is not connected yet, so the link is written to the server log. Set `PROPCLUE_SHOW_RESET_LINKS = "1"` to also show it on screen for local testing.
+The React Forgot password flow queues a single-use reset email expiring after 30 minutes. It does not log or display reset links. Configure the transactional sender and worker described in docs/transactional-email.md. The older Streamlit-only preview setting is not used by the React API.
 
 The seeded accounts `demo.buyer@propclue.test`, `demo.builder@propclue.test` and `demo.admin@propclue.test` can sign in only when `PROPCLUE_DEMO_PASSWORD` is set in `.streamlit/secrets.toml` or the environment. Keep that file out of Git.
 
@@ -238,6 +238,102 @@ port 5433), so run the pipelines first. API docs are at http://localhost:8700/ap
 `.venv/bin/python -m unittest tests.test_api` checks the endpoints; `npm run build` in `web/`
 type-checks and builds.
 
+## Builder project claims (React + Python)
+
+Outside demo mode, project access is based only on staff-confirmed catalogue project IDs.
+Builder accounts use **Your projects** (`/builder/projects`) to search the catalogue, explain
+their connection to a project and submit a claim. Pending claims grant no access.
+Admins use **Project claims** (`/admin/project-claims`) to confirm, send back with a note, or
+remove an existing assignment with a reason. Only one account can hold a catalogue project.
+
+Claims are tied to the submitting account, including for older accounts sharing a company
+record. Confirmed IDs restrict enquiries, notifications, listing edits and submissions,
+campaigns, leads, CSV exports and inventory updates. Admins can explicitly link an existing
+project workspace when its older leads and inventory belong to the claimed project;
+there is no automatic name-based migration. Without that link, older lead records remain hidden.
+New builder sign-ups create private workspaces and cannot join an existing company just by
+selecting its name. Signing into a different account clears the previous account's cached data.
+
+`PROPCLUE_DEMO_MODE` is **off by default**. To enable the old name matching, stand-ins and sample
+request controls for a deliberate demo only, set `$env:PROPCLUE_DEMO_MODE = "1"` before starting
+the API. Never enable it in production. With the variable unset (or `0`), unmatched builders
+see an empty workspace and the claims flow. Existing stand-in rows are kept but confer no access.
+New tables are added by normal API startup; existing user and project tables are not replaced.
+
+Verification: `.venv\Scripts\python.exe -m unittest tests.test_project_claims tests.test_listing_review tests.test_auth tests.test_enquiries`.
+
+## Buyer availability controls (React + Python)
+
+In **Portfolio → Edit details → What buyers see**, the builder can switch off **Show prices**,
+**Take site visit requests**, or **Take enquiries**, then use **Save buyer controls**.
+The controls take effect on the next public read, independently of staff content review.
+Saving only these controls keeps an existing approval or pending content submission intact.
+Publishing an older content submission cannot reset newer buyer controls.
+
+Hidden prices are removed from Search cards, project pages, map pop-ups and hover cards,
+unit price columns, comparison values and API data, including the portfolio pipeline output.
+Visit and enquiry actions disappear independently. Direct request links are guarded too,
+and the Python API returns 403 for a disabled request type even if a buyer left an old form open.
+Existing requests and their timelines remain available. Re-enabling a control uses the last
+approved listing content; it never publishes draft prices or other unreviewed edits.
+Only the account authorised for a listing can change its controls. Catalogue-only projects
+retain their existing defaults until a confirmed builder changes the controls.
+
+The new `listing_buyer_controls` table is created on normal API startup. Public views retain
+their existing 30-second refresh and focus refresh behaviour.
+
+Verification: `.venv\Scripts\python.exe -m unittest tests.test_buyer_controls tests.test_buyer_listing_overlay tests.test_listing_review tests.test_project_claims`.
+
+## Buyer listing data (React + Python)
+
+Search, map markers, the map project pop-up, project pages and Compare resolve the same
+current public listing. A staff-approved builder snapshot overrides catalogue details,
+unit configurations and availability, unit prices, amenities, banks and maintenance.
+Empty approved values clear the previous catalogue value instead of reviving stale data.
+Saving a draft or a pending change still leaves the last approved public version intact.
+Hidden/inactive managed listings are removed from public search, markers, detail endpoints
+and comparisons, including when the map pipeline cache still contains an old record.
+
+Catalogue projects without a confirmed builder remain visible with a **Catalogue details**
+label and a notice that a confirmed builder is not maintaining them. Confirmed claims without
+an approved listing update also retain the labelled catalogue version. Staff-approved builder
+versions show **Builder details** and the review date. Catalogue sample labels are preserved.
+
+Builder-created projects work in Search and Compare without a catalogue record. Enter both
+map coordinates in the React listing editor to show a new project on the map; a location is
+never invented. Existing map locations remain available for unchanged catalogue projects.
+If a builder changes the city or area without supplying coordinates, the old map pin is withheld.
+Nearby context from an older location is not reused for an updated pin.
+
+Public listing queries refresh on mount, on window focus, and every 30 seconds while open.
+Builder publications and visibility are read outside the source and map pipeline caches,
+so a fresh request sees the latest approval or hide decision without restarting or running a pipeline.
+Hidden prices are also removed from individual unit rows and the comparison API.
+
+Verification: `.venv\Scripts\python.exe -m unittest tests.test_buyer_listing_overlay tests.test_listing_review tests.test_project_claims`.
+
+## React listing review
+
+Builders use **Portfolio → Edit details** to save a draft or submit a listing for review.
+Submission requires a RERA number, project address and area, and a stored RERA certificate.
+The Documents tab now stores new PDF, PNG, JPEG and WebP files (up to 25 MB each) in private Google Cloud Storage; existing workflow database documents remain readable. See docs/listing-assets.md for configuration.
+
+PropClue staff with the existing admin role use **Listing reviews** (`/admin/reviews`).
+They inspect the submitted snapshot and document downloads, confirm the RERA and document checks,
+then approve and publish or send back with a required note. Builders see the result and staff note
+in Portfolio and receive an in-app notification. Editing a pending submission replaces it;
+an old staff browser tab cannot approve that replaced copy.
+
+New listings stay hidden until approved. For edits, buyer search, detail, comparison and map
+responses use the last approved snapshot, and the portfolio pipeline reads approved copies only.
+Existing catalogue listings remain as their original catalogue version until their first approval;
+they do not receive a staff-reviewed badge automatically. A builder can hide a live listing immediately.
+Unapproved documents are restricted to their builder and staff; buyers can download only documents
+in the current visible approved version. The new tables are created by normal API startup, without
+replacing existing listing data. This workflow is implemented in React and the API, not Streamlit UI.
+
+Run the isolated workflow tests with `.venv\Scripts\python.exe -m unittest tests.test_listing_review`.
+
 ## Data pipelines
 
 `pipelines/` fetches every source, keeps the file as fetched, maps it onto one target schema and
@@ -331,3 +427,53 @@ Use the app's **Share** settings to control whether it is public or private. The
 ## Reset demo records
 
 Sign in as the demo admin, open **Platform overview**, check the reset confirmation, then click **Reset demo data**. This drops and recreates only the database configured for the app. Use a dedicated demo database; do not point this control at production data.
+
+Private listing media: see [GCS setup and upload workflow](docs/listing-assets.md). New uploads require a configured private bucket; cloud credentials are never sent to React.
+
+### T91: buyer media
+
+Uploaded photos populate search-card strips and the full project carousel after approval. Details includes image and PDF floor plans. The 3D view loads the builder's GLB or self-contained glTF model, with orbit/zoom controls, model selection, retry and download. No model published means an explicit empty state; the sample 2 BHK is no longer used in the React project page. Inline previews stream through the API using current publication access checks; GCS CORS is not required. See docs/listing-assets.md.
+
+### T96: transactional emails
+
+Reset emails, builder new-request emails and buyer status-change emails use a durable outbox with a separate Resend worker. Request notifications have account settings and no-login unsubscribe; password resets remain essential. PropFTX domain/SPF/DKIM setup, secrets and worker deployment are documented in [transactional email setup](docs/transactional-email.md). No provider or DNS credentials are included.
+
+### T97: grounded questions with Groq
+
+React buyers can ask from the map or the page-header Ask PropClue dialog (scoped to the current project where applicable). Both accept typed/voice questions and offer spoken answers. Groq selects evidence IDs from public PropClue records; Python renders the original values with source/method labels, and missing details say Not available. Keys remain server-side. See [grounding, voice and deployment notes](docs/grounded-assistant.md).
+
+### Customer care fulfilment
+
+React request cards now offer buyer-controlled email/WhatsApp, cab and loan permissions, with a delivery/booking history. The builder customer-care dialog queues real provider jobs rather than fabricated trips or sent notices. A separate worker sends approved dockets/locations, submits consented partner bookings/referrals and schedules 24-hour/2-hour visit reminders. Provider configuration and the selected cab/loan API integration remain required for live fulfilment. See [customer-care setup and partner contract](docs/customer-care.md).
+
+
+### T100 measured buyer demand (React + Python)
+
+Builder > Buyer demand now defaults to measured area-level activity. The API records
+consenting signed-in buyers' explicit area searches / exact area or project-name searches,
+project and area saves, enquiries and visit requests. Broad search-result impressions,
+approximate geographic matches, staff accounts and seeded `@propclue.test` accounts do
+not count. Recording is disabled in explicit demo mode. Repeated actions count as one
+buyer per area and signal within the reporting period.
+
+The `buyer_area_activity` table is created by normal API table initialization. No external
+credentials or migration of existing columns are required. Recording is prospective:
+legacy sample demand, old free-text history and inferred buyer personas are not backfilled.
+The report covers the last 30 completed UTC days, excluding today. It honors the latest
+analytics consent at collection and reporting time.
+
+`PROPCLUE_DEMAND_MIN_BUYERS=10` sets the minimum distinct-buyer cohort, with a hard
+floor of 5. Every area and signal needs that minimum independently; smaller groups are
+omitted or shown as "Not published", including zero. Published counts are ranges of that
+width (for example, 10–19). Totals deduplicate buyers across published cells, rather than
+adding area figures. There are no buyer-level records, raw queries, demographic filters,
+arbitrary reporting windows or inferred budget averages in the demand response. Activity
+older than 90 days is pruned on subsequent recording; reporting always limits to 30 days.
+
+Generated sample preview is a separate, explicitly selected source available only when
+`PROPCLUE_DEMO_MODE=1`; it is never mixed into measured figures or used as an empty-state
+fallback. The older size/budget Site insights simulation is sample-only and no longer
+reads individual buyer requests. Use Buyer demand for measured figures.
+
+Validation: `python -m unittest tests.test_demand_measurement`, plus the existing isolated
+Python regression suite, `cd web; npm test`, and `npm run build`.

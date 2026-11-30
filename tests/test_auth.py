@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta
 
 from sqlalchemy import create_engine, select
@@ -16,6 +17,9 @@ def details(**overrides):
 
 class AuthTests(unittest.TestCase):
     def setUp(self):
+        mode = patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "0"})
+        mode.start()
+        self.addCleanup(mode.stop)
         self.engine = create_engine("sqlite://")
         Base.metadata.create_all(self.engine)
         with Session(self.engine) as db:
@@ -66,17 +70,21 @@ class AuthTests(unittest.TestCase):
                 with self.assertRaises(auth.AuthError):
                     auth.create_account(db, bad)
 
-    def test_builder_and_partner_need_a_builder(self):
+    def test_builder_gets_a_private_workspace_and_partner_needs_approval(self):
         with Session(self.engine) as db:
             with self.assertRaises(auth.AuthError):
                 auth.create_account(db, details(role_label="Builder", email="b@propclue-qa.in"))
-            builder = auth.create_account(db, details(role_label="Builder", email="b@propclue-qa.in", builder_id=1))
-            self.assertEqual((builder.role, builder.builder_id), ("builder", 1))
+            with self.assertRaises(auth.AuthError):
+                auth.create_account(db, details(role_label="Builder", email="b@propclue-qa.in", builder_id=1))
+            builder = auth.create_account(db, details(role_label="Builder", email="b@propclue-qa.in", builder_company="Aster"))
+            self.assertEqual(builder.role, "builder")
+            self.assertNotEqual(builder.builder_id, 1)
             partner = auth.create_account(db, details(role_label="Channel partner", email="p@propclue-qa.in",
                                                       builder_id=1, partner_company="Keys Realty"))
             profile = db.scalar(select(ChannelPartnerProfile).where(ChannelPartnerProfile.user_id == partner.id))
             self.assertEqual((partner.role, partner.builder_id, profile.builder_id), ("channel_partner", None, 1))
             self.assertEqual(profile.company_name, "Keys Realty")
+            self.assertEqual(profile.status, "Pending approval")
 
     def test_signup_rejects_test_and_throwaway_domains(self):
         with Session(self.engine) as db:

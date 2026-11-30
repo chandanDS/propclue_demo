@@ -295,7 +295,7 @@ def _card_value(card: dict, key: str):
 
 
 @cached(300)
-def projects() -> dict:
+def _projects() -> dict:
     rows = _rows("SELECT e.entity_id, e.name, e.lat, e.lon, e.place_id, c.card, x.context FROM core.entities e "
                  "LEFT JOIN mart.project_card c ON c.project_id = e.entity_id "
                  "LEFT JOIN mart.project_context x ON x.project_id = e.entity_id "
@@ -315,7 +315,19 @@ def projects() -> dict:
     return _collection(features)
 
 
+def projects() -> dict:
+    from .public_projects import features
+    try:
+        base = _projects()
+    except Exception:
+        base = _collection([])
+    return features(base)
+
+
 def project(project_id: str) -> dict | None:
+    from .public_projects import detail, listing_id
+    if listing_id(project_id) is not None:
+        return detail(project_id)
     rows = _rows("SELECT e.entity_id, e.name, e.lat, e.lon, e.place_id, c.card, x.context, x.method, x.computed_at "
                  "FROM core.entities e LEFT JOIN mart.project_card c ON c.project_id = e.entity_id "
                  "LEFT JOIN mart.project_context x ON x.project_id = e.entity_id "
@@ -328,8 +340,9 @@ def project(project_id: str) -> dict | None:
     if r.context:
         nearby = {"method": r.method, "computed_at": r.computed_at.isoformat() if r.computed_at else None,
                   "places": r.context}
-    return {"id": r.entity_id, "name": r.name, "lat": r.lat, "lon": r.lon,
-            "chain": place_chain(r.place_id), "fields": fields("project", card), "nearby": nearby}
+    from .listing_review import map_project
+    return map_project({"id": r.entity_id, "name": r.name, "lat": r.lat, "lon": r.lon,
+            "chain": place_chain(r.place_id), "fields": fields("project", card), "nearby": nearby})
 
 
 # ---------- metro and places nearby ----------
@@ -484,7 +497,6 @@ def surroundings(lat: float, lon: float, radius_km: float = SURROUND_KM) -> dict
 
 # ---------- search ----------
 
-@cached(600)
 def _search_index() -> list[dict]:
     items = []
     for p in _place_index().values():
@@ -541,7 +553,7 @@ def methods() -> dict[str, str]:
 
 
 def clear_caches() -> None:
-    for fn in (places, _place_index, place, area_amenities, localities, locality_areas, _area_ids, projects, metro, metro_lines, _search_index, coverage):
+    for fn in (places, _place_index, place, area_amenities, localities, locality_areas, _area_ids, _projects, metro, metro_lines, coverage):
         fn.clear()  # type: ignore[attr-defined]
 
 
@@ -580,33 +592,10 @@ _NEAREST: dict[tuple, dict] = {}
 
 
 def ask(question: str, bbox: list[float] | None, workplace: dict | None, scope_name: str, city: str = "") -> dict:
-    """Ask PropClue, beside the map. Rule-based (map_assistant.py), over the localities in view.
-    Returns the reply, the localities to number on the map, and one to open."""
-    import map_assistant
-    areas = []
-    # A named city wins over the visible area: a link like "Best connected areas in Bengaluru"
-    # must not depend on where the map happens to be mid-flight.
-    wanted = {k for k, v in CITY_NAMES.items() if v.casefold() == city.casefold()} | {city} if city else set()
-    wanted = {w.casefold() for w in wanted}
-    for f in localities()["features"]:
-        lon, lat = f["geometry"]["coordinates"]
-        if wanted:
-            if (f["properties"].get("city") or "").casefold() not in wanted:
-                continue
-        elif bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
-            continue
-        p = f["properties"]
-        areas.append({"slug": p["id"], "name": p["name"], "lat": lat, "lon": lon, "price_psf": p.get("price_psf"),
-                      "lifestyle": p.get("score_lifestyle"), "connectivity": p.get("score_connectivity")})
-    pins = [{"kind": "work", "lat": workplace["lat"], "lon": workplace["lon"], "label": workplace.get("name", "Work")}] \
-        if workplace else []
-    reply = map_assistant.answer(question[:300], areas, pins, "price", scope_name or city or "this part of the map")
-    names = {a["slug"]: a for a in areas}
-    return {"text": reply.get("text", ""), "metric": reply.get("metric"), "focus": reply.get("focus"),
-            "ranked": [{"id": s, "name": names[s]["name"], "lat": names[s]["lat"], "lon": names[s]["lon"]}
-                       for s in reply.get("ranked", []) if s in names],
-            "note": "Rule-based answers from PropClue's locality figures, most of which are generated estimates.",
-            "areas_considered": len(areas)}
+    """Compatibility entry point; both React QA surfaces now use grounded Groq selection."""
+    from .grounded_assistant import answer
+    return answer(question, city=city, bbox=bbox, workplace=workplace)
+
 
 
 CITY_NAMES = {"Bangalore": "Bengaluru", "Delhi": "Delhi NCR"}

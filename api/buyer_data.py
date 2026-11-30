@@ -62,6 +62,14 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) and number > 0 else None
 
 
+def _count(value: Any) -> int | None:
+    try:
+        value = float(_clean(value))
+        return int(value) if math.isfinite(value) and value >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _details(value: Any) -> dict:
     if isinstance(value, str):
         try:
@@ -107,7 +115,7 @@ CITY_LABELS = {"Bangalore": "Bengaluru"}
 
 
 @cached(120)
-def _catalogue() -> dict:
+def _source_catalogue() -> tuple:
     try:
         localities, listings = source_data.load_catalog()
     except Exception as exc:  # the read-only source is down or unreachable
@@ -122,6 +130,20 @@ def _catalogue() -> dict:
     localities = localities.assign(city=localities["city"].replace(CITY_LABELS))
     if "city" in listings:
         listings = listings.assign(city=listings["city"].replace(CITY_LABELS))
+    return localities, listings, photos, points, contexts
+
+
+def _catalogue() -> dict:
+    from .listing_review import catalogue_rows, public_rows
+    try:
+        localities, listings, photos, points, contexts = _source_catalogue()
+    except SourceUnavailable:
+        if not any(p["data"] and p["visible"] for p in public_rows()):
+            raise
+        localities = pd.DataFrame(columns=["city_slug", "city", "slug", "name"])
+        listings = pd.DataFrame(columns=["id", "city_slug"])
+        photos, points, contexts = {}, {}, {}
+    listings = catalogue_rows(listings)
 
     cities = {str(r.city_slug): str(r.city) for r in localities[["city_slug", "city"]].dropna().drop_duplicates().itertuples(index=False)}
     area_rows = {str(r["slug"]): r for r in localities.to_dict("records")}
@@ -133,12 +155,23 @@ def _catalogue() -> dict:
         details = _details(row.get("demo_details"))
         sample = [str(f) for f in _list(row.get("demo_fields"))]
         city_slug = str(_clean(row.get("city_slug")) or "")
+        cities.setdefault(city_slug, {"bangalore": "Bengaluru", "delhi": "Delhi NCR"}.get(city_slug, city_slug.replace("-", " ").title()))
         match = _clean(row.get("locality_match_slug"))
         locality_slug = str(_clean(row.get("locality_slug")) or "")
         area_slug, area_note = _area_for(match, locality_slug, city_slug, localities)
         pid = f"listing-{lid}"  # the pipeline's id rule, pipelines/sources/catalogue.py
         point = points.get(pid)
+        if _clean(row.get("builder_location_changed")):
+            point = None
+        lat, lon = _clean(row.get("builder_latitude")), _clean(row.get("builder_longitude"))
+        builder_point = isinstance(lat, (float, int)) and isinstance(lon, (float, int))
+        if builder_point:
+            point = (lat, lon)
         gallery, representative = project_photos(lid, photos.get(lid, []))
+        media = _details(row.get("review_media"))
+        if media.get("photos"):
+            gallery = [{"thumb": u, "url": u, "label": "Project photo"} for u in media["photos"]]
+            representative = False
         rera = _clean(row.get("rera_number"))
         possession = _clean(row.get("possession_date"))
         configs = [str(c) for c in _list(details.get("configurations"))]
@@ -154,7 +187,10 @@ def _catalogue() -> dict:
             "status_label": _words(row.get("construction_status")),
             "price_min": _number(row.get("price_min")),
             "price_max": _number(row.get("price_max")),
-            "units": int(_number(row.get("units"))) if _number(row.get("units")) else None,
+            "show_price": bool(row.get("show_price", True)),
+            "take_visits": bool(row.get("take_visits", True)),
+            "take_enquiries": bool(row.get("take_enquiries", True)),
+            "units": _count(row.get("units")),
             "possession": possession,
             "ready": possession == "Delivered" or _clean(row.get("construction_status")) in ("ready_to_move", "completed"),
             "rera_number": rera,
@@ -169,19 +205,31 @@ def _catalogue() -> dict:
             "configurations": configs,
             "area_sqft": _clean(details.get("carpet_area_sqft") or details.get("plot_sizes_sqft") or details.get("office_sizes_sqft")),
             "details": details,
+            "amenities": _list(details.get("amenities")),
+            "banks": _list(details.get("approved_banks")),
             "sample_fields": sample,
-            "has_sample": bool(sample) or bool(details),
+            "has_sample": bool(sample) or (bool(details) and not _clean(row.get("review_approved_at"))),
+            "approved_at": str(_clean(row.get("review_approved_at")) or "") or None,
+            "documents": _details(row.get("review_documents")),
+            "description": _clean(row.get("description")),
+            "unit_types": _list(row.get("unit_types")),
+            "listing_source": str(_clean(row.get("listing_source")) or "catalogue"),
+            "builder_claimed": bool(_clean(row.get("builder_claimed"))),
             "is_top_builder": bool(row.get("is_top_builder")) if _clean(row.get("is_top_builder")) is not None else None,
             "links": {k: v for k, v in (("project", _clean(row.get("project_url"))), ("brochure", _clean(row.get("brochure_url"))),
                                          ("floor_plan", _clean(row.get("floor_plan_url"))))
                       if isinstance(v, str) and v.startswith("https://")},
+            "media": media,
+            "media_files": _details(row.get("review_media_files")),
             "photos": gallery,
             "representative_photos": representative,
             "updated_at": updated.isoformat() if isinstance(updated, (datetime, pd.Timestamp)) else None,
-            "pipeline_id": pid if pid in points else None,
+            "pipeline_id": pid if point is not None else None,
+            "location_source": "builder" if builder_point else "existing_map" if point else None,
             "on_map": point is not None,
             "point": list(point) if point else None,
-            "nearby": contexts.get(pid),
+            "nearby": contexts.get(pid) if point is not None and point == points.get(pid) else None,
+            "nearby_location_current": point is not None and point == points.get(pid),
         })
     return {"items": items, "cities": cities, "areas": area_rows, "area_names": area_names, "localities": localities,
             "listings": listings}
@@ -356,6 +404,7 @@ def card(item: dict) -> dict:
             "possession", "ready", "rera_registered", "city_slug", "city", "locality", "area_slug", "configurations",
             "area_sqft", "sample_fields", "has_sample", "representative_photos", "pipeline_id", "on_map", "point", "nearby",
             "updated_at")
+    keep += ("listing_source", "builder_claimed", "approved_at", "unit_types", "amenities", "banks", "show_price", "take_visits", "take_enquiries")
     out = {k: item[k] for k in keep}
     out["photos"] = item["photos"][:6]
     out["photo_count"] = len(item["photos"])
@@ -367,12 +416,14 @@ def detail(item: dict) -> dict:
     sample = set(item["sample_fields"])
     facts = [
         {"label": "Price", "key": "price", "sample": bool({"price_min", "price_max"} & sample)},
-        {"label": "Units", "value": f"{item['units']:,}" if item["units"] else None, "sample": "units" in sample},
+        {"label": "Units", "value": f"{item['units']:,}" if item["units"] is not None else None, "sample": "units" in sample},
         {"label": "Construction", "value": item["status_label"], "sample": "construction_status" in sample},
         {"label": "Possession", "value": item["possession"], "sample": "possession_date" in sample},
         {"label": "RERA registration", "value": item["rera_number"], "sample": "rera_number" in sample},
         {"label": "Address", "value": item["address"], "sample": "address" in sample},
     ]
+    if not item["show_price"]:
+        facts = [f for f in facts if f.get("key") != "price"]
     details = []
     for key, value in item["details"].items():
         if key not in DETAIL_LABELS or value in (None, "", []):

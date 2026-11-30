@@ -11,6 +11,7 @@ const Landing = lazy(() => import("./pages/Landing"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
 const Builders = lazy(() => import("./pages/Builders"));
 const MapPage = lazy(() => import("./pages/MapPage"));
+const EmailPreferences = lazy(() => import("./pages/EmailPreferences"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 const PrivacyPolicy = lazy(() => import("./pages/Legal").then((m) => ({ default: m.PrivacyPolicy })));
 const Terms = lazy(() => import("./pages/Legal").then((m) => ({ default: m.Terms })));
@@ -28,6 +29,9 @@ const Partner = lazy(() => import("./pages/partner/Partner"));
 const Platform = lazy(() => import("./pages/admin/Platform"));
 const DataCoverage = lazy(() => import("./pages/admin/DataCoverage"));
 const Markets = lazy(() => import("./pages/admin/Markets"));
+const ListingReviews = lazy(() => import("./pages/admin/ListingReviews"));
+const BuilderProjects = lazy(() => import("./pages/builder/ProjectClaims"));
+const ProjectClaims = lazy(() => import("./pages/admin/ProjectClaims"));
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 
@@ -48,6 +52,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/map" element={<MapPage />} />
                 <Route path="/signin" element={<SignIn />} />
                 <Route path="/signup" element={<SignUp />} />
+                <Route path="/email-preferences" element={<EmailPreferences />} />
                 <Route path="/forgot" element={<Forgot />} />
                 <Route path="/reset" element={<Reset />} />
                 <Route path="/search" element={<Search />} />
@@ -58,6 +63,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/legal/privacy" element={<PrivacyPolicy />} />
                 <Route path="/legal/terms" element={<Terms />} />
                 <Route path="/builder" element={builder(<Enquiries />)} />
+                <Route path="/builder/projects" element={builder(<BuilderProjects />)} />
                 <Route path="/builder/portfolio" element={builder(<Portfolio />)} />
                 <Route path="/builder/campaigns" element={builder(<Campaigns />)} />
                 <Route path="/builder/demand" element={builder(<Demand />)} />
@@ -65,6 +71,8 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/builder/sites" element={builder(<Sites />)} />
                 <Route path="/partner" element={<RequireAuth roles={["channel_partner"]}><Partner /></RequireAuth>} />
                 <Route path="/admin" element={admin(<Platform />)} />
+                <Route path="/admin/reviews" element={admin(<ListingReviews />)} />
+                <Route path="/admin/project-claims" element={admin(<ProjectClaims />)} />
                 <Route path="/admin/data" element={admin(<DataCoverage />)} />
                 <Route path="/admin/markets" element={admin(<Markets />)} />
                 <Route path="*" element={<Navigate to="/" replace />} />

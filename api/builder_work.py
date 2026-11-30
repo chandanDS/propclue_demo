@@ -17,13 +17,18 @@ from sqlalchemy.orm import Session
 import builder_ui
 import campaign_studio as cs
 import enquiries as enq
+import care_services as care
+from uuid import UUID
 import portfolio_editor as pe
 from database import AuditLog, Builder, MarketObservation, Project, User
+from project_access import catalogue_ids, demo_mode, listing_ids, owns_catalogue, owns_local_listing, workflow_ids
+from .models import BuilderProjectAssignment, PortfolioListingOwner
 from gallery import project_photos
 
 from .builder_common import (booking_history, builder_leads, catalog, completion, followup_due, iso,
                              own_catalog_rows, photos_by_listing, seed_workspace, the_builder)
 from .deps import db, role
+from . import listing_review
 
 router = APIRouter()
 BUILDER = role("builder")
@@ -44,8 +49,8 @@ def _enquiry(session: Session, item: enq.CatalogEnquiry, now: datetime) -> dict:
     return {
         "id": item.id, "kind": item.kind, "kind_label": enq.ACTIVE_LABEL[item.kind], "status": item.status,
         "status_label": "Lost" if item.status == enq.CLOSED else item.status, "column": _column(item.status),
-        "contact_name": item.contact_name, "sample": "(sample)" in item.contact_name, "phone": item.phone,
-        "email": item.email, "project_name": item.project_name, "locality": item.locality, "message": item.message,
+        "contact_name": item.contact_name, "sample": "(sample)" in item.contact_name, "phone": item.phone if care.contact_allowed(session, item.buyer_id) else "Not shared",
+        "email": item.email if care.contact_allowed(session, item.buyer_id) else "Not shared", "project_name": item.project_name, "locality": item.locality, "message": item.message,
         "visit_date": iso(item.visit_date), "visit_slot": item.visit_slot, "visitors": item.visitors,
         "when": enq.when_text(item) if item.visit_date else None, "pickup_time": enq.pickup_time(item),
         "created_at": iso(item.created_at), "updated_at": iso(item.updated_at), "age": enq.age_text(item.created_at, now),
@@ -54,15 +59,17 @@ def _enquiry(session: Session, item: enq.CatalogEnquiry, now: datetime) -> dict:
         "next": {"status": step.status, "action": step.action, "books_visit": step.status == "Confirmed" and item.kind == "enquiry"}
         if step else None,
         "can_close": item.status not in {enq.CLOSED, "Booked"},
-        "events": [{"at": iso(e.created_at), "who": "Buyer" if e.actor == "buyer" else "Your team",
+        "care": care.summary(session, item, builder_view=True),
+        "events": [{"at": iso(e.created_at), "who": "Buyer" if e.actor == "buyer" else "System" if e.actor == "system" else "Your team",
                     "status": "Lost" if e.status_after == enq.CLOSED else e.status_after, "note": e.note,
                     "age": enq.age_text(e.created_at, now)} for e in enq.events(session, item.id)],
     }
 
 
 def _own_enquiry(session: Session, builder: Builder, enquiry_id: int) -> enq.CatalogEnquiry:
-    item = session.get(enq.CatalogEnquiry, enquiry_id)
-    if item is None or item.builder_key != enq.builder_key(builder.name):
+    item = session.scalar(select(enq.CatalogEnquiry).where(enq.CatalogEnquiry.id == enquiry_id).with_for_update())
+    if item is None or (item.builder_key != enq.builder_key(builder.name) if demo_mode()
+                        else item.listing_id not in listing_ids(session, builder.id)):
         raise HTTPException(404, "We couldn't find that request on your board.")
     return item
 
@@ -70,26 +77,27 @@ def _own_enquiry(session: Session, builder: Builder, enquiry_id: int) -> enq.Cat
 @router.get("/builder/enquiries")
 def enquiries_board(builder_id: int | None = None, user: User = Depends(BUILDER), session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
-    _, listings, _ = catalog()
-    try:
-        builder_ui.ensure_sample_requests(session, builder, listings)
-    except Exception:
-        session.rollback()
+    if demo_mode():
+        _, listings, _ = catalog()
+        try:
+            builder_ui.ensure_sample_requests(session, builder, listings)
+        except Exception:
+            session.rollback()
     now = datetime.utcnow()
     items = enq.builder_requests(session, builder)
     upcoming = [i for i in items if i.status == "Confirmed" and i.visit_date and i.visit_date >= date.today()]
     won = sum(i.status == "Booked" for i in items)
     decided = sum(i.status in {"Booked", enq.CLOSED} for i in items)
-    _, stand_in = own_catalog_rows(builder)
+    stand_in = own_catalog_rows(builder)[1] if demo_mode() else False
     return {
-        "builder": {"id": builder.id, "name": builder.name}, "stand_in_note": enq.STAND_IN_NOTE if stand_in else None,
+        "builder": {"id": builder.id, "name": builder.name}, "stand_in_note": enq.STAND_IN_NOTE if stand_in else None, "demo_mode": demo_mode(),
         "columns": [title for title, *_ in builder_ui.COLUMNS],
         "metrics": {"waiting": sum(i.status in {"New", "Requested"} for i in items), "upcoming": len(upcoming),
                     "in_progress": sum(i.status in builder_ui.COLUMNS[1][1] for i in items), "won": won,
                     "win_rate": round(won / decided, 3) if decided else None},
         "items": [_enquiry(session, i, now) for i in items],
         "options": {"slots": list(enq.SLOTS), "close_reasons": builder_ui.CLOSE_REASONS, "docket_items": enq.DOCKET_ITEMS,
-                    "cab_types": enq.CAB_TYPES, "loan_partners": enq.LOAN_PARTNERS,
+                    "cab_types": enq.CAB_TYPES, "loan_partners": [care.partner("loan")["name"]] if care.partner("loan")["ready"] else [],
                     "earliest_visit": iso(enq.earliest_visit_date())},
     }
 
@@ -135,44 +143,46 @@ def enquiry_close(enquiry_id: int, body: Close, builder_id: int | None = None, u
 
 class Care(BaseModel):
     action: str = Field(pattern="^(docket|cab|reminder|location|loan)$")
-    items: list[str] = []
-    pickup: str = Field("", max_length=120)
+    channel: str = Field("email", pattern="^(email|whatsapp)$")
+    idempotency_key: UUID
+    items: list[str] = Field(default_factory=list, max_length=8)
+    pickup: str = Field("", max_length=300)
     cab_type: str = Field("Sedan", max_length=20)
-    partner: str = Field("", max_length=60)
+    partner: str = Field("", max_length=100)
 
 
 @router.post("/builder/enquiries/{enquiry_id}/care")
 def enquiry_care(enquiry_id: int, body: Care, builder_id: int | None = None, user: User = Depends(BUILDER),
                  session: Session = Depends(db)) -> dict:
+    if user.role != "builder":
+        raise HTTPException(403, "Only the builder who owns this request can arrange assistance.")
     builder = the_builder(session, user, builder_id)
     item = _own_enquiry(session, builder, enquiry_id)
-    if item.status == enq.CLOSED:
-        raise HTTPException(400, "This request is closed, so there's nothing to send.")
-    if body.action in {"cab", "reminder"} and item.kind != "visit" and not item.visit_date:
-        raise HTTPException(400, "Book a site visit first. Cabs and reminders are for visits.")
-    result: dict = {}
-    if body.action == "docket":
-        enq.send_docket(session, item, body.items)
-        message = "Docket sent. The buyer has been notified in PropClue."
-    elif body.action == "cab":
-        trip = enq.book_cab(session, item, body.pickup, body.cab_type)
-        result["trip"] = trip
-        message = f"Simulated cab booking: {trip['cab']} {trip['plate']} with {trip['driver']} at {trip['time']}."
-    elif body.action == "reminder":
-        enq.send_reminder(session, item)
-        message = "Reminder sent in PropClue."
-    elif body.action == "location":
-        enq.share_location(session, item)
-        message = "Directions sent in PropClue."
+    if body.action == "reminder":
+        c = session.get(care.CareConsent, item.id)
+        care.ensure_permission(session, item, "reminder", c.reminder_channel if c else body.channel)
+        jobs = care.schedule_reminders(session, item)
+        message = "Reminders scheduled for the available 24-hour and 2-hour times before the visit." if jobs else "Both reminder times have passed; no late reminder was queued."
     else:
-        partner = body.partner if body.partner in enq.LOAN_PARTNERS else enq.LOAN_PARTNERS[0]
-        enq.connect_loan(session, item, partner)
-        message = f"Loan advisor request noted for {partner}."
-    return {"item": _enquiry(session, item, datetime.utcnow()), "message": message, **result}
+        if body.action == "loan" and body.partner and body.partner != care.partner("loan")["name"]:
+            raise HTTPException(400, "Choose the loan partner the buyer has consented to.")
+        c = session.get(care.CareConsent, item.id)
+        if body.action == "cab" and body.pickup and (not c or body.pickup.strip() != c.pickup):
+            raise HTTPException(400, "Use the pickup address provided and consented to by the buyer.")
+        job = care.enqueue(session, item, body.action, "partner" if body.action in ("cab", "loan") else body.channel,
+            actor_id=user.id, items=body.items, cab_type=body.cab_type, key=str(body.idempotency_key))
+        jobs = [job]
+        message = "Assistance queued. Delivery or booking is confirmed only after the provider responds."
+    for job in jobs:
+        session.add(AuditLog(actor_id=user.id, action="customer_care_queued", detail=json.dumps({"request_id": item.id, "job_id": job.id, "action": job.action})))
+    session.commit()
+    return {"item": _enquiry(session, item, datetime.utcnow()), "message": message, "jobs": [care.job_json(job) for job in jobs]}
 
 
 @router.post("/builder/enquiries/sample")
 def enquiry_sample(builder_id: int | None = None, user: User = Depends(BUILDER), session: Session = Depends(db)) -> dict:
+    if not demo_mode():
+        raise HTTPException(403, "Sample requests are only available in demo mode.")
     builder = the_builder(session, user, builder_id)
     _, listings, _ = catalog()
     problem = builder_ui._add_sample(session, builder, listings)
@@ -188,9 +198,10 @@ def portfolio(city: str = Query("", max_length=40), project_id: int | None = Non
               user: User = Depends(BUILDER), session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
     seed_workspace(session, builder)
-    cities = sorted(set(session.scalars(select(Project.city).where(Project.builder_id == builder.id)).all()))
+    owned_projects = workflow_ids(session, builder.id)
+    cities = sorted(set(session.scalars(select(Project.city).where(Project.builder_id == builder.id, Project.id.in_(owned_projects))).all()))
     city = city if city in cities else (user.city if user.city in cities else (cities[0] if cities else ""))
-    projects = session.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city)
+    projects = session.scalars(select(Project).where(Project.builder_id == builder.id, Project.city == city, Project.id.in_(owned_projects))
                                .order_by(Project.name)).all()
     view = [p for p in projects if p.id == project_id] or projects
     ids = {p.id for p in view}
@@ -203,9 +214,13 @@ def portfolio(city: str = Query("", max_length=40), project_id: int | None = Non
                                 .order_by(MarketObservation.month.desc()).limit(1))
         share = max(1, session.scalar(select(func.count(Project.id)).where(Project.locality_id == p.locality_id)) or 1)
         inventory += int((latest.available_units if latest else 0) / share)
-    requests = [r for r in enq.builder_requests(session, builder) if len(view) == len(projects) or r.project_name in names]
+    source_ids = set(session.scalars(select(BuilderProjectAssignment.catalogue_id).where(
+        BuilderProjectAssignment.builder_id == builder.id, BuilderProjectAssignment.workflow_project_id.in_(ids))))
+    requests = [r for r in enq.builder_requests(session, builder) if len(view) == len(projects)
+                or (r.project_name in names if demo_mode() else r.listing_id in source_ids)]
     campaigns = [c for c in session.scalars(select(cs.SocialCampaign).where(cs.SocialCampaign.builder_id == builder.id)).all()
-                 if c.status != "Draft" and (len(view) == len(projects) or c.project_name in names)]
+                 if c.status != "Draft" and (demo_mode() or c.listing_id in listing_ids(session, builder.id))
+                 and (len(view) == len(projects) or (c.project_name in names if demo_mode() else c.listing_id in source_ids))]
     history = booking_history(view)
     dates = [d for p in view for d in history[p.id]]
     today = date.today()
@@ -235,15 +250,27 @@ def portfolio(city: str = Query("", max_length=40), project_id: int | None = Non
     }
 
 
-def _listing(item: pe.PortfolioListing, photos: dict, activity: dict) -> dict:
+def _listing(item: pe.PortfolioListing, photos: dict, activity: dict, session: Session) -> dict:
     data = json.loads(item.data_json or "{}")
+    from .buyer_controls import values
+    from .models import ListingBuyerControls
+    controls = session.get(ListingBuyerControls, item.listing_id if item.listing_id is not None else -item.id)
+    if controls:
+        data.update(values(controls))
+    data["documents"] = {k: v for k, v in (data.get("documents") or {}).items()
+                         if isinstance(v, str) and v.startswith((listing_review.DOCUMENT_PREFIX, "/api/listing-assets/"))}
     shots = project_photos(item.listing_id, photos.get(item.listing_id, []))[0] if item.listing_id else []
+    if data.get("photos"):
+        shots = [{"thumb": u, "label": "Project photo"} for u in data["photos"]]
     score, missing = pe.completeness(data, len(shots))
     return {"id": item.id, "listing_id": item.listing_id, "name": item.name, "status": item.status, "data": data,
             "updated_at": iso(item.updated_at), "photo_count": len(shots), "cover": shots[0]["thumb"] if shots else None,
             "photos": [{"thumb": s["thumb"], "label": s["label"]} for s in shots[:12]],
             "representative": bool(shots) and shots[0]["label"] != "Project photo",
-            "score": score, "missing": missing, "activity": activity.get(item.name.casefold(), {})}
+            "score": score, "missing": missing, "activity": activity.get(item.name.casefold(), {}),
+            "review": listing_review.summary(session, item),
+            "document_files": listing_review.documents(session, {"documents": {k: v for k, v in (data.get("documents") or {}).items()
+                if isinstance(v, str) and v.startswith((listing_review.DOCUMENT_PREFIX, "/api/listing-assets/"))}}, item.builder_id)}
 
 
 @router.get("/builder/listings")
@@ -251,15 +278,31 @@ def listings(builder_id: int | None = None, user: User = Depends(BUILDER), sessi
     builder = the_builder(session, user, builder_id)
     _, catalog_rows, _ = catalog()
     try:
-        pe.ensure_listings(session, builder, catalog_rows)
+        if demo_mode():
+            pe.ensure_listings(session, builder, catalog_rows)
+        else:
+            claimed = catalogue_ids(session, builder.id)
+            for row in catalog_rows.to_dict("records"):
+                if int(row["id"]) not in claimed:
+                    continue
+                existing = session.scalars(select(pe.PortfolioListing).where(pe.PortfolioListing.builder_id == builder.id,
+                    pe.PortfolioListing.listing_id == int(row["id"]))).all()
+                if any(owns_local_listing(session, item) for item in existing):
+                    continue
+                item = pe.PortfolioListing(builder_id=builder.id, listing_id=int(row["id"]), name=str(row["project_name"]),
+                                           status="Draft", data_json=json.dumps(pe._prefill(row), default=str))
+                session.add(item); session.flush()
+                session.add(PortfolioListingOwner(listing_id=item.id, user_id=user.id))
+            session.commit()
     except Exception:
         session.rollback()
     photos = photos_by_listing()
     activity = pe._activity(session, builder)
     items = session.scalars(select(pe.PortfolioListing).where(pe.PortfolioListing.builder_id == builder.id)
                             .order_by(pe.PortfolioListing.status, pe.PortfolioListing.name)).all()
-    _, stand_in = own_catalog_rows(builder)
-    return {"items": [_listing(i, photos, activity) for i in items], "stand_in_note": enq.STAND_IN_NOTE if stand_in else None,
+    items = [i for i in items if owns_local_listing(session, i) and (i.listing_id is None or owns_catalogue(session, builder.id, i.listing_id))]
+    stand_in = own_catalog_rows(builder)[1] if demo_mode() else False
+    return {"items": [_listing(i, photos, activity, session) for i in items], "stand_in_note": enq.STAND_IN_NOTE if stand_in else None,
             "blank": pe._prefill({}),
             "options": {"stages": pe.STAGES, "types": pe.TYPES, "amenities": pe.AMENITIES, "banks": pe.BANKS,
                         "documents": pe.DOCUMENTS, "configurations": ["1 BHK", "2 BHK", "2.5 BHK", "3 BHK", "3.5 BHK",
@@ -271,7 +314,7 @@ class ListingBody(BaseModel):
     data: dict
 
 
-_FILE_KEYS = ("photos", "floor_plans", "model_3d", "brochure", "documents")
+_FILE_KEYS = ("photos", "floor_plans", "model_3d", "brochure")
 
 
 def _clean(data: dict, previous: dict | None = None) -> dict:
@@ -281,9 +324,23 @@ def _clean(data: dict, previous: dict | None = None) -> dict:
     if not name:
         raise HTTPException(400, "Give the project a name before you save.")
     clean = {**pe._prefill({}), **data, "name": name}
-    for key in _FILE_KEYS:  # uploads are preview-only here: keep whatever was already saved, add nothing
-        clean[key] = (previous or {}).get(key) or ({} if key == "documents" else [])
+    from .buyer_controls import FLAGS
+    for key in FLAGS:
+        if key not in data:
+            clean[key] = (previous or {}).get(key, True)
+        if type(clean[key]) is not bool:
+            raise HTTPException(400, "Buyer controls must be on or off.")
+    for key in _FILE_KEYS:
+        clean[key] = data.get(key, (previous or {}).get(key, []))
     clean["units"] = [u for u in (data.get("units") or []) if isinstance(u, dict)][:30]
+    lat, lon = clean.get("latitude"), clean.get("longitude")
+    if (lat is None) != (lon is None):
+        raise HTTPException(400, "Provide both latitude and longitude, or leave both blank.")
+    if lat is not None:
+        import math
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (lat, lon)) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise HTTPException(400, "Use a valid latitude (-90 to 90) and longitude (-180 to 180).")
+    clean["city"] = str(clean.get("city") or "").strip()[:80]
     return clean
 
 
@@ -292,16 +349,22 @@ def listing_create(body: ListingBody, builder_id: int | None = None, user: User 
                    session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
     data = _clean(body.data)
-    item = pe.PortfolioListing(builder_id=builder.id, name=data["name"], status=body.status,
+    listing_review.documents(session, data, builder.id)
+    from .listing_assets import validate_refs
+    validate_refs(session, data, None, user.id)
+    item = pe.PortfolioListing(builder_id=builder.id, name=data["name"], status="Draft",
                                data_json=json.dumps(data, default=str), updated_at=datetime.utcnow())
     session.add(item)
-    session.commit()
-    return _listing(item, {}, {})
+    session.flush()
+    session.add(PortfolioListingOwner(listing_id=item.id, user_id=user.id))
+    listing_review.save_draft(session, item, data, body.status == "Active", user)
+    return _listing(item, {}, {}, session)
 
 
 def _own_listing(session: Session, builder: Builder, listing_id: int) -> pe.PortfolioListing:
-    item = session.get(pe.PortfolioListing, listing_id)
-    if item is None or item.builder_id != builder.id:
+    item = session.scalar(select(pe.PortfolioListing).where(pe.PortfolioListing.id == listing_id).with_for_update())
+    if item is None or item.builder_id != builder.id or not owns_local_listing(session, item) or (
+            item.listing_id is not None and not owns_catalogue(session, builder.id, item.listing_id)):
         raise HTTPException(404, "We couldn't find that listing in your portfolio.")
     return item
 
@@ -311,10 +374,17 @@ def listing_save(listing_id: int, body: ListingBody, builder_id: int | None = No
                  session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
     item = _own_listing(session, builder, listing_id)
-    data = _clean(body.data, json.loads(item.data_json or "{}"))
-    item.name, item.status, item.data_json, item.updated_at = data["name"], body.status, json.dumps(data, default=str), datetime.utcnow()
-    session.commit()
-    return _listing(item, photos_by_listing(), pe._activity(session, builder))
+    previous = json.loads(item.data_json or "{}")
+    from .models import ListingBuyerControls
+    from .buyer_controls import values
+    controls = session.get(ListingBuyerControls, item.listing_id if item.listing_id is not None else -item.id)
+    if controls: previous.update(values(controls))
+    data = _clean(body.data, previous)
+    from .listing_assets import validate_refs
+    validate_refs(session, data, item.id, user.id)
+    listing_review.documents(session, data, builder.id)
+    listing_review.save_draft(session, item, data, body.status == "Active", user)
+    return _listing(item, photos_by_listing(), pe._activity(session, builder), session)
 
 
 class Live(BaseModel):
@@ -326,9 +396,37 @@ def listing_live(listing_id: int, body: Live, builder_id: int | None = None, use
                  session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
     item = _own_listing(session, builder, listing_id)
-    item.status, item.updated_at = ("Active" if body.live else "Inactive"), datetime.utcnow()
-    session.commit()
-    return {"id": item.id, "status": item.status}
+    state = listing_review.publication(session, item)
+    if body.live:
+        approved = session.get(listing_review.ListingRevision, state.approved_revision_id) if state.approved_revision_id else None
+        if approved and json.loads(approved.data_json) == json.loads(item.data_json):
+            state.visible = True
+        else:
+            listing_review.submit_review(session, item, user, state)
+    else:
+        state.visible = False
+        if item.listing_id is not None:
+            copies = select(pe.PortfolioListing.id).where(pe.PortfolioListing.listing_id == item.listing_id)
+            session.execute(listing_review.update(listing_review.ListingPublication).where(
+                listing_review.ListingPublication.listing_id.in_(copies)).values(
+                    visible=False, generation=listing_review.ListingPublication.generation + 1))
+        item.status = "Inactive"
+        session.execute(listing_review.update(listing_review.ListingRevision).where(
+            listing_review.ListingRevision.listing_id == item.id,
+            listing_review.ListingRevision.status == "pending").values(status="superseded"))
+    state.generation += 1
+    listing_review.commit(session)
+    return {"id": item.id, "status": item.status, "review": listing_review.summary(session, item)}
+
+
+@router.post("/builder/listings/{listing_id}/submit")
+def listing_submit(listing_id: int, builder_id: int | None = None, user: User = Depends(BUILDER),
+                   session: Session = Depends(db)) -> dict:
+    builder = the_builder(session, user, builder_id)
+    item = _own_listing(session, builder, listing_id)
+    listing_review.submit_review(session, item, user)
+    listing_review.commit(session)
+    return {"review": listing_review.summary(session, item)}
 
 
 # ---------- Campaigns (simulated: nothing is posted, no money is spent) ----------
@@ -363,7 +461,7 @@ def _campaign(c: cs.SocialCampaign, now: datetime, detail: bool = False) -> dict
 
 def _own_campaign(session: Session, builder: Builder, campaign_id: int) -> cs.SocialCampaign:
     c = session.get(cs.SocialCampaign, campaign_id)
-    if c is None or c.builder_id != builder.id:
+    if c is None or c.builder_id != builder.id or not owns_catalogue(session, builder.id, c.listing_id):
         raise HTTPException(404, "We couldn't find that campaign.")
     return c
 
@@ -379,14 +477,16 @@ def _campaign_projects(builder: Builder) -> tuple[list[dict], dict[int, dict], b
 @router.get("/builder/campaigns")
 def campaigns(builder_id: int | None = None, user: User = Depends(BUILDER), session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
-    _, listings_frame, _ = catalog()
-    try:
-        cs.ensure_sample_campaigns(session, builder, listings_frame, photos_by_listing())
-    except Exception:
-        session.rollback()
+    if demo_mode():
+        _, listings_frame, _ = catalog()
+        try:
+            cs.ensure_sample_campaigns(session, builder, listings_frame, photos_by_listing())
+        except Exception:
+            session.rollback()
     now = datetime.utcnow()
     rows = session.scalars(select(cs.SocialCampaign).where(cs.SocialCampaign.builder_id == builder.id)
                            .order_by(cs.SocialCampaign.created_at.desc())).all()
+    rows = [c for c in rows if owns_catalogue(session, builder.id, c.listing_id)]
     for c in rows:  # live campaigns whose time is up finish on their own, as in Streamlit
         if c.status == "Live" and cs._progress(c, now) >= 1:
             c.live_seconds, c.status, c.resumed_at = c.days * cs._day(c), "Completed", None

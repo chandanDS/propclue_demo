@@ -2,16 +2,17 @@
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { http } from "../../../lib/http";
+import { LIVE_LISTINGS } from "../../../lib/listingFreshness";
 import { TRAY_MAX, useTray } from "./data";
 
 interface Head { id: number; name: string; photo: string | null }
 
 export function useTrayHeads(ids: number[]) {
   return useQuery({
+    ...LIVE_LISTINGS,
     queryKey: ["compare", "projects", ids.join(",")],
     queryFn: () => http.get<{ projects: Head[] }>(`/api/compare/projects?ids=${ids.join(",")}`),
     enabled: ids.length > 0,
-    staleTime: 60_000,
   });
 }
 
@@ -29,7 +30,7 @@ export function CompareTray() {
             return (
               <span key={id} className="b-tray-item">
                 {p?.photo ? <img src={p.photo} alt="" referrerPolicy="no-referrer" /> : <i />}
-                <span>{p?.name ?? "Loading"}</span>
+                <span>{p?.name ?? (heads.isPending ? "Loading" : "No longer available")}</span>
                 <button type="button" aria-label={`Remove ${p?.name ?? "project"} from compare`} onClick={() => toggle(id)}>×</button>
               </span>
             );

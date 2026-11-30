@@ -17,11 +17,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import enquiries
+import demand_measurement as demand_events
+import care_services as care
 import floorplan3d
 from buyer_features import save_area, set_listing_favourite
 from comparison_logic import save_comparison
 from database import AreaComparison, ListingComparison, ListingFavourite, SavedArea, User
 from search_history import recent_searches, record_search
+from project_access import demo_mode
 
 from . import buyer_compare, buyer_data
 from .builder_common import catalog
@@ -96,12 +99,28 @@ def add_search(body: SearchIn, user: User = Depends(buyer), session: Session = D
     return {"items": recent_searches(session, user.id, body.city or ALL_CITIES)}
 
 
+class DemandSearchIn(BaseModel):
+    query: str = Field("", max_length=200)
+    city: str = Field("", max_length=100)
+    areas: list[str] = Field(default_factory=list, max_length=40)
+
+
+@router.post("/me/demand/search")
+def measure_search(body: DemandSearchIn, user: User = Depends(buyer), session: Session = Depends(db)) -> dict:
+    data = _catalogue()
+    for city, area in demand_events.search_areas(data, body.city, body.areas, body.query):
+        demand_events.record(session, user, city, area, "searches")
+    session.commit()
+    return {"recorded": True}
+
+
 # ---------- favourites ----------
 
 @router.put("/me/favourites/{listing_id}")
 def add_favourite(listing_id: int, user: User = Depends(buyer), session: Session = Depends(db)) -> dict:
     item = _listing(listing_id)
     try:
+        demand_events.record_listing(session, user, item, "saves")
         set_listing_favourite(session, user.id, listing_id, item["city_slug"], item["name"], True)
     except SQLAlchemyError:
         session.rollback()
@@ -141,6 +160,8 @@ def nearby_status(listing_id: int) -> dict:
     item = _listing(listing_id)
     if not item["pipeline_id"] or not item["on_map"]:
         return {"state": "no_location"}
+    if not item["nearby_location_current"]:
+        return {"state": "unavailable"}
     try:
         from pipelines import ondemand
         found = ondemand.project_context(item["pipeline_id"])
@@ -158,6 +179,8 @@ def nearby_status(listing_id: int) -> dict:
 def nearby_request(listing_id: int, user: User | None = Depends(optional_user)) -> dict:
     """Queue the work, as nearby.py does when the Streamlit Nearby tab opens."""
     item = _listing(listing_id)
+    if not item["nearby_location_current"]:
+        raise HTTPException(400, "Nearby places are not ready for this project's current map location.")
     if not item["pipeline_id"] or not item["on_map"]:
         raise HTTPException(400, "We don't have this project's location yet, so we can't work out what's nearby.")
     try:
@@ -227,6 +250,10 @@ TOPICS = ["Price sheet", "Floor plans", "Payment plan", "Loan offers", "Possessi
 @router.post("/listings/{listing_id}/requests")
 def send_request(listing_id: int, body: RequestIn, user: User = Depends(buyer), session: Session = Depends(db)) -> dict:
     item = _listing(listing_id)
+    if body.kind == "visit" and not item["take_visits"]:
+        raise HTTPException(403, "The builder is not taking site visit requests for this project right now.")
+    if body.kind == "enquiry" and not item["take_enquiries"]:
+        raise HTTPException(403, "The builder is not taking enquiries for this project right now.")
     builder = item["builder"] or "the builder"
     problems = []
     if not body.name.strip():
@@ -253,9 +280,10 @@ def send_request(listing_id: int, body: RequestIn, user: User = Depends(buyer), 
         text = ("Interested in: " + ", ".join(topics) + ".\n" + text).strip()
     listing = {"id": listing_id, "project_name": item["name"], "builder_name": item["builder"], "Locality": item["locality"] or ""}
     try:
+        demand_events.record_listing(session, user, item, "visits" if body.kind == "visit" else "enquiries")
         row = enquiries.submit(session, user, listing, body.kind, name=body.name, phone=body.phone, email=body.email,
                                message=text, visit_date=body.visit_date, visit_slot=body.visit_slot, visitors=body.visitors,
-                               listings=catalog()[1])
+                               listings=catalog()[1] if demo_mode() else None)
     except SQLAlchemyError:
         session.rollback()
         raise HTTPException(500, "Your request couldn't be sent just now. Try again in a moment.")
@@ -277,6 +305,7 @@ def _request(session: Session, r) -> dict:
         "message": r.message, "created_at": r.created_at.isoformat(), "updated_at": r.updated_at.isoformat(),
         "updated_text": enquiries.age_text(r.updated_at),
         "steps": [{"status": s, "done": i < reached} for i, s in enumerate(flow)],
+        "care": care.summary(session, r),
         "events": [{"actor": e.actor, "status": e.status_after, "note": e.note, "at": e.created_at.isoformat()}
                    for e in enquiries.events(session, r.id)],
     }
@@ -408,6 +437,7 @@ def add_saved_area(slug: str, user: User = Depends(buyer), session: Session = De
     row = data["areas"].get(slug)
     if row is None:
         raise HTTPException(404, "We couldn't find that area.")
+    demand_events.record(session, user, str(row.get("city_slug")), slug, "saves")
     save_area(session, user.id, str(row.get("city_slug")), slug, str(row["name"]))
     return {"saved": True}
 
