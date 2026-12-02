@@ -164,12 +164,13 @@ class ProjectClaimTests(unittest.TestCase):
         self.assertEqual(self.staff.post(path, json={"decision": "approved", "version": 1}).status_code, 403)
 
     def test_new_signups_cannot_join_an_existing_builder_workspace(self):
-        body = {"role": "Builder", "name": "New builder", "email": "claims.newbuilder@gmail.com", "password": "ClaimTest2026!", "builder_id": 1}
-        self.assertEqual(self.buyer.post("/api/auth/signup", json=body, headers=HEADERS).status_code, 400)
-        response = self.buyer.post("/api/auth/signup", json={**body, "builder_id": None, "builder_company": "Review Builder"}, headers=HEADERS)
+        body = {"role": "Builder", "name": "New builder", "email": "claims.newbuilder@gmail.com", "password": "ClaimTest2026!", "builder_id": 1,
+                "builder_company": "Review Builder"}
+        response = self.buyer.post("/api/auth/signup", json=body, headers=HEADERS)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertNotEqual(response.json()["user"]["builder"]["id"], 1)
-        self.assertEqual(self.buyer.get("/api/builder/enquiries").json()["items"], [])
+        self.assertEqual(response.json()["user"]["role"], "buyer")
+        self.assertIsNone(response.json()["user"]["builder"])
+        self.assertEqual(self.buyer.get("/api/builder/enquiries").status_code, 403)
 
     def test_stand_ins_only_in_explicit_demo_mode(self):
         with self.factory() as session:

@@ -29,7 +29,9 @@ def platform(user: User = Depends(ADMIN), session: Session = Depends(db)) -> dic
     roles = session.execute(select(User.role, func.count(User.id)).group_by(User.role)).all()
     audits = session.scalars(select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(50)).all()
     actors = {u.id: u.name for u in session.scalars(select(User).where(User.id.in_({a.actor_id for a in audits if a.actor_id})))}
+    from app_config import demo_mode
     return {
+        "demo_mode": demo_mode(),
         "counts": {"buyers": session.scalar(select(func.count(User.id)).where(User.role == "buyer")) or 0,
                    "projects": session.scalar(select(func.count(Project.id))) or 0,
                    "events": session.scalar(select(func.count(Event.id))) or 0,
@@ -57,6 +59,9 @@ def reset_demo(body: ResetBody, request: Request, response: Response, user: User
                session: Session = Depends(db)) -> dict:
     """Drop every app table and seed the synthetic demo again. The pipeline and catalogue data
     are separate databases and are not touched."""
+    from app_config import demo_mode
+    if not demo_mode():
+        raise HTTPException(403, "Demo reset is disabled outside explicit demo mode.")
     if user.role != "admin":
         raise HTTPException(403, "Only admins can reset the demo data.")
     if body.confirm.strip() != RESET_WORD:

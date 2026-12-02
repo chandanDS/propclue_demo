@@ -70,21 +70,14 @@ class AuthTests(unittest.TestCase):
                 with self.assertRaises(auth.AuthError):
                     auth.create_account(db, bad)
 
-    def test_builder_gets_a_private_workspace_and_partner_needs_approval(self):
+    def test_signup_role_and_workspace_input_cannot_grant_privileges(self):
         with Session(self.engine) as db:
-            with self.assertRaises(auth.AuthError):
-                auth.create_account(db, details(role_label="Builder", email="b@propclue-qa.in"))
-            with self.assertRaises(auth.AuthError):
-                auth.create_account(db, details(role_label="Builder", email="b@propclue-qa.in", builder_id=1))
-            builder = auth.create_account(db, details(role_label="Builder", email="b@propclue-qa.in", builder_company="Aster"))
-            self.assertEqual(builder.role, "builder")
-            self.assertNotEqual(builder.builder_id, 1)
-            partner = auth.create_account(db, details(role_label="Channel partner", email="p@propclue-qa.in",
-                                                      builder_id=1, partner_company="Keys Realty"))
-            profile = db.scalar(select(ChannelPartnerProfile).where(ChannelPartnerProfile.user_id == partner.id))
-            self.assertEqual((partner.role, partner.builder_id, profile.builder_id), ("channel_partner", None, 1))
-            self.assertEqual(profile.company_name, "Keys Realty")
-            self.assertEqual(profile.status, "Pending approval")
+            for i, label in enumerate(("Builder", "Admin", "Channel partner", "buyer")):
+                user = auth.create_account(db, details(role_label=label, email=f"role-{i}@propclue-qa.in", builder_id=1, builder_company="Untrusted workspace"))
+                self.assertEqual(user.role, "buyer")
+                self.assertIsNone(user.builder_id)
+            self.assertIsNone(db.scalar(select(ChannelPartnerProfile)))
+            self.assertEqual(len(db.scalars(select(Builder)).all()), 1)
 
     def test_signup_rejects_test_and_throwaway_domains(self):
         with Session(self.engine) as db:
@@ -94,8 +87,8 @@ class AuthTests(unittest.TestCase):
 
     def test_admin_role_cannot_be_chosen_at_signup(self):
         with Session(self.engine) as db:
-            with self.assertRaises(auth.AuthError):
-                auth.create_account(db, details(role_label="Admin"))
+            user = auth.create_account(db, details(role_label="Admin"))
+            self.assertEqual(user.role, "buyer")
 
     def test_onboarding_records_an_explicit_consent_choice(self):
         with Session(self.engine) as db:
@@ -167,6 +160,9 @@ class AuthTests(unittest.TestCase):
             auth.ensure_demo_credentials(db, "")
             self.assertIsNone(db.scalar(select(auth.UserCredential)))
             auth.ensure_demo_credentials(db, "local-demo-pass")
+            self.assertIsNone(db.scalar(select(auth.UserCredential)))
+            with patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"}):
+                auth.ensure_demo_credentials(db, "local-demo-pass")
             self.assertEqual(auth.authenticate(db, "demo.admin@propclue.test", "local-demo-pass").role, "admin")
 
 

@@ -99,6 +99,9 @@ except ImportError:
         return pd.DataFrame(columns=["rank", "builder_name", "data_confidence", "city_slug"])
 
 
+from auth_security import signing_secret
+signing_secret()  # No production or demo startup without explicit authentication configuration.
+
 st.set_page_config(page_title="PropClue | Real estate intelligence", page_icon="⌂", layout="wide",
                    initial_sidebar_state="auto")
 
@@ -124,10 +127,12 @@ def boot_database() -> bool:
             "The configured demo database is temporarily unavailable. "
             "This session is using temporary demo storage; changes may not persist."
         )
-    with SessionLocal() as session:
-        enquiries.ensure_demo_builder(session)
-        auth.ensure_demo_credentials(session, auth_ui.setting("PROPCLUE_DEMO_PASSWORD"),
-                                       auth_ui.setting("PROPCLUE_DEMO_ACCOUNTS"))
+    from app_config import demo_mode
+    if demo_mode():
+        with SessionLocal() as session:
+            enquiries.ensure_demo_builder(session)
+            auth.ensure_demo_credentials(session, auth_ui.setting("PROPCLUE_DEMO_PASSWORD"),
+                                           auth_ui.setting("PROPCLUE_DEMO_ACCOUNTS"))
     return True
 
 
@@ -749,8 +754,11 @@ def legal_evidence_status(project: Project) -> dict[str, str]:
 
 
 def current_user(db):
-    user_id = st.session_state.get("user_id")
-    return db.get(User, user_id) if user_id else None
+    token = st.session_state.get("session_token")
+    user = auth.session_user(db, token) if token else None
+    if user is None and st.session_state.get("user_id"):
+        st.session_state.clear()
+    return user
 
 
 @st.cache_data(ttl=120)
@@ -2476,7 +2484,7 @@ def show_privacy(db, user: User):
         st.success("Your preferences were saved with a timestamp.")
     rows = db.scalars(select(ConsentRecord).where(ConsentRecord.user_id == user.id).order_by(ConsentRecord.recorded_at.desc())).all()
     st.subheader("Signed-in devices")
-    st.caption("PropClue keeps you signed in for 14 days on each device where you ticked \"Keep me signed in\". "
+    st.caption("Access sessions last at most one hour. "
                "If you used a shared or lost device, sign out everywhere. You'll need to sign in again here too.")
     if st.button("Sign out on all devices", icon=":material/devices:", key="privacy-sign-out-all"):
         auth.end_all_sessions(db, user.id)
@@ -3620,8 +3628,7 @@ def main():
         def sign_out() -> None:
             auth.end_session(db, st.session_state.pop("session_token", None))
             session_cookie.forget()
-            st.session_state.pop("user_id", None)
-            st.session_state.pop("show_landing", None)
+            st.session_state.clear()
             st.session_state["show_auth"] = False
             st.rerun()
 

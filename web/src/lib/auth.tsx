@@ -1,6 +1,6 @@
 // Who is signed in, for every page. The session lives in an HttpOnly cookie, so the app asks
 // /api/me rather than reading anything itself.
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router";
 import { http } from "./http";
@@ -16,6 +16,7 @@ export interface Me {
   city: string;
   builder: { id: number; name: string } | null;
   profile: BuyerProfile | null;
+  session_expires_at?: string | null;
 }
 
 interface AuthState {
@@ -29,23 +30,56 @@ const Context = createContext<AuthState>({ user: null, loading: true, setUser: (
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
-  const me = useQuery({ queryKey: ["me"], queryFn: () => http.get<{ user: Me | null }>("/api/me"), staleTime: 5 * 60_000 });
-  const setUser = (user: Me | null) => {
-    if (me.data?.user?.id !== user?.id) client.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "places" });
-    client.setQueryData(["me"], { user });
-  };
-  const signOut = async () => {
-    await http.post("/api/auth/signout");
-    setUser(null);
-    client.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "places" });
-    // Leave nothing of this account on a shared device: answers, compare lists and saved views.
+  const [renewing, setRenewing] = useState(false);
+  const me = useQuery({ queryKey: ["me"], queryFn: () => http.get<{ user: Me | null }>("/api/me"), staleTime: 0,
+    refetchOnWindowFocus: "always", refetchInterval: q => q.state.data?.user ? 30_000 : false });
+  const clearPrivate = useCallback(() => {
+    const predicate = (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "me" && q.queryKey[0] !== "places";
+    void client.cancelQueries({ predicate });
+    client.removeQueries({ predicate });
     try {
       for (const key of Object.keys(localStorage)) if (key.startsWith("pc.")) localStorage.removeItem(key);
-    } catch { /* storage blocked: nothing was kept */ }
+    } catch { /* storage unavailable */ }
+  }, [client]);
+  const setUser = useCallback((user: Me | null) => {
+    if (client.getQueryData<{ user: Me | null }>(["me"])?.user?.id !== user?.id) clearPrivate();
+    client.setQueryData(["me"], { user });
+  }, [client, clearPrivate]);
+  const previous = useRef<number | null>(null);
+  useEffect(() => {
+    if (me.isPending) return;
+    const id = me.data?.user?.id ?? null;
+    if (id !== previous.current || !id) clearPrivate();
+    previous.current = id;
+  }, [me.data?.user?.id, me.isPending, clearPrivate]);
+  useEffect(() => {
+    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("propclue-auth");
+    const clear = () => { void client.cancelQueries({ queryKey: ["me"], exact: true }); clearPrivate(); client.setQueryData(["me"], { user: null }); };
+    const onEnd = () => { clear(); channel?.postMessage("signed-out"); };
+    if (channel) channel.onmessage = event => { if (event.data === "signed-out") clear(); };
+    window.addEventListener("propclue:session-ended", onEnd);
+    return () => { window.removeEventListener("propclue:session-ended", onEnd); channel?.close(); };
+  }, [client, clearPrivate]);
+  useEffect(() => {
+    const deadline = me.data?.user?.session_expires_at;
+    if (!deadline) return;
+    const timer = window.setTimeout(() => {
+      clearPrivate();
+      void client.cancelQueries({ queryKey: ["me"], exact: true });
+      setRenewing(true);
+      void client.fetchQuery({ queryKey: ["me"], queryFn: () => http.get<{ user: Me | null }>("/api/me"), staleTime: 0 })
+        .catch(() => { client.setQueryData(["me"], { user: null }); })
+        .finally(() => setRenewing(false));
+    }, Math.max(0, Date.parse(deadline) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [me.data?.user?.session_expires_at, client, clearPrivate]);
+  const signOut = async () => {
+    await http.post("/api/auth/signout");
+    window.dispatchEvent(new Event("propclue:session-ended"));
   };
   return (
-    <Context.Provider value={{ user: me.data?.user ?? null, loading: me.isPending, setUser, signOut }}>
-      {children}
+    <Context.Provider value={{ user: me.data?.user ?? null, loading: me.isPending || renewing, setUser, signOut }}>
+      {renewing ? <div className="page-loading" role="status">Checking your session…</div> : children}
     </Context.Provider>
   );
 }

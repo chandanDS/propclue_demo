@@ -53,11 +53,9 @@ def _go(view: str) -> None:
 
 def _start_session(db, user: User, keep: bool = True) -> None:
     """Sign in on this connection and, unless the person opted out, keep this device signed in."""
-    resume_session(user, None)
-    if keep:
-        token = auth.start_session(db, user, session_cookie.user_agent())
-        st.session_state.session_token = token
-        session_cookie.remember(token)
+    # Legacy Streamlit keeps its access token server-side only; it never writes JS-readable auth cookies.
+    token = auth.start_session(db, user, session_cookie.user_agent())
+    resume_session(user, token)
 
 
 def resume_session(user: User, token: str | None) -> None:
@@ -85,14 +83,14 @@ def _sign_in(db) -> None:
     with st.form("signin-form", border=False):
         email = st.text_input("Email", placeholder="you@gmail.com", autocomplete="email")
         password = st.text_input("Password", type="password", autocomplete="current-password")
-        keep = st.checkbox("Keep me signed in on this device", value=True,
-                           help="For 14 days. Untick this on a shared computer.")
+        st.caption("This session lasts up to one hour. Use the React app for secure remembered sign-in.")
+        keep = False
         submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
     if submitted and wait > 0:
         st.error(f"Too many attempts. Try again in {wait} seconds.")
     elif submitted:
         try:
-            user = auth.authenticate(db, email, password)
+            user = auth.authenticate(db, email, password, commit=False)
         except auth.AuthError as exc:
             failures = st.session_state.get("signin_failures", 0) + 1
             st.session_state.signin_failures = failures
@@ -114,29 +112,17 @@ def _sign_in(db) -> None:
 
 def _sign_up(db) -> None:
     _heading("Create your account", "Save areas, compare them and keep your shortlist in one place.")
-    role_label = st.segmented_control("I am a", list(auth.SIGNUP_ROLES), default="Buyer", key="signup-role",
-                                      format_func=lambda label: f"{ROLE_ICONS[label]} {label}", width="stretch")
-    role_label = role_label or "Buyer"
-    builders = db.scalars(select(Builder).order_by(Builder.name)).all()
+    st.caption("New accounts are buyers. Only an existing admin can grant builder or admin access.")
     with st.form("signup-form", border=False):
         name = st.text_input("Full name", autocomplete="name")
         email = st.text_input("Email", placeholder="you@gmail.com", autocomplete="email",
                               help="Your own inbox. Favourites, saved areas and recent searches stay with this account.")
         password = st.text_input("Password", type="password", autocomplete="new-password",
                                  placeholder=f"At least {auth.MIN_PASSWORD_LENGTH} characters")
-        builder_id = None
-        partner_company = ""
-        if role_label in {"Builder", "Channel partner"}:
-            label = "Your company" if role_label == "Builder" else "Builder you work with"
-            options = {f"{b.name} · {b.city}": b.id for b in builders}
-            choice = st.selectbox(label, list(options), index=None, placeholder="Choose a builder")
-            builder_id = options.get(choice) if choice else None
-            if role_label == "Channel partner":
-                partner_company = st.text_input("Your firm's name (optional)", max_chars=120)
         submitted = st.form_submit_button("Create account", type="primary", width="stretch")
     if submitted:
         try:
-            user = auth.create_account(db, auth.SignupDetails(role_label, name, email, password, builder_id, partner_company))
+            user = auth.create_account(db, auth.SignupDetails("Buyer", name, email, password))
         except auth.AuthError as exc:
             st.error(str(exc))
         else:
@@ -178,12 +164,12 @@ def _forgot(db) -> None:
         email = st.text_input("Email", placeholder="you@gmail.com", autocomplete="email")
         submitted = st.form_submit_button("Send reset link", type="primary", width="stretch")
     if submitted:
-        token = auth.start_password_reset(db, email)
-        if token:
-            # No email provider is connected yet. Log the link for whoever runs the server.
-            print(f"[PropClue] Password reset link: ?reset={token}", flush=True)
-            if setting("PROPCLUE_SHOW_RESET_LINKS") == "1":
-                st.session_state.dev_reset_token = token
+        import transactional_email as mail
+        try:
+            mail.queue_reset(db, email)
+        except auth.AuthError as exc:
+            st.error(str(exc))
+            return
         _go("forgot_sent")
     if st.button("Back to sign in", key="auth-forgot-back", type="tertiary", icon=":material/arrow_back:"):
         _go("signin")
@@ -192,10 +178,6 @@ def _forgot(db) -> None:
 def _forgot_sent() -> None:
     _heading("Check your inbox", "If that email has a PropClue account, a reset link is on its way. "
              "It works for 30 minutes. Check your spam folder if you don't see it.")
-    token = st.session_state.pop("dev_reset_token", None)
-    if token:
-        st.caption("Local testing: email isn't connected, so here is the link.")
-        st.link_button("Open reset link", f"?reset={token}", width="stretch")
     if st.button("Back to sign in", key="auth-sent-back", type="tertiary", icon=":material/arrow_back:"):
         _go("signin")
 
@@ -211,7 +193,7 @@ def _reset(db, token: str) -> None:
     with st.form("reset-form", border=False):
         password = st.text_input("New password", type="password", autocomplete="new-password")
         confirm = st.text_input("Confirm new password", type="password", autocomplete="new-password")
-        submitted = st.form_submit_button("Save password and sign in", type="primary", width="stretch")
+        submitted = st.form_submit_button("Save password", type="primary", width="stretch")
     if submitted:
         if password != confirm:
             st.error("The two passwords don't match.")
@@ -222,12 +204,20 @@ def _reset(db, token: str) -> None:
             st.error(str(exc))
             return
         st.query_params.clear()
-        _start_session(db, user)
+        st.session_state.clear()
+        st.session_state.show_auth = True
+        st.session_state[VIEW_KEY] = "signin"
+        st.success("Password changed. All sessions have ended. Sign in with your new password.")
         st.rerun()
 
 
 def render_auth(db, market_options: list[str], on_home: Callable[[], None]) -> None:
     """Draw whichever account screen is active."""
+    from app_config import demo_mode
+    if not demo_mode():
+        _heading("Sign in to PropClue", "Use the React app's secure sign-in and password-reset pages.")
+        st.link_button("Open secure sign-in", setting("PROPCLUE_REACT_APP_URL") or "/signin", width="stretch")
+        return
     requested = st.session_state.pop("login-mode", None)
     if requested:
         st.session_state[VIEW_KEY] = "signup" if requested == "Create account" else "signin"

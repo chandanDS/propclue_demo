@@ -42,6 +42,7 @@ export default function Privacy() {
   const everywhere = async () => {
     await http.post("/api/auth/signout-everywhere");
     setUser(null);
+    window.dispatchEvent(new Event("propclue:session-ended"));
     navigate("/signin");
   };
 

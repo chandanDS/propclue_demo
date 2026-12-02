@@ -17,11 +17,11 @@ from sqlalchemy.orm import Session
 import auth  # noqa: F401  registers the session and credential tables on Base
 from database import AuditLog, Base, User
 
-from .deps import COOKIE, current_user, db
+from .deps import COOKIE, REFRESH_COOKIE, current_user, db
 
 router = APIRouter(prefix="/api", tags=["accounts"])
 
-SECRET_TABLES = {"user_credentials", "user_sessions", "password_reset_tokens"}
+SECRET_TABLES = {"user_credentials", "user_sessions", "password_reset_tokens", "session_refresh_tokens"}
 # Records that belong to someone else too: kept, with the buyer's own details scrubbed.
 SHARED = {"leads", "lead_activities", "catalog_enquiries", "audit_logs", "channel_partner_profiles"}
 CONTACT_COLUMNS = {"catalog_enquiries": {"contact_name": "Deleted account", "phone": "", "email": "", "message": ""}}
@@ -65,7 +65,15 @@ def export(user: User = Depends(current_user), session: Session = Depends(db)) -
 
 @router.post("/me/delete")
 def delete_account(response: Response, user: User = Depends(current_user), session: Session = Depends(db)) -> dict:
+    import account_roles
+    from fastapi import HTTPException
+    account_roles.lock_changes(session)
+    session.refresh(user)
+    if user.role == "admin" and not account_roles.other_admins(session, user.id):
+        session.rollback()
+        raise HTTPException(409, "Keep another registered admin before deleting this admin account.")
     user_id = user.id
+    previous_role = user.role
     for table, column in _links():
         if table.name in SHARED:
             scrub = CONTACT_COLUMNS.get(table.name)
@@ -77,9 +85,15 @@ def delete_account(response: Response, user: User = Depends(current_user), sessi
             continue
         session.execute(delete(table).where(column == user_id))
     session.execute(update(User).where(User.id == user_id).values(
-        name="Deleted account", email=f"deleted-{user_id}@deleted.propclue.invalid", city="", locality=""))
+        name="Deleted account", email=f"deleted-{user_id}@deleted.propclue.invalid", city="", locality="", role="buyer"))
+    if previous_role != "buyer":
+        session.add(AuditLog(actor_id=user_id, action="account_role_changed", detail=json.dumps({
+            "actor_id": user_id, "actor_name": "Deleted account", "target_user_id": user_id,
+            "target_name": "Deleted account", "from_role": previous_role, "to_role": "buyer",
+            "reason": "Account deleted by its owner", "builder_id": None})))
     session.add(AuditLog(actor_id=user_id, action="account_deleted", detail="{}"))
     session.commit()
     response.delete_cookie(COOKIE, path="/")
+    response.delete_cookie(REFRESH_COOKIE, path="/api")
     return {"ok": True}
 

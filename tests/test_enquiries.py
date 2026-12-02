@@ -14,6 +14,9 @@ LISTING = {"id": 4, "project_name": "Godrej Woods", "builder_name": "Godrej Prop
 @patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"})
 class EnquiryTests(unittest.TestCase):
     def setUp(self):
+        mode = patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"})
+        mode.start()
+        self.addCleanup(mode.stop)
         self.engine = create_engine("sqlite://")
         Base.metadata.create_all(self.engine)
         with Session(self.engine) as db:

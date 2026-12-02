@@ -24,6 +24,7 @@ from portfolio_editor import PortfolioListing  # noqa: F401
 from . import models  # noqa: F401  tables only the React app uses
 
 COOKIE = "pc_session"
+REFRESH_COOKIE = "pc_refresh"
 # Requests that change data must carry this header. A form on another site cannot set it,
 # which, with SameSite=Lax cookies, blocks cross-site request forgery.
 CSRF_HEADER = "x-propclue"
@@ -73,8 +74,7 @@ def role(*allowed: str):
 
 
 def secure_request(request: Request) -> bool:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-    return proto == "https"
+    return request.url.scheme == "https"
 
 
 def database_ok() -> bool:

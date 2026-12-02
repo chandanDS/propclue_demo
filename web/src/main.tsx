@@ -26,6 +26,7 @@ const Demand = lazy(() => import("./pages/builder/Demand"));
 const Leads = lazy(() => import("./pages/builder/Leads"));
 const Sites = lazy(() => import("./pages/builder/Sites"));
 const Partner = lazy(() => import("./pages/partner/Partner"));
+const Accounts = lazy(() => import("./pages/admin/Accounts"));
 const Platform = lazy(() => import("./pages/admin/Platform"));
 const DataCoverage = lazy(() => import("./pages/admin/DataCoverage"));
 const Markets = lazy(() => import("./pages/admin/Markets"));
@@ -71,6 +72,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/builder/sites" element={builder(<Sites />)} />
                 <Route path="/partner" element={<RequireAuth roles={["channel_partner"]}><Partner /></RequireAuth>} />
                 <Route path="/admin" element={admin(<Platform />)} />
+                <Route path="/admin/accounts" element={admin(<Accounts />)} />
                 <Route path="/admin/reviews" element={admin(<ListingReviews />)} />
                 <Route path="/admin/project-claims" element={admin(<ProjectClaims />)} />
                 <Route path="/admin/data" element={admin(<DataCoverage />)} />

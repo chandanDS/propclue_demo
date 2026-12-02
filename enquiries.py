@@ -282,7 +282,10 @@ def close(db, enquiry: CatalogEnquiry, reason: str) -> None:
 
 
 def ensure_demo_builder(db) -> None:
-    """A builder login for a builder that has projects in the catalogue, so requests reach someone."""
+    """A synthetic builder login, available only in explicit demo mode."""
+    from app_config import demo_mode
+    if not demo_mode():
+        return
     if db.scalar(select(User).where(User.email == DEMO_BUILDER_EMAIL)) is not None:
         return
     try:

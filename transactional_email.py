@@ -128,6 +128,7 @@ def enqueue(session, user, template, payload, event_key):
 
 def queue_reset(session, email):
     import auth
+    auth.consume_attempt(session, "reset-account", auth.normalise_email(email))
     user = session.scalar(select(User).where(User.email == auth.normalise_email(email)).with_for_update())
     if not user or not session.get(auth.UserCredential, user.id):
         return
@@ -151,10 +152,16 @@ def queue_request(session, user, request, template, event_key, note=""):
 
 def reset_link(session, row, secret):
     import auth
+    session.scalar(select(User).where(User.id == row.user_id).with_for_update())
+    credential = session.scalar(select(auth.UserCredential).where(auth.UserCredential.user_id == row.user_id)
+        .execution_options(populate_existing=True))
+    if not credential or credential.updated_at > row.created_at:
+        raise DeliveryError("reset_superseded", False)
     raw = hmac.new(secret.encode(), ("propclue-reset:" + row.id).encode(), hashlib.sha256).hexdigest()
     digest = auth._token_digest(raw)
     if not session.scalar(select(auth.PasswordResetToken.id).where(auth.PasswordResetToken.token_hash == digest)):
-        session.add(auth.PasswordResetToken(user_id=row.user_id, token_hash=digest, expires_at=row.expires_at))
+        session.add(auth.PasswordResetToken(user_id=row.user_id, token_hash=digest, expires_at=row.expires_at,
+            created_at=row.created_at))
         session.commit()
     return app_url() + "/reset?token=" + raw
 

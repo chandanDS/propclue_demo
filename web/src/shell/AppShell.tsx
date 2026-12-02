@@ -13,7 +13,7 @@ export const NAV: Record<Role | "visitor", [string, string][]> = {
   builder: [["/builder", "Enquiries"], ["/builder/projects", "Your projects"], ["/builder/portfolio", "Portfolio"], ["/builder/campaigns", "Campaigns"],
     ["/builder/demand", "Buyer demand"], ["/builder/sites", "Site insights"], ["/builder/leads", "Leads"], ["/map", "Map"]],
   channel_partner: [["/partner", "Referrals"], ["/map", "Map"], ["/search", "Search"]],
-  admin: [["/admin", "Platform"], ["/admin/project-claims", "Project claims"], ["/admin/reviews", "Listing reviews"], ["/admin/data", "Data coverage"], ["/admin/markets", "Markets"], ["/map", "Map"],
+  admin: [["/admin", "Platform"], ["/admin/accounts", "Account roles"], ["/admin/project-claims", "Project claims"], ["/admin/reviews", "Listing reviews"], ["/admin/data", "Data coverage"], ["/admin/markets", "Markets"], ["/map", "Map"],
     ["/search", "Search"]],
 };
 

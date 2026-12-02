@@ -17,9 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import auth
+import auth_sessions
+from auth_security import consume_attempt
 from database import Builder, ConsentRecord, User
 
-from .deps import COOKIE, current_user, db, optional_user, secure_request
+from .deps import COOKIE, REFRESH_COOKIE, current_user, db, optional_user, secure_request
 from .models import BuyerProfile
 
 router = APIRouter(prefix="/api", tags=["accounts"])
@@ -36,10 +38,6 @@ class SignUp(BaseModel):
     name: str = Field(max_length=100)
     email: str = Field(max_length=180)
     password: str = Field(max_length=200)
-    role: str = Field(pattern="^(Buyer|Builder|Channel partner)$")
-    builder_id: int | None = None
-    partner_company: str = Field("", max_length=120)
-    builder_company: str = Field("", max_length=100)
 
 
 class Forgot(BaseModel):
@@ -55,9 +53,40 @@ class Profile(BaseModel):
     answers: dict[str, Any]
 
 
-def _set_cookie(request: Request, response: Response, token: str, keep: bool) -> None:
+def _set_cookie(request: Request, response: Response, token: str, keep: bool, refresh: str | None = None) -> None:
     response.set_cookie(COOKIE, token, httponly=True, secure=secure_request(request), samesite="lax", path="/",
                         max_age=int(auth.SESSION_LIFETIME.total_seconds()) if keep else None)
+    if refresh:
+        response.set_cookie(REFRESH_COOKIE, refresh, httponly=True, secure=secure_request(request), samesite="lax",
+                            path="/api", max_age=int(auth_sessions.REFRESH_LIFETIME.total_seconds()))
+    else:
+        response.delete_cookie(REFRESH_COOKIE, path="/api")
+
+
+def _clear_cookies(response):
+    response.delete_cookie(COOKIE, path="/")
+    response.delete_cookie(REFRESH_COOKIE, path="/api")
+
+
+def _login(session, request, response, user, keep):
+    access = auth.start_session(session, user, request.headers.get("user-agent", ""), commit=False)
+    refresh = auth_sessions.issue(session, user, access) if keep else None
+    session.commit()
+    _set_cookie(request, response, access, keep, refresh)
+    auth.session_user(session, access)
+    return {"user": _me(session, user)}
+
+
+def _limit(purpose):
+    def gate(request: Request, session: Session = Depends(db)):
+        # request.client is supplied by ASGI/uvicorn's trusted-proxy handling. Never trust raw X-Forwarded-For here.
+        consume_attempt(session, purpose + "-ip", request.client.host if request.client else "unknown")
+    return gate
+
+
+signin_limit = _limit("signin")
+reset_limit = _limit("reset")
+signup_limit = _limit("signup")
 
 
 def _me(session: Session, user: User) -> dict:
@@ -65,39 +94,37 @@ def _me(session: Session, user: User) -> dict:
     builder = session.get(Builder, user.builder_id) if user.builder_id else None
     return {"id": user.id, "name": user.name, "email": user.email, "role": user.role, "city": user.city,
             "builder": {"id": builder.id, "name": builder.name} if builder else None,
-            "profile": json.loads(profile.answers) if profile else None}
+            "profile": json.loads(profile.answers) if profile else None,
+            "session_expires_at": getattr(user, "_session_expires_at", None)}
 
 
 def _fail(error: auth.AuthError) -> HTTPException:
-    return HTTPException(400, str(error))
+    return HTTPException(429 if isinstance(error, auth.RateLimitExceeded) else 400, str(error),
+                         headers={"Retry-After": "60"} if isinstance(error, auth.RateLimitExceeded) else None)
 
 
 @router.get("/me")
-def me(user: User | None = Depends(optional_user), session: Session = Depends(db)) -> dict:
-    return {"user": _me(session, user) if user else None}
+def me(request: Request, user: User | None = Depends(optional_user), session: Session = Depends(db)) -> dict:
+    return {"user": _me(session, user) if user else None,
+            "can_refresh": not user and bool(request.cookies.get(REFRESH_COOKIE))}
 
 
-@router.post("/auth/signin")
+@router.post("/auth/signin", dependencies=[Depends(signin_limit)])
 def sign_in(body: SignIn, request: Request, response: Response, session: Session = Depends(db)) -> dict:
     try:
-        user = auth.authenticate(session, body.email, body.password)
+        user = auth.authenticate(session, body.email, body.password, commit=False)
     except auth.AuthError as error:
         raise _fail(error)
-    token = auth.start_session(session, user, request.headers.get("user-agent", ""))
-    _set_cookie(request, response, token, body.keep)
-    return {"user": _me(session, user)}
+    return _login(session, request, response, user, body.keep)
 
 
-@router.post("/auth/signup")
+@router.post("/auth/signup", dependencies=[Depends(signup_limit)])
 def sign_up(body: SignUp, request: Request, response: Response, session: Session = Depends(db)) -> dict:
     try:
-        user = auth.create_account(session, auth.SignupDetails(body.role, body.name, body.email, body.password,
-                                                               body.builder_id, body.partner_company, body.builder_company))
+        user = auth.create_account(session, auth.SignupDetails("Buyer", body.name, body.email, body.password))
     except auth.AuthError as error:
         raise _fail(error)
-    token = auth.start_session(session, user, request.headers.get("user-agent", ""))
-    _set_cookie(request, response, token, True)
-    return {"user": _me(session, user)}
+    return _login(session, request, response, user, True)
 
 
 @router.get("/auth/options")
@@ -108,19 +135,22 @@ def account_options():
 
 @router.post("/auth/signout")
 def sign_out(request: Request, response: Response, session: Session = Depends(db)) -> dict:
-    auth.end_session(session, request.cookies.get(COOKIE, ""))
-    response.delete_cookie(COOKIE, path="/")
+    user_id = auth_sessions.user_for_logout(session, request.cookies.get(COOKIE, ""), request.cookies.get(REFRESH_COOKIE, ""))
+    if user_id:
+        auth.end_all_sessions(session, user_id)
+    _clear_cookies(response)
     return {"ok": True}
 
 
 @router.post("/auth/signout-everywhere")
-def sign_out_everywhere(response: Response, user: User = Depends(current_user), session: Session = Depends(db)) -> dict:
-    count = auth.end_all_sessions(session, user.id)
-    response.delete_cookie(COOKIE, path="/")
+def sign_out_everywhere(request: Request, response: Response, session: Session = Depends(db)) -> dict:
+    user_id = auth_sessions.user_for_logout(session, request.cookies.get(COOKIE, ""), request.cookies.get(REFRESH_COOKIE, ""))
+    count = auth.end_all_sessions(session, user_id) if user_id else 0
+    _clear_cookies(response)
     return {"ok": True, "sessions": count}
 
 
-@router.post("/auth/forgot")
+@router.post("/auth/forgot", dependencies=[Depends(reset_limit)])
 def forgot(body: Forgot, request: Request, session: Session = Depends(db)) -> dict:
     import transactional_email as mail
     mail.queue_reset(session, body.email)
@@ -128,19 +158,33 @@ def forgot(body: Forgot, request: Request, session: Session = Depends(db)) -> di
 
 
 
-@router.get("/auth/reset/{token}")
+@router.get("/auth/reset/{token}", dependencies=[Depends(reset_limit)])
 def reset_check(token: str, session: Session = Depends(db)) -> dict:
     return {"valid": auth.reset_token_is_valid(session, token)}
 
 
-@router.post("/auth/reset")
+@router.post("/auth/reset", dependencies=[Depends(reset_limit)])
 def reset(body: Reset, request: Request, response: Response, session: Session = Depends(db)) -> dict:
     try:
         user = auth.complete_password_reset(session, body.token, body.password)
     except auth.AuthError as error:
         raise _fail(error)
-    token = auth.start_session(session, user, request.headers.get("user-agent", ""))
-    _set_cookie(request, response, token, True)
+    _clear_cookies(response)
+    return {"message": "Your password has been changed. Sign in with your new password. All previous sessions have ended."}
+
+
+@router.post("/auth/refresh")
+def refresh_session(request: Request, response: Response, session: Session = Depends(db)) -> dict:
+    try:
+        user, access, refresh = auth_sessions.rotate(session, request.cookies.get(REFRESH_COOKIE, ""),
+                                                    request.headers.get("user-agent", ""))
+    except auth.AuthError:
+        from fastapi.responses import JSONResponse
+        failure = JSONResponse({"error": "Your session has ended. Sign in again."}, status_code=401)
+        _clear_cookies(failure)
+        return failure
+    _set_cookie(request, response, access, True, refresh)
+    auth.session_user(session, access)
     return {"user": _me(session, user)}
 
 

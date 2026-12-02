@@ -467,13 +467,17 @@ def init_db() -> None:
         if on_postgres:
             # Held until the seed commits, so a second session waits and then sees the users.
             session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SEED_LOCK})
-        if session.scalar(select(func.count(User.id))) == 0:
+        from app_config import demo_mode
+        if demo_mode() and session.scalar(select(func.count(User.id))) == 0:
             seed_demo(session)
         seed_workflow_reference_data(session)
         session.commit()
 
 
 def reset_demo_data(session: Any | None = None) -> None:
+    from app_config import demo_mode
+    if not demo_mode():
+        raise ValueError("Demo reset is disabled outside explicit demo mode.")
     if session is not None:
         session.rollback()
         Base.metadata.drop_all(session.bind)

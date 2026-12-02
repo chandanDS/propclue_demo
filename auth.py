@@ -16,17 +16,19 @@ from datetime import datetime, timedelta
 
 import bcrypt
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import DateTime, ForeignKey, Integer, String, select
+from sqlalchemy import DateTime, ForeignKey, Integer, String, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import AuditLog, Base, Builder, ChannelPartnerProfile, ConsentRecord, User
+from auth_security import AuthError, RateLimitExceeded, consume_attempt, digest as session_digest
 
+_DUMMY_HASH = bcrypt.hashpw(b"not-a-real-account-password", bcrypt.gensalt()).decode("ascii")
 MIN_PASSWORD_LENGTH = 8
 RESET_TOKEN_LIFETIME = timedelta(minutes=30)
 # How long "keep me signed in" lasts on a device, and how often a visit is recorded.
-SESSION_LIFETIME = timedelta(days=14)
+SESSION_LIFETIME = timedelta(hours=1)
 SESSION_TOUCH_EVERY = timedelta(minutes=10)
-SIGNUP_ROLES = {"Buyer": "buyer", "Builder": "builder", "Channel partner": "channel_partner"}
+SIGNUP_ROLES = {"Buyer": "buyer"}
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Reserved test domains (RFC 2606 and 6761) and common throwaway inboxes. Favourites and search
 # history belong to the account, so it has to be an inbox the person can use.
@@ -67,10 +69,6 @@ class UserSession(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(200), nullable=True)
-
-
-class AuthError(ValueError):
-    """A problem the person can fix. The message is safe to show them."""
 
 
 @dataclass
@@ -116,26 +114,28 @@ def password_problem(password: str) -> str | None:
     return None
 
 
-def authenticate(db, email: str, password: str) -> User:
+def authenticate(db, email: str, password: str, *, commit: bool = True) -> User:
     """Return the user for a correct email and password, or raise AuthError."""
     email = normalise_email(email)
+    consume_attempt(db, "signin-account", email)
     if not email or not password:
         raise AuthError("Enter your email and password.")
-    user = db.scalar(select(User).where(User.email == email))
+    user = db.scalar(select(User).where(User.email == email).with_for_update())
     credential = db.get(UserCredential, user.id) if user else None
-    if not credential or not verify_password(password, credential.password_hash):
+    valid = verify_password(password, credential.password_hash) if credential else verify_password(password, _DUMMY_HASH)
+    if not credential or not valid:
         raise AuthError("That email and password don't match. Check them and try again.")
     credential.last_login_at = datetime.utcnow()
     db.add(AuditLog(actor_id=user.id, action="sign_in", detail=json.dumps({"role": user.role})))
-    db.commit()
+    if commit:
+        db.commit()
     return user
 
 
 def create_account(db, details: SignupDetails) -> User:
     """Create a user with a hashed password, or raise AuthError."""
-    role = SIGNUP_ROLES.get(details.role_label)
-    if not role:
-        raise AuthError("Choose whether you are a buyer, builder or channel partner.")
+    # Public input, including legacy role/company fields, never grants privileges.
+    role = "buyer"
     name = details.name.strip()
     email = normalise_email(details.email)
     if not name:
@@ -149,34 +149,10 @@ def create_account(db, details: SignupDetails) -> User:
     if db.scalar(select(User.id).where(User.email == email)):
         raise AuthError("An account with this email already exists. Sign in instead.")
 
-    from app_config import demo_mode
-    if role == "builder" and not demo_mode():
-        if details.builder_id:
-            raise AuthError("A builder account cannot join an existing company through sign-up. Create your workspace, then claim projects for staff confirmation.")
-        company = details.builder_company.strip()[:100]
-        if not company:
-            raise AuthError("Enter your builder company name.")
-        label, suffix = company, 1
-        while db.scalar(select(Builder.id).where(Builder.name == label)):
-            suffix += 1
-            label = f"{company} ({suffix})"
-        builder = Builder(name=label, city="Bengaluru", segment="Builder workspace")
-        db.add(builder)
-        db.flush()
-    else:
-        builder = db.get(Builder, details.builder_id) if details.builder_id else None
-    if role in {"builder", "channel_partner"} and not builder:
-        raise AuthError("Choose the builder company you work with.")
-
-    user = User(role=role, name=name[:100], email=email, city=builder.city if builder else "Bengaluru",
-                builder_id=builder.id if role == "builder" else None)
+    user = User(role="buyer", name=name[:100], email=email, city="Bengaluru", builder_id=None)
     db.add(user)
     db.flush()
     db.add(UserCredential(user_id=user.id, password_hash=hash_password(details.password)))
-    if role == "channel_partner":
-        db.add(ChannelPartnerProfile(user_id=user.id, company_name=details.partner_company.strip()[:120] or name,
-                                     builder_id=builder.id, status="Approved · demo" if demo_mode() else "Pending approval",
-                                     approved_at=datetime.utcnow() if demo_mode() else None))
     db.add(AuditLog(actor_id=user.id, action="sign_up", detail=json.dumps({"role": role})))
     db.commit()
     return user
@@ -200,6 +176,7 @@ def start_password_reset(db, email: str) -> str | None:
     Callers must show the same message either way, so the page never reveals
     which emails are registered.
     """
+    consume_attempt(db, "reset-account", normalise_email(email))
     user = db.scalar(select(User).where(User.email == normalise_email(email)))
     if not user or not db.get(UserCredential, user.id):
         return None
@@ -213,7 +190,10 @@ def start_password_reset(db, email: str) -> str | None:
 
 def _usable_token(db, token: str) -> PasswordResetToken | None:
     row = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == _token_digest(token)))
-    if not row or row.used_at or row.expires_at < datetime.utcnow():
+    if not row or row.used_at or row.expires_at <= datetime.utcnow():
+        return None
+    credential = db.get(UserCredential, row.user_id)
+    if not credential or row.created_at < credential.updated_at:
         return None
     return row
 
@@ -223,67 +203,83 @@ def reset_token_is_valid(db, token: str) -> bool:
 
 
 def complete_password_reset(db, token: str, new_password: str) -> User:
+    consume_attempt(db, "reset-token", _token_digest(token))
     row = _usable_token(db, token)
     if not row:
         raise AuthError("This reset link has expired or was already used. Request a new one.")
     problem = password_problem(new_password)
     if problem:
         raise AuthError(problem)
-    credential = db.get(UserCredential, row.user_id)
+    user = db.scalar(select(User).where(User.id == row.user_id).with_for_update())
+    now = datetime.utcnow()
+    claimed = db.execute(update(PasswordResetToken).where(PasswordResetToken.id == row.id,
+        PasswordResetToken.used_at.is_(None), PasswordResetToken.expires_at > now).values(used_at=now)
+        .returning(PasswordResetToken.id)).scalar_one_or_none()
+    if claimed is None:
+        db.rollback()
+        raise AuthError("This reset link has expired or was already used. Request a new one.")
+    credential = db.get(UserCredential, user.id)
     credential.password_hash = hash_password(new_password)
-    credential.updated_at = datetime.utcnow()
-    row.used_at = datetime.utcnow()
-    db.add(AuditLog(actor_id=row.user_id, action="password_reset_completed", detail="{}"))
+    credential.updated_at = now
+    db.execute(update(PasswordResetToken).where(PasswordResetToken.user_id == user.id,
+        PasswordResetToken.used_at.is_(None)).values(used_at=now))
+    end_all_sessions(db, user.id, reason="password_reset", commit=False)
+    db.add(AuditLog(actor_id=user.id, action="password_reset_completed", detail="{}"))
     db.commit()
-    # A new password signs the account out everywhere, in case the old one was known to someone else.
-    end_all_sessions(db, row.user_id, reason="password_reset")
-    return db.get(User, row.user_id)
+    return user
 
 
-def start_session(db, user: User, user_agent: str = "") -> str:
-    """Record a signed-in device and return the raw token for its cookie."""
+def start_session(db, user: User, user_agent: str = "", *, commit: bool = True) -> str:
+    """A non-sliding access session. Creation and global revocation share an account lock."""
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
     token = secrets.token_urlsafe(32)
     now = datetime.utcnow()
-    db.add(UserSession(user_id=user.id, token_hash=_token_digest(token), created_at=now, last_seen_at=now,
+    db.add(UserSession(user_id=user.id, token_hash=session_digest(token), created_at=now, last_seen_at=now,
                        expires_at=now + SESSION_LIFETIME, user_agent=(user_agent or "")[:200] or None))
-    db.commit()
+    db.flush()
+    if commit:
+        db.commit()
     return token
 
 
 def session_user(db, token: str) -> User | None:
-    """The account a cookie belongs to, or None when it is unknown, expired or signed out."""
     if not isinstance(token, str) or not token or len(token) > 200:
         return None
-    row = db.scalar(select(UserSession).where(UserSession.token_hash == _token_digest(token)))
+    row = db.scalar(select(UserSession).where(UserSession.token_hash == session_digest(token)))
     now = datetime.utcnow()
-    if not row or row.revoked_at or row.expires_at < now:
+    if not row or row.revoked_at or min(row.expires_at, row.created_at + SESSION_LIFETIME) <= now:
         return None
     if now - row.last_seen_at > SESSION_TOUCH_EVERY:
         row.last_seen_at = now
         db.commit()
-    return db.get(User, row.user_id)
+    user = db.get(User, row.user_id)
+    if user:
+        user._session_expires_at = min(row.expires_at, row.created_at + SESSION_LIFETIME).isoformat() + "Z"
+    return user
 
 
 def end_session(db, token: str) -> None:
-    """Sign this device out. The cookie may linger in the browser, but it no longer works."""
     if not token:
         return
-    row = db.scalar(select(UserSession).where(UserSession.token_hash == _token_digest(token)))
-    if row and not row.revoked_at:
-        row.revoked_at = datetime.utcnow()
-        db.commit()
+    row = db.scalar(select(UserSession).where(UserSession.token_hash == session_digest(token)))
+    if row:
+        end_all_sessions(db, row.user_id)
 
 
-def end_all_sessions(db, user_id: int, reason: str = "signed_out_everywhere") -> int:
-    """Sign the account out on every device. Returns how many sessions were open."""
+def end_all_sessions(db, user_id: int, reason: str = "signed_out_everywhere", *, commit: bool = True) -> int:
+    from auth_sessions import revoke_all
+    db.scalar(select(User).where(User.id == user_id).with_for_update())
     now = datetime.utcnow()
-    rows = db.scalars(select(UserSession).where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None),
-                                                UserSession.expires_at > now)).all()
+    rows = db.scalars(select(UserSession).where(UserSession.user_id == user_id,
+        UserSession.revoked_at.is_(None))).all()
+    count = sum(row.expires_at > now for row in rows)
     for row in rows:
         row.revoked_at = now
-    db.add(AuditLog(actor_id=user_id, action="sessions_ended", detail=json.dumps({"reason": reason, "count": len(rows)})))
-    db.commit()
-    return len(rows)
+    revoke_all(db, user_id, now)
+    db.add(AuditLog(actor_id=user_id, action="sessions_ended", detail=json.dumps({"reason": reason, "count": count})))
+    if commit:
+        db.commit()
+    return count
 
 
 def ensure_demo_credentials(db, password: str, only: str = "") -> None:
@@ -292,7 +288,8 @@ def ensure_demo_credentials(db, password: str, only: str = "") -> None:
     `only` is an optional comma-separated list of those emails, so a public deployment can
     switch on the buyer and builder accounts without the admin one.
     """
-    if not password:
+    from app_config import demo_mode
+    if not password or not demo_mode():
         return
     wanted = {e.strip().casefold() for e in only.split(",") if e.strip()}
     for email in DEMO_ACCOUNT_EMAILS:
@@ -305,3 +302,6 @@ def ensure_demo_credentials(db, password: str, only: str = "") -> None:
                 db.commit()
             except IntegrityError:
                 db.rollback()  # Another session set it up at the same moment.
+
+# Register refresh-token metadata before database.init_db/create_all.
+import auth_sessions  # noqa: E402,F401

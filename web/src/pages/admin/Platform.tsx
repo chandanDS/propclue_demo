@@ -11,6 +11,7 @@ import { Kpi, KpiRow, SourceNote, when } from "../builder/components/bits";
 import "../builder/builder.css";
 
 interface PlatformData {
+  demo_mode: boolean;
   counts: { buyers: number; projects: number; events: number; leads: number; requests: number };
   roles: { role: string; accounts: number }[];
   audit: { id: number; action: string; detail: string; actor: string; at: string }[];
@@ -25,7 +26,7 @@ export default function Platform() {
   const peak = Math.max(1, ...(d?.roles.map((r) => r.accounts) ?? [1]));
   return (
     <AppShell>
-      <PageTitle title="Platform" actions={<Button tone="danger" onClick={() => setReset(true)} disabled={!d}>Reset demo data</Button>}>
+      <PageTitle title="Platform" actions={d?.demo_mode ? <Button tone="danger" onClick={() => setReset(true)}>Reset demo data</Button> : undefined}>
         Accounts, activity and the audit trail for this PropClue demo.
       </PageTitle>
       {q.isPending ? <Spinner /> : q.isError ? <ErrorNote error={q.error} /> : (
@@ -37,7 +38,7 @@ export default function Platform() {
             <Kpi label="Leads" value={d!.counts.leads.toLocaleString("en-IN")} />
             <Kpi label="Buyer requests" value={d!.counts.requests.toLocaleString("en-IN")} />
           </KpiRow>
-          <SourceNote kind="Sample">Most buyers, activity records and leads are synthetic records seeded for the demo. The app database is a {d!.database}.</SourceNote>
+          {d!.demo_mode && <SourceNote kind="Sample">Most buyers, activity records and leads are synthetic records seeded for the demo. The app database is a {d!.database}.</SourceNote>}
           <div className="two-col">
             <Card className="stack">
               <h2 className="card-title">Accounts by role</h2>
@@ -52,8 +53,8 @@ export default function Platform() {
               </div>
             </Card>
             <Card className="stack">
-              <h2 className="card-title">What reset does</h2>
-              <p className="muted">Reset drops every table in the app database and seeds the synthetic demo again. The pipeline and catalogue databases aren't touched, and neither is any production database.</p>
+              <h2 className="card-title">Account access</h2>
+              <p className="muted">All new accounts are buyers. Use Account roles to grant builder or admin access and record why it was granted.</p>
             </Card>
             <Card className="stack span-2">
               <h2 className="card-title">Recent audit activity</h2>

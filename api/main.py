@@ -63,6 +63,20 @@ def _json(value, max_age: int = 300) -> Response:
     return Response(body, media_type="application/json", headers=headers)
 
 
+@app.exception_handler(accounts.auth.RateLimitExceeded)
+async def _auth_throttled(_request, exc):
+    return JSONResponse({"error": str(exc)}, status_code=429, headers={"Retry-After": "60", "Cache-Control": "no-store"})
+
+
+@app.middleware("http")
+async def _private_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/auth/", "/api/me", "/api/builder", "/api/admin", "/api/partner")) or request.cookies.get("pc_session"):
+        if "no-store" not in response.headers.get("Cache-Control", "").lower():
+            response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.middleware("http")
 async def _note_encoding(request: Request, call_next):
     _ACCEPTS_GZIP.set("gzip" in request.headers.get("accept-encoding", ""))
@@ -109,6 +123,8 @@ async def _error(_request, exc: StarletteHTTPException):
 def _warm() -> None:
     """Build the map's cached layers in the background, so the first visitor after a restart
     doesn't wait for them."""
+    from auth_security import signing_secret
+    signing_secret()  # Fail before database setup or background workers when authentication is unconfigured.
     import threading
     from .deps import ensure_tables
     ensure_tables()

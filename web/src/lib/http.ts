@@ -7,7 +7,28 @@ export class HttpError extends Error {
 
 const FALLBACK = "Something went wrong. Try again in a moment.";
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+let refreshing: Promise<boolean> | null = null;
+function ended() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("propclue:session-ended"));
+}
+async function refreshAccess(): Promise<boolean> {
+  if (refreshing) return refreshing;
+  const rotate = async () => {
+    try {
+      // A previous tab may already have renewed the shared HttpOnly cookies while we waited.
+      const current = await fetch("/api/me", { credentials: "same-origin", cache: "no-store" });
+      if (current.ok && (await current.json()).user) return true;
+      const response = await fetch("/api/auth/refresh", { method: "POST", credentials: "same-origin",
+        cache: "no-store", headers: { "X-PropClue": "1" } });
+      return response.ok;
+    } catch { return false; }
+  };
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  refreshing = (locks ? locks.request("propclue-session-refresh", rotate) : rotate()).finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["X-PropClue"] = "1";
   let payload: BodyInit | undefined;
@@ -19,6 +40,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   } catch {
     throw new HttpError("We can't reach PropClue right now. Check your connection and try again.", 0);
   }
+  const canRenew = !retried && !path.startsWith("/api/auth/");
+  if (response.status === 401 && canRenew) {
+    if (await refreshAccess()) {
+      if (method === "GET") return request<T>(method, path, body, true);
+      throw new HttpError("Your session was renewed. Review the details and try this action again.", 409);
+    }
+    ended();
+  }
   if (!response.ok) {
     let message = FALLBACK;
     try { message = (await response.json())?.error ?? FALLBACK; } catch { /* keep the fallback */ }
@@ -26,7 +55,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (response.status === 204) return undefined as T;
   const type = response.headers.get("content-type") ?? "";
-  return (type.includes("application/json") ? response.json() : response.blob()) as Promise<T>;
+  const data = type.includes("application/json") ? await response.json() : await response.blob();
+  if (path === "/api/me" && canRenew && !data.user && data.can_refresh) {
+    if (await refreshAccess()) return request<T>(method, path, body, true);
+    ended();
+  }
+  return data as T;
 }
 
 export const http = {

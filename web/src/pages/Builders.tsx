@@ -28,7 +28,7 @@ const OFFERINGS = [
 ];
 
 const STEPS = [
-  { art: <BuilderStepAccount />, title: "Create your builder account", text: "Sign up and pick the company you work for. Your team joins the same workspace." },
+  { art: <BuilderStepAccount />, title: "Get builder access", text: "Create your account, then ask an existing PropClue admin to grant access to your builder workspace." },
   { art: <BuilderStepList />, title: "Add your projects", text: "Photos, units, prices and documents. Switch each listing live when it's ready for buyers." },
   { art: <BuilderStepReply />, title: "Reply to buyers", text: "Book visits, send the docket and follow every request until the buyer decides." },
 ];
@@ -67,7 +67,7 @@ export default function Builders() {
               <h1>Know where to build next, and sell to buyers who know the area.</h1>
               <p className="b-lede">The same map buyers use shows you where demand is, what's already built, who lives there and what's coming in metro and roads. Your listings, buyers' requests and where they're looking sit in one workspace.</p>
               <div className="l-actions">
-                <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Create a builder account"}</Button>
+                <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Get builder access"}</Button>
                 {!user && <Button tone="ghost" size="lg" className="on-dark" onClick={() => navigate("/signin?next=/builder")}>Sign in</Button>}
               </div>
             </div>
@@ -179,9 +179,9 @@ export default function Builders() {
 
         <section className="l-cta">
           <h2>Plan it, list it, sell it on PropClue</h2>
-          <p>Create a builder account to see demand around your sites, add your projects and answer buyers who already know the area.</p>
+          <p>An existing PropClue admin grants builder access. Then you can see demand, add projects and answer buyer requests.</p>
           <div className="l-actions centre">
-            <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Create a builder account"}</Button>
+            <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Get builder access"}</Button>
             <Button tone="secondary" size="lg" onClick={() => navigate("/")}>See what buyers see</Button>
           </div>
         </section>
