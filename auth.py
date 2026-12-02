@@ -81,7 +81,6 @@ class SignupDetails:
     password: str
     builder_id: int | None = None
     partner_company: str = ""
-    builder_company: str = ""
 
 
 def normalise_email(email: str) -> str:
@@ -149,22 +148,7 @@ def create_account(db, details: SignupDetails) -> User:
     if db.scalar(select(User.id).where(User.email == email)):
         raise AuthError("An account with this email already exists. Sign in instead.")
 
-    from app_config import demo_mode
-    if role == "builder" and not demo_mode():
-        if details.builder_id:
-            raise AuthError("A builder account cannot join an existing company through sign-up. Create your workspace, then claim projects for staff confirmation.")
-        company = details.builder_company.strip()[:100]
-        if not company:
-            raise AuthError("Enter your builder company name.")
-        label, suffix = company, 1
-        while db.scalar(select(Builder.id).where(Builder.name == label)):
-            suffix += 1
-            label = f"{company} ({suffix})"
-        builder = Builder(name=label, city="Bengaluru", segment="Builder workspace")
-        db.add(builder)
-        db.flush()
-    else:
-        builder = db.get(Builder, details.builder_id) if details.builder_id else None
+    builder = db.get(Builder, details.builder_id) if details.builder_id else None
     if role in {"builder", "channel_partner"} and not builder:
         raise AuthError("Choose the builder company you work with.")
 
@@ -175,8 +159,7 @@ def create_account(db, details: SignupDetails) -> User:
     db.add(UserCredential(user_id=user.id, password_hash=hash_password(details.password)))
     if role == "channel_partner":
         db.add(ChannelPartnerProfile(user_id=user.id, company_name=details.partner_company.strip()[:120] or name,
-                                     builder_id=builder.id, status="Approved · demo" if demo_mode() else "Pending approval",
-                                     approved_at=datetime.utcnow() if demo_mode() else None))
+                                     builder_id=builder.id, status="Approved · demo", approved_at=datetime.utcnow()))
     db.add(AuditLog(actor_id=user.id, action="sign_up", detail=json.dumps({"role": role})))
     db.commit()
     return user

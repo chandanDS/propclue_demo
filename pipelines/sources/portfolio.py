@@ -24,20 +24,10 @@ def _fetch(_params: dict) -> tuple[bytes, str]:
         exists = True
         try:
             rows = [dict(row._mapping) for row in conn.execute(text(
-                "SELECT p.id, p.builder_id, p.listing_id, p.name, p.status, r.data_json, r.reviewed_at AS updated_at "
-                "FROM portfolio_listings p JOIN listing_publications v ON v.listing_id = p.id "
-                "JOIN listing_revisions r ON r.id = v.approved_revision_id "
-                "WHERE v.visible = true AND r.status = 'approved' ORDER BY r.reviewed_at, p.id"))]
-            controls = {r.public_id: dict(r._mapping) for r in conn.execute(text("SELECT public_id, show_price, take_visits, take_enquiries FROM listing_buyer_controls"))}
-            for row in rows:
-                data = json.loads(row["data_json"])
-                data.update({k: v for k, v in controls.get(row["listing_id"] if row["listing_id"] else -row["id"], {}).items() if k != "public_id"})
-                if not data.get("show_price", True):
-                    data["units"] = [{k: v for k, v in u.items() if k != "Price from (₹ L)"} for u in data.get("units", [])]
-                row["data_json"] = json.dumps(data)
+                "SELECT id, builder_id, listing_id, name, status, data_json, updated_at "
+                "FROM portfolio_listings ORDER BY id"))]
         except Exception:
             exists, rows = False, []
-    rows = list({r["listing_id"] if r["listing_id"] else -r["id"]: r for r in rows}.values())
     return json.dumps({"table_exists": exists, "rows": rows}, default=str, sort_keys=True).encode(), "json"
 
 
@@ -78,7 +68,7 @@ PORTFOLIO = Source(
     id="portfolio_listings", name="Builder portfolio editor", owner="Builders on PropClue",
     url="App database, portfolio_listings", licence="Ours, supplied by the builder",
     access="App database", levels="Project", cycle_hours=1, status="active",
-    notes="Only the last staff-approved revision of each visible listing is read. Draft and pending edits are excluded.",
+    notes="Builder-supplied values. Buyers see them only after review (T93), which is not built yet.",
     maps=[Mapping("data_json.name", "project.name", "As the builder typed it"),
           Mapping("data_json.units[].Price from", "project.price_min", "Lowest unit price, lakh to rupees")]
     + [Mapping(f"data_json.{key}", f"project.{field}", "As the builder typed it") for key, field, _ in FIELDS]

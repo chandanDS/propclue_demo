@@ -134,37 +134,3 @@
 .foot-legal { max-width: 1160px; margin: 24px auto 0; font-size: 13px; }
 .foot-legal a { color: #b8c7cc; }
 .foot-legal a:hover { color: #fff; }
-
-
-/* T101: intrinsic grid sizing reserves every word's width and height from first paint.
-   All words stay in the same grid cell; only opacity and transform animate. */
-.hero-word { display: inline-grid; vertical-align: baseline; white-space: nowrap; color: var(--accent-ink); }
-.hero-word > span {
-  grid-area: 1 / 1; visibility: hidden; opacity: 0;
-  animation: hero-word-flip 9s infinite;
-}
-.hero-word > span:nth-child(2) { animation-delay: 3s; }
-.hero-word > span:nth-child(3) { animation-delay: 6s; }
-@keyframes hero-word-flip {
-  0%, 27% { visibility: visible; opacity: 1; transform: translateY(0); }
-  32%, 100% { visibility: hidden; opacity: 0; transform: translateY(-.18em); }
-}
-
-/* Header actions retain button proportions instead of stretching into page CTAs. */
-.landing-head .head-actions { flex: 0 0 auto; }
-.landing-head .head-auth { align-items: center; flex-wrap: nowrap; }
-.landing-head .head-auth .btn { flex: none; width: auto; height: 40px; padding: 0 14px; font-size: 14px; }
-@media (max-width: 960px) {
-  .landing-head { gap: 12px; }
-  .landing-head .landing-nav { display: none; }
-}
-@media (max-width: 480px) {
-  .landing-head { padding: 14px 16px; }
-  .landing-head .head-auth .btn { padding: 0 12px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hero-word > span { animation: none; transform: none; }
-  .hero-word > span:first-child { visibility: visible; opacity: 1; }
-}
-
-.landing-head .head-auth .head-signup { display: inline-flex; }

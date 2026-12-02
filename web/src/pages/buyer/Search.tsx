@@ -6,7 +6,6 @@ import { useSearchParams } from "react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../lib/auth";
 import { http, qs } from "../../lib/http";
-import { LIVE_LISTINGS } from "../../lib/listingFreshness";
 import { useBuyerProfile } from "../../lib/profile";
 import { AppShell, PageTitle } from "../../shell/AppShell";
 import { Button, Chip, Empty, ErrorNote, Input, Modal, Select, Spinner } from "../../ui/kit";
@@ -64,16 +63,7 @@ export default function Search() {
       documents: f.docs, possession: f.possession, include_unpriced: f.unpriced ? undefined : "false", favourites: f.fav ? "true" : undefined,
     };
   }, [settled]);
-  useEffect(() => {
-    if (user?.role !== "buyer" || (!query.q.trim() && !query.areas.length)) return;
-    const timer = window.setTimeout(() => {
-      void http.post("/api/me/demand/search", { query: query.q, city: query.city, areas: query.areas }).catch(() => {});
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [query.q, query.city, JSON.stringify(query.areas), user?.id, user?.role]);
-
   const result = useQuery({
-    ...LIVE_LISTINGS,
     queryKey: ["catalogue", query],
     queryFn: () => http.get<Result>(`/api/catalogue${qs(query)}`),
     placeholderData: keepPreviousData,

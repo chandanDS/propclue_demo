@@ -20,7 +20,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import accounts, builder, buyer, geo, my_data, share, listing_review, email_routes, assistant_routes, care_routes
+from . import accounts, builder, buyer, geo, my_data, share
 from .deps import CSRF_HEADER
 
 app = FastAPI(title="PropClue API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -71,11 +71,6 @@ async def _note_encoding(request: Request, call_next):
 
 @app.middleware("http")
 async def _csrf(request: Request, call_next):
-    # RFC 8058 one-click unsubscribe uses an unguessable, opt-out-only token.
-    # Mail providers cannot send our custom CSRF header. GET never unsubscribes.
-    import re
-    if request.method == "POST" and re.fullmatch(r"/api/email/unsubscribe/[A-Za-z0-9_-]{43}", request.url.path):
-        return await call_next(request)
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
             and request.headers.get(CSRF_HEADER) != "1":
         return JSONResponse({"error": "This request is missing its PropClue header. Reload the page and try again."},
@@ -110,8 +105,6 @@ def _warm() -> None:
     """Build the map's cached layers in the background, so the first visitor after a restart
     doesn't wait for them."""
     import threading
-    from .deps import ensure_tables
-    ensure_tables()
 
     def run():
         for call in (lambda: geo.places("state"), lambda: geo.places("district"), lambda: geo.places("corporation"),
@@ -127,9 +120,6 @@ def _warm() -> None:
 app.include_router(accounts.router)
 app.include_router(my_data.router)
 app.include_router(share.router)
-app.include_router(email_routes.router)
-app.include_router(care_routes.router)
-app.include_router(assistant_routes.router)
 app.include_router(buyer.router)
 app.include_router(builder.router)
 
@@ -171,7 +161,7 @@ def place(place_id: str) -> Response:
     item = geo.place(place_id)
     if item is None:
         raise _missing("place")
-    return _json(listing_review.map_related(item))
+    return _json(item)
 
 
 @app.get("/api/localities")
@@ -189,7 +179,7 @@ def locality(locality_id: str) -> Response:
     item = geo.locality(locality_id)
     if item is None:
         raise _missing("locality")
-    return _json(listing_review.map_related(item))
+    return _json(item)
 
 
 @app.get("/api/projects")
@@ -240,6 +230,20 @@ def area_amenities(kind: str = Query(..., pattern="^(place|locality)$"), id: str
 def nearest(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)) -> Response:
     return _json(geo.nearest(lat, lon))
 
+
+class Ask(BaseModel):
+    question: str = Field(max_length=300)
+    bbox: list[float] | None = None
+    workplace: dict | None = None
+    scope: str = Field("", max_length=120)
+    city: str = Field("", max_length=60)
+
+
+@app.post("/api/ask")
+def ask(body: Ask) -> dict:
+    bbox = body.bbox if body.bbox and len(body.bbox) == 4 else None
+    work = body.workplace if body.workplace and isinstance(body.workplace.get("lat"), (int, float)) else None
+    return geo.ask(body.question, bbox, work, body.scope, body.city)
 
 
 @app.get("/api/search")

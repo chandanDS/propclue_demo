@@ -1,4 +1,3 @@
-import { EmailSettings } from "./EmailPreferences";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -50,7 +49,6 @@ export default function Privacy() {
       <PageTitle title="Privacy and sign-in">Choose what PropClue may do with your data. Every change is kept with its date. Read the <Link to="/legal/privacy">privacy policy</Link>.</PageTitle>
       {q.isPending ? <Spinner /> : q.isError ? <ErrorNote error={q.error} /> : (
         <div className="two-col">
-          <EmailSettings />
           <Card className="stack">
             <h2 className="card-title">Your choices</h2>
             {q.data.purposes.map((p) => (

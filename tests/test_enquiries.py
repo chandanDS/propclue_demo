@@ -1,5 +1,4 @@
 import unittest
-from unittest.mock import patch
 from datetime import date
 
 from sqlalchemy import create_engine
@@ -11,7 +10,6 @@ from database import Base, User
 LISTING = {"id": 4, "project_name": "Godrej Woods", "builder_name": "Godrej Properties Limited", "Locality": "Thanisandra"}
 
 
-@patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"})
 class EnquiryTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://")

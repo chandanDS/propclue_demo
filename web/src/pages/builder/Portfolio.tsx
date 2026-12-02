@@ -39,7 +39,7 @@ export default function Portfolio() {
   const summary = useQuery({ queryKey: ["builder", "portfolio", city, project],
     queryFn: () => http.get<Summary>(`/api/builder/portfolio${qs({ city, project_id: project })}`) });
   const listings = useQuery({ queryKey: ["builder", "listings"], queryFn: () => http.get<Listings>("/api/builder/listings"),
-    refetchInterval: 30_000 });
+    enabled: summary.isSuccess });
   const [editing, setEditing] = useState<Listing | "new" | null>(null);
   const { run, busy } = useAct([["builder", "listings"]]);
   const s = summary.data;
@@ -94,21 +94,18 @@ export default function Portfolio() {
           </KpiRow>
           <SourceNote kind="Sample">Bookings, units, leads and construction progress are sample figures for this demo. Buyer requests and campaigns come from your Enquiries and Campaigns pages, and campaign results are simulated.</SourceNote>
 
-        </>
-      )}
           <section className="stack">
             <div className="bw-section-head">
               <div>
                 <h2>Your listings</h2>
-                <Link className="link" to="/builder/projects">Claim catalogue projects and check your assignments →</Link>
-                <p className="muted">Submit new listings and edits for PropClue review. Buyers see the last approved version until your changes are approved.</p>
+                <p className="muted">What buyers see for each project. Switch a project off to hide it from buyers.</p>
               </div>
               <Button tone="primary" onClick={() => setEditing("new")} disabled={!listings.data}>Add a project</Button>
             </div>
             {listings.isPending ? <Spinner label="Loading listings" /> : listings.isError ? <ErrorNote error={listings.error} /> : (
               <>
                 <p className="muted small">
-                  {listings.data.items.filter((i) => i.review.live).length} of {listings.data.items.length} projects are live for buyers.
+                  {listings.data.items.filter((i) => i.status === "Active").length} of {listings.data.items.length} projects are live for buyers.
                   {listings.data.stand_in_note && ` ${listings.data.stand_in_note}`}
                 </p>
                 {!listings.data.items.length ? <Empty title="No listings yet">Use Add a project to create your first listing.</Empty> : (
@@ -116,17 +113,11 @@ export default function Portfolio() {
                     {listings.data.items.map((item) => (
                       <Card key={item.id} className="bw-listing">
                         <div className="bw-cover" style={item.cover ? { backgroundImage: `url("${item.cover}")` } : undefined}>
-                          <Badge tone={item.review.live ? "good" : "neutral"}>{item.review.live ? "Live version available" : "Hidden from buyers"}</Badge>
+                          <Badge tone={item.status === "Active" ? "good" : item.status === "Draft" ? "warn" : "neutral"}>{item.status === "Active" ? "Live" : item.status}</Badge>
                           <em>{item.photo_count} photos{item.representative ? " · representative" : ""}</em>
                         </div>
                         <div className="bw-listing-body">
                           <b>{item.name}</b>
-                          <div><Badge tone={item.review.status === "approved" ? "good" : item.review.status === "sent_back" ? "bad" : "warn"}>
-                            {({ pending: "Awaiting review", approved: "Approved", sent_back: "Sent back", superseded: "Draft changes", draft: "Draft" } as Record<string, string>)[item.review.status] ?? "Draft"}
-                          </Badge></div>
-                          {item.review.note && <p className="bw-files-note"><b>Staff note: </b>{item.review.note}</p>}
-                          {item.review.live && item.review.status !== "approved" && <small className="muted">Your edits are not live. Buyers still see the previous version.</small>}
-                          {item.review.legacy_catalogue && <small className="muted">The existing catalogue version is live. Submit your changes with a RERA certificate for staff review.</small>}
                           <small className="muted">{item.data.locality || "Area not set"} · {item.data.stage} · {plural(item.data.units?.length ?? 0, "unit type")}</small>
                           <Meter pct={item.score} />
                           {!!item.missing.length && <small className="bw-missing">To add: {item.missing.slice(0, 3).join(", ").toLowerCase()}{item.missing.length > 3 ? " and more" : ""}</small>}
@@ -137,10 +128,12 @@ export default function Portfolio() {
                             {!item.activity.requests && !item.activity.visits && !item.activity.campaign && <span className="quiet">No buyer activity yet</span>}
                           </div>
                           <div className="bw-listing-foot">
-                            {item.review.live && <Button size="sm" disabled={!!busy} onClick={() => run(`live-${item.id}`,
-                              () => http.patch(`/api/builder/listings/${item.id}/live`, { live: false }), `${item.name} is hidden from buyers.`)}>Hide listing</Button>}
-                            {item.review.status !== "pending" && <Button size="sm" disabled={!!busy} onClick={() => run(`submit-${item.id}`,
-                              () => http.post(`/api/builder/listings/${item.id}/submit`), "Submitted for PropClue review.")}>Submit for review</Button>}
+                            <label className="bw-switch">
+                              <input type="checkbox" checked={item.status === "Active"} disabled={busy === `live-${item.id}`}
+                                onChange={(e) => run(`live-${item.id}`, () => http.patch(`/api/builder/listings/${item.id}/live`, { live: e.target.checked }),
+                                  e.target.checked ? `${item.name} is live for buyers.` : `${item.name} is hidden from buyers.`)} />
+                              <span>Live for buyers</span>
+                            </label>
                             <Button size="sm" onClick={() => setEditing(item)}>Edit details</Button>
                           </div>
                         </div>
@@ -151,6 +144,8 @@ export default function Portfolio() {
               </>
             )}
           </section>
+        </>
+      )}
       {editing && listings.data && (
         <ListingEditor item={editing === "new" ? null : editing} blank={listings.data.blank} options={listings.data.options}
           onClose={() => setEditing(null)} />

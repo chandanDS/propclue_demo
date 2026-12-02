@@ -203,19 +203,6 @@ class ConsentRecord(Base):
     source: Mapped[str] = mapped_column(String(60), default="Demo preference center")
 
 
-class BuyerAreaActivity(Base):
-    """Prospective first-party signals; never populated by the demo seeder."""
-    __tablename__ = "buyer_area_activity"
-    __table_args__ = (UniqueConstraint("user_id", "city_slug", "area_slug", "kind", "day",
-                                      name="uq_buyer_area_activity_day"),)
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    city_slug: Mapped[str] = mapped_column(String(100), index=True)
-    area_slug: Mapped[str] = mapped_column(String(200), index=True)
-    kind: Mapped[str] = mapped_column(String(20))
-    day: Mapped[date] = mapped_column(Date, index=True)
-
-
 class SavedProperty(Base):
     __tablename__ = "saved_properties"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

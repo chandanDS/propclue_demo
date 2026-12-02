@@ -17,19 +17,18 @@ export function Gallery({ photos, note }: { photos: Photo[]; note: string | null
   if (!photos.length) return <Empty title="No photos yet">Photos for this project will show here once the builder adds them.</Empty>;
   const n = photos.length;
   const show = (k: number) => setI((k + n) % n);
-  const current = Math.min(i, n - 1);
-  const p = photos[current];
+  const p = photos[i];
   return (
-    <div className="b-gallery" onKeyDown={(e) => { if (e.key === "ArrowLeft") show(current - 1); if (e.key === "ArrowRight") show(current + 1); }}>
+    <div className="b-gallery" onKeyDown={(e) => { if (e.key === "ArrowLeft") show(i - 1); if (e.key === "ArrowRight") show(i + 1); }}>
       <div className="b-gallery-stage">
         <img src={p.url} alt={p.label} referrerPolicy="no-referrer" />
-        <button type="button" className="b-strip-nav prev" aria-label="Previous photo" onClick={() => show(current - 1)}>‹</button>
-        <button type="button" className="b-strip-nav next" aria-label="Next photo" onClick={() => show(current + 1)}>›</button>
-        <span className="b-gallery-cap">{p.label} · {current + 1} of {n}</span>
+        <button type="button" className="b-strip-nav prev" aria-label="Previous photo" onClick={() => show(i - 1)}>‹</button>
+        <button type="button" className="b-strip-nav next" aria-label="Next photo" onClick={() => show(i + 1)}>›</button>
+        <span className="b-gallery-cap">{p.label} · {i + 1} of {n}</span>
       </div>
       <div className="b-thumbs">
         {photos.map((ph, k) => (
-          <button key={k} type="button" aria-current={k === current} aria-label={`Photo ${k + 1}: ${ph.label}`} onClick={() => setI(k)}>
+          <button key={k} type="button" aria-current={k === i} aria-label={`Photo ${k + 1}: ${ph.label}`} onClick={() => setI(k)}>
             <img src={ph.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" />
           </button>
         ))}
@@ -229,12 +228,11 @@ export function LegalPanel({ listing }: { listing: ListingDetail }) {
       <section>
         <h3 className="card-title">Legal, title and bank checks</h3>
         <dl className="b-rows">
-          {CHECKS.map(([label, status]) => <div key={label} className="row na"><dt>{label}</dt><dd>{label === "RERA reference" && listing.approved_at ? "Number and supporting documents reviewed by PropClue" : status}</dd></div>)}
+          {CHECKS.map(([label, status]) => <div key={label} className="row na"><dt>{label}</dt><dd>{status}</dd></div>)}
         </dl>
-        {Object.entries(listing.documents ?? {}).map(([kind, url]) => <p key={kind}><a className="link" href={url} target="_blank" rel="noreferrer">{kind} ↗</a></p>)}
-        <p className="fine">Staff review covers the submitted RERA number and supporting documents. Title, bank sanction and legal completion require separate checks.</p>
+        <p className="fine">PropClue doesn't verify legal completion, bank sanction or registration yet. Confirm them with the issuing authority and your lawyer.</p>
       </section>
-      {listing.show_price && <section className="stack">
+      <section className="stack">
         <h3 className="card-title">What if: rent and value over time</h3>
         {mid === null ? <p className="muted">This project has no asking price in the catalogue, so there's nothing to work from.</p> : (
           <>
@@ -263,7 +261,7 @@ export function LegalPanel({ listing }: { listing: ListingDetail }) {
             <p className="fine">Leaves out vacancy, taxes, fees, loan interest, maintenance and sale costs.</p>
           </>
         )}
-      </section>}
+      </section>
     </div>
   );
 }

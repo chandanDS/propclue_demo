@@ -27,11 +27,11 @@ def _matrix(sections) -> list[dict]:
 def projects(ids: list[int]) -> dict:
     data = buyer_data.catalogue()
     ids = list(dict.fromkeys(ids))[:MAX_PROJECTS]
-    by_id = {i["id"]: i for i in data["items"]}
-    items = [by_id[i] for i in ids if i in by_id]
+    items = [buyer_data.listing(i) for i in ids]
+    items = [i for i in items if i]
     raws = []
     for item in items:
-        raw = data["listings"][data["listings"]["id"].astype(int) == item["id"]].iloc[0].to_dict()
+        raw = dict(buyer_data.raw_listing(item["id"]) or {})
         raw["locality_match_slug"] = item["area_slug"]  # includes the close-name fallback
         raws.append(raw)
     slugs = tuple(sorted({i["area_slug"] for i in items if i["area_slug"]}))
@@ -44,35 +44,10 @@ def projects(ids: list[int]) -> dict:
     matrix = _matrix(compare_rows(records, PROJECT_SECTIONS, mark_worst=False))
     for section in matrix:
         section["generated"] = section["title"] == "The area"
-        if section["title"] == "Price":
-            for entry in section["rows"]:
-                for index, item in enumerate(items):
-                    if not item["show_price"]:
-                        entry["cells"][index].update(text="Hidden by builder", mark=None, missing=True)
-    def row(label, texts):
-        return {"label": label, "hint": "", "tag": "", "cells": [
-            {"text": text or "Not available", "mark": None, "missing": not bool(text)} for text in texts]}
-    def unit_text(item):
-        parts = []
-        for unit in item["unit_types"]:
-            facts = [str(unit.get("Configuration") or "Unit")]
-            if unit.get("Carpet area (sq ft)") is not None: facts.append(f"{unit['Carpet area (sq ft)']} sq ft")
-            if unit.get("Price from (₹ L)") is not None: facts.append(f"from ₹{unit['Price from (₹ L)']} L")
-            if unit.get("Units available") is not None: facts.append(f"{unit['Units available']} available")
-            parts.append(" · ".join(facts))
-        return "\n".join(parts)
-    matrix.append({"title": "Units, amenities and banks", "generated": False, "rows": [
-        row("Unit options and prices", [unit_text(i) for i in items]),
-        row("Amenities listed", [", ".join(i["amenities"]) for i in items]),
-        row("Banks listed", [", ".join(i["banks"]) for i in items]),
-        row("About the project", [i["description"] or "" for i in items])]})
     heads = [{"id": i["id"], "name": i["name"], "area": i["locality"] or "Area not linked", "city": i["city"],
               "builder": i["builder"], "photo": (i["photos"][0]["thumb"] if i["photos"] else None),
               "representative_photo": i["representative_photos"], "pipeline_id": i["pipeline_id"],
-              "has_sample": i["has_sample"], "city_slug": i["city_slug"],
-              "listing_source": i["listing_source"], "builder_claimed": i["builder_claimed"], "approved_at": i["approved_at"]} for i in items]
-    for head, item in zip(heads, items):
-        head.update(show_price=item["show_price"], take_visits=item["take_visits"], take_enquiries=item["take_enquiries"])
+              "has_sample": i["has_sample"], "city_slug": i["city_slug"]} for i in items]
     return {"projects": heads, "sections": matrix, "max": MAX_PROJECTS,
             "has_sample": any(h["has_sample"] for h in heads)}
 

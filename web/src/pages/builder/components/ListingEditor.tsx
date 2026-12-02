@@ -1,15 +1,13 @@
 // The listing editor from portfolio_editor.py: details, units and prices, amenities, banks, media
-// and what buyers see. Supporting documents are stored for staff review.
-import { useState } from "react";
+// and what buyers see. Uploads are previewed in the browser only. They are not sent or stored.
+import { useEffect, useMemo, useState } from "react";
 import { http } from "../../../lib/http";
 import { Button, Checkbox, Chip, Field, Input, Modal, Select, Tabs, Textarea } from "../../../ui/kit";
 import { Meter } from "./bits";
 import { useAct } from "./useAct";
-import { ListingFiles } from "./ListingFiles";
 
 export interface Unit { Configuration?: string; "Carpet area (sq ft)"?: number | null; "Price from (₹ L)"?: number | null; "Units available"?: number | null }
 export interface ListingData {
-  city?: string; latitude?: number | null; longitude?: number | null;
   name: string; type: string; stage: string; rera: string; possession: string; address: string; locality: string;
   land_acres: number | null; towers: number | null; floors: string; units_total: number | null; description: string;
   units: Unit[]; amenities: string[]; banks: string[]; maintenance: string; video_url: string; tour_url: string;
@@ -21,15 +19,12 @@ export interface Listing {
   id: number; listing_id: number | null; name: string; status: string; data: ListingData; updated_at: string | null;
   photo_count: number; cover: string | null; photos: { thumb: string; label: string }[]; representative: boolean;
   score: number; missing: string[]; activity: { requests?: number; visits?: number; campaign?: number };
-  review: { status: string; revision_id: number | null; note: string; reviewed_at: string | null;
-    submitted_at: string | null; approved_at: string | null; live: boolean; has_approved_version: boolean; legacy_catalogue: boolean };
-  document_files: Record<string, { name: string; url: string }>;
 }
 export interface ListingOptions { stages: string[]; types: string[]; amenities: string[]; banks: string[]; documents: string[]; configurations: string[] }
 
 type Tab = "basics" | "units" | "amenities" | "photos" | "plans" | "documents" | "buyers";
 
-/** Same completeness checks as the portfolio editor; supporting documents are stored. */
+/** Same checks as portfolio_editor.completeness. Files only count once they are stored, which they aren't yet. */
 function completeness(d: ListingData, photos: number): [number, string[]] {
   const checks: [string, boolean][] = [
     ["Basics", !!(d.name && d.stage && d.locality)], ["RERA number", !!d.rera], ["Units and prices", !!d.units?.length],
@@ -39,15 +34,38 @@ function completeness(d: ListingData, photos: number): [number, string[]] {
   return [Math.round((100 * checks.filter((c) => c[1]).length) / checks.length), checks.filter((c) => !c[1]).map((c) => c[0])];
 }
 
+function Previews({ files }: { files: File[] }) {
+  const urls = useMemo(() => files.map((f) => (f.type.startsWith("image/") ? URL.createObjectURL(f) : "")), [files]);
+  useEffect(() => () => urls.forEach((u) => u && URL.revokeObjectURL(u)), [urls]);
+  if (!files.length) return null;
+  return (
+    <div className="bw-thumbs">
+      {files.map((f, i) => urls[i]
+        ? <figure key={i}><img src={urls[i]} alt="" /><figcaption>{f.name}</figcaption></figure>
+        : <figure key={i} className="file"><span>{f.name.split(".").pop()?.toUpperCase()}</span><figcaption>{f.name}</figcaption></figure>)}
+    </div>
+  );
+}
+
+function Upload({ label, accept, multiple = true, hint }: { label: string; accept: string; multiple?: boolean; hint?: string }) {
+  const [files, setFiles] = useState<File[]>([]);
+  return (
+    <div className="stack tight">
+      <Field label={label} hint={hint}>
+        <input className="input" type="file" accept={accept} multiple={multiple} onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+      </Field>
+      <Previews files={files} />
+    </div>
+  );
+}
+
 const num = (v: string) => (v === "" ? null : Number(v));
 
 export function ListingEditor({ item, blank, options, onClose }: {
   item: Listing | null; blank: ListingData; options: ListingOptions; onClose: () => void;
 }) {
   const [data, setData] = useState<ListingData>(() => ({ ...blank, ...(item?.data ?? {}) }));
-  const [editingId, setEditingId] = useState<number | null>(item?.id ?? null);
-  const [uploads, setUploads] = useState(false);
-  const [uploadError, setUploadError] = useState("");
+  const [status, setStatus] = useState(item?.status === "Active" ? "Active" : "Inactive");
   const [tab, setTab] = useState<Tab>("basics");
   const { run, busy } = useAct([["builder", "listings"], ["builder", "portfolio"]]);
   const set = <K extends keyof ListingData>(key: K, value: ListingData[K]) => setData((d) => ({ ...d, [key]: value }));
@@ -55,35 +73,23 @@ export function ListingEditor({ item, blank, options, onClose }: {
     set(key, data[key].includes(value) ? data[key].filter((x) => x !== value) : [...data[key], value]);
   const setUnit = (i: number, key: keyof Unit, value: string) =>
     set("units", data.units.map((u, j) => (j === i ? { ...u, [key]: key === "Configuration" ? value : num(value) } : u)));
-  const [score, missing] = completeness(data, (data.photos as string[] | undefined)?.length || item?.photo_count || 0);
+  const [score, missing] = completeness(data, item?.photo_count ?? 0);
 
-  const save = async (submit: boolean) => {
-    const body = { status: submit ? "Active" : "Draft", data };
-    const ok = await run("save", () => editingId ? http.put(`/api/builder/listings/${editingId}`, body) : http.post("/api/builder/listings", body),
-      submit ? `${data.name} submitted for PropClue review.` : `${data.name} saved. Buyer controls are updated.`);
+  const save = async () => {
+    const body = { status, data };
+    const ok = await run("save", () => item ? http.put(`/api/builder/listings/${item.id}`, body) : http.post("/api/builder/listings", body),
+      `${data.name} saved.`);
     if (ok) onClose();
   };
-
-  const fileSection = (kinds: string[]) => editingId
-    ? <ListingFiles listingId={editingId} kinds={kinds} data={data} onChange={setData} onBusy={setUploads} disabled={uploads || !!busy} />
-    : <div className="stack"><p>Save a draft with a project name before uploading files.</p>
-      <Button disabled={!data.name.trim() || !!busy || uploads} onClick={async () => {
-        setUploads(true); setUploadError("");
-        try { const saved = await http.post<Listing>("/api/builder/listings", { status: "Draft", data }); setEditingId(saved.id); }
-        catch (error) { setUploadError((error as Error).message); }
-        finally { setUploads(false); }
-      }}>Save draft to enable uploads</Button></div>;
 
   return (
     <Modal open wide title={item ? `Edit ${item.name}` : "Add a project"} onClose={onClose}
       footer={<>
         <Button tone="ghost" onClick={onClose}>Cancel</Button>
-        <Button disabled={!data.name.trim() || !!uploads || !!busy} onClick={() => save(false)}>{tab === "buyers" ? "Save buyer controls" : "Save draft"}</Button>
-        <Button tone="primary" busy={busy === "save"} disabled={!data.name.trim() || !!uploads} onClick={() => save(true)}>Submit for review</Button>
+        <Button tone="primary" busy={busy === "save"} disabled={!data.name.trim()} onClick={save}>Save</Button>
       </>}>
       <div className="stack">
-        <p className="muted small">PropClue staff check your RERA number and documents before publishing. Buyers keep seeing the existing live version while you edit.</p>
-        {item?.review.note && <p className="bw-files-note"><b>Staff note: </b>{item.review.note}</p>}
+        <p className="muted small">Everything here is what buyers will see on the project page.</p>
         <Tabs value={tab} onChange={setTab} tabs={[["basics", "Basics"], ["units", "Units and prices"], ["amenities", "Amenities"],
           ["photos", "Photos"], ["plans", "Floor plans and 3D"], ["documents", "Documents"], ["buyers", "What buyers see"]]} />
 
@@ -101,12 +107,6 @@ export function ListingEditor({ item, blank, options, onClose }: {
             <div className="bw-grid2">
               <Field label="Area"><Input value={data.locality} onChange={(e) => set("locality", e.target.value)} /></Field>
               <Field label="Site address"><Input value={data.address} onChange={(e) => set("address", e.target.value)} /></Field>
-            </div>
-            <Field label="City"><Input value={data.city ?? ""} onChange={(e) => set("city", e.target.value)} placeholder="For example: Bengaluru" /></Field>
-            <div className="bw-grid2">
-              <Field label="Map latitude (optional)" hint="Provide both coordinates for the actual project location. New projects need a location to appear on the map.">
-                <Input type="number" min={-90} max={90} step="any" value={data.latitude ?? ""} onChange={(e) => set("latitude", num(e.target.value))} /></Field>
-              <Field label="Map longitude (optional)"><Input type="number" min={-180} max={180} step="any" value={data.longitude ?? ""} onChange={(e) => set("longitude", num(e.target.value))} /></Field>
             </div>
             <div className="bw-grid4">
               <Field label="Land (acres)"><Input type="number" min={0} step={0.5} value={data.land_acres ?? ""} onChange={(e) => set("land_acres", num(e.target.value))} /></Field>
@@ -162,29 +162,38 @@ export function ListingEditor({ item, blank, options, onClose }: {
                 <div className="bw-thumbs">{item.photos.map((p, i) => <figure key={i}><img src={p.thumb} alt={p.label} loading="lazy" /><figcaption>{p.label}</figcaption></figure>)}</div>
               </>
             ) : <p className="muted small">No photos on the project page yet.</p>}
-            {fileSection(["photos"])}
+            <Upload label="Add photos" accept=".jpg,.jpeg,.png,.webp" hint="Exterior, show flat, amenities and views. At least 10 photos works best." />
+            <FilesNote />
           </div>
         )}
 
         {tab === "plans" && (
           <div className="stack">
-            {fileSection(["floor_plans", "model_3d"])}
+            <div className="bw-grid2">
+              <Upload label="Floor plans" accept=".jpg,.jpeg,.png,.webp,.pdf" hint="One per unit type. Images or PDF." />
+              <Upload label="3D model" accept=".glb,.gltf,.fbx,.obj,.usdz" hint="A .glb or .gltf file works best." />
+            </div>
             <div className="bw-grid2">
               <Field label="Walkthrough video link"><Input value={data.video_url} placeholder="YouTube or Vimeo link" onChange={(e) => set("video_url", e.target.value)} /></Field>
               <Field label="Virtual tour link"><Input value={data.tour_url} placeholder="Matterport or similar" onChange={(e) => set("tour_url", e.target.value)} /></Field>
             </div>
-
+            <FilesNote />
           </div>
         )}
 
-        {tab === "documents" && <div className="stack">
-          <p className="muted small">A RERA certificate is required for review. Approved files become available to buyers.</p>
-          {fileSection(["brochure", ...options.documents])}
-        </div>}
+        {tab === "documents" && (
+          <div className="stack">
+            <Upload label="Brochure" accept=".pdf" multiple={false} />
+            {options.documents.map((d) => <Upload key={d} label={d} accept=".pdf,.jpg,.jpeg,.png,.webp" multiple={false} />)}
+            <FilesNote />
+          </div>
+        )}
 
         {tab === "buyers" && (
           <div className="stack">
-            <p className="muted small">These three buyer switches take effect as soon as you save. Listing details still need staff approval before publishing. You can hide the whole listing from your portfolio.</p>
+            <Field label="Status" hint="Live projects show in Search, on the map and in Compare. Hidden ones stay here.">
+              <Select value={status} options={[["Active", "Live for buyers"], ["Inactive", "Hidden from buyers"]]} onChange={(e) => setStatus(e.target.value)} />
+            </Field>
             <div className="bw-grid2">
               <Checkbox label="Show prices" checked={data.show_price} onChange={(e) => set("show_price", e.target.checked)} />
               <Checkbox label="Take site visit requests" checked={data.take_visits} onChange={(e) => set("take_visits", e.target.checked)} />
@@ -198,9 +207,12 @@ export function ListingEditor({ item, blank, options, onClose }: {
           <Meter pct={score} />
           <small className="muted">{missing.length ? `Still to add: ${missing.join(", ").toLowerCase()}.` : "Everything is in."}</small>
         </div>
-        {uploadError && <p className="error-note" role="alert">{uploadError}</p>}
-        <p className="muted small">Files are stored privately. Save your draft to retain the file selections, then submit for review to publish them. Uploads remain in this listing’s file library for reuse.</p>
+        <p className="muted small">PropClue saves the details and the status. Files aren't stored yet.</p>
       </div>
     </Modal>
   );
+}
+
+function FilesNote() {
+  return <p className="bw-files-note">Files aren't stored yet. You can preview them here, but they won't be saved or shown to buyers.</p>;
 }

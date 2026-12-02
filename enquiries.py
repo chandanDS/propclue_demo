@@ -2,8 +2,8 @@
 them, and the notifications both sides see in the header.
 
 Catalogue projects come from the read-only PropClue source, so a request stores the project's
-id, name and builder name. Outside explicit demo mode, only admin-confirmed project IDs
-determine which builder can read a request; display names never grant access.
+id, name and builder name. A builder account sees requests whose builder name matches its own,
+compared loosely ("Godrej Properties Ltd." matches "Godrej Properties").
 """
 from __future__ import annotations
 
@@ -16,8 +16,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base, Builder, User
-import transactional_email as mail
-import care_services as care
 
 DEMO_BUILDER_NAME = "Godrej Properties"
 DEMO_BUILDER_EMAIL = "builder.godrej@propclue.test"
@@ -143,11 +141,7 @@ def notify(db, user_id: int, title: str, body: str = "", page: str = "") -> None
     db.add(Notification(user_id=user_id, title=title[:160], body=body, page=page))
 
 
-def builder_users(db, key: str, listing_id: int | None = None) -> list[User]:
-    from project_access import demo_mode, owner_account_id
-    if not demo_mode():
-        owner = owner_account_id(db, listing_id) if listing_id is not None else None
-        return db.scalars(select(User).where(User.role == "builder", User.id == owner)).all() if owner else []
+def builder_users(db, key: str) -> list[User]:
     builders = [b for b in db.scalars(select(Builder)).all() if builder_key(b.name) == key]
     if not builders:
         return []
@@ -181,10 +175,7 @@ def phone_problem(phone: str) -> str | None:
 def route_key(db, listings, listing_id: int, key: str) -> str:
     """Whose board a request lands on. Normally the listing's own builder. When nobody from that builder
     has an account yet, a builder showing this listing as a stand-in gets it, so the demo loop closes."""
-    from project_access import demo_mode
-    if not demo_mode():
-        return key
-    if builder_users(db, key, listing_id) or listings is None or listings.empty:
+    if builder_users(db, key) or listings is None or listings.empty:
         return key
     with_accounts = db.scalars(select(Builder).where(Builder.id.in_(
         select(User.builder_id).where(User.role == "builder", User.builder_id.is_not(None)))).order_by(Builder.id)).all()
@@ -212,11 +203,10 @@ def submit(db, buyer: User, listing: dict, kind: str, *, name: str, phone: str, 
     what = "site visit request" if kind == "visit" else "enquiry"
     notify(db, buyer.id, f"Your {what} was sent",
            f"{builder_name} has your {what} for {enquiry.project_name}. You'll hear here when they respond.", "profile")
-    for builder_user in builder_users(db, enquiry.builder_key, enquiry.listing_id):
+    for builder_user in builder_users(db, enquiry.builder_key):
         detail = f" for {when_text(enquiry)}" if kind == "visit" else ""
         notify(db, builder_user.id, f"New {what}: {enquiry.project_name}",
                f"{enquiry.contact_name} sent a {what}{detail}.", "builder-enquiries")
-        mail.queue_request(db, builder_user, enquiry, "new_request", f"request:{enquiry.id}:builder:{builder_user.id}")
     db.commit()
     return enquiry
 
@@ -231,10 +221,6 @@ def buyer_requests(db, buyer_id: int, listing_id: int | None = None) -> list[Cat
 def builder_requests(db, builder: Builder | None) -> list[CatalogEnquiry]:
     if builder is None:
         return []
-    from project_access import demo_mode, listing_ids
-    if not demo_mode():
-        return db.scalars(select(CatalogEnquiry).where(CatalogEnquiry.listing_id.in_(listing_ids(db, builder.id)))
-                          .order_by(CatalogEnquiry.created_at.desc())).all()
     return db.scalars(select(CatalogEnquiry).where(CatalogEnquiry.builder_key == builder_key(builder.name))
                       .order_by(CatalogEnquiry.created_at.desc())).all()
 
@@ -259,11 +245,6 @@ def advance(db, enquiry: CatalogEnquiry, note: str = "", visit_date: date | None
     db.add(EnquiryEvent(enquiry_id=enquiry.id, actor="builder", status_after=step.status, note=note or step.action))
     fill = {"builder": enquiry.builder_name, "project": enquiry.project_name, "phone": enquiry.phone, "when": when_text(enquiry)}
     notify(db, enquiry.buyer_id, step.buyer_title.format(**fill), step.buyer_body.format(**fill), "profile")
-    db.flush()
-    event = db.scalar(select(EnquiryEvent).where(EnquiryEvent.enquiry_id == enquiry.id).order_by(EnquiryEvent.id.desc()).limit(1))
-    mail.queue_request(db, db.get(User, enquiry.buyer_id), enquiry, "status_change", f"event:{event.id}:buyer", note)
-    care.cancel_stale(db, enquiry)
-    care.schedule_reminders(db, enquiry)
     db.commit()
     return step
 
@@ -274,10 +255,6 @@ def close(db, enquiry: CatalogEnquiry, reason: str) -> None:
     db.add(EnquiryEvent(enquiry_id=enquiry.id, actor="builder", status_after=CLOSED, note=reason))
     notify(db, enquiry.buyer_id, f"{enquiry.project_name}: request closed",
            f"{enquiry.builder_name} closed your request. Reason: {reason}.", "profile")
-    db.flush()
-    event = db.scalar(select(EnquiryEvent).where(EnquiryEvent.enquiry_id == enquiry.id).order_by(EnquiryEvent.id.desc()).limit(1))
-    mail.queue_request(db, db.get(User, enquiry.buyer_id), enquiry, "status_change", f"event:{event.id}:buyer", reason)
-    care.cancel_stale(db, enquiry)
     db.commit()
 
 
@@ -324,9 +301,6 @@ _DRIVERS = ["Ravi", "Manjunath", "Suresh", "Imran", "Prakash", "Venkatesh", "Ari
 
 
 def _log_and_tell(db, enquiry: CatalogEnquiry, note: str, title: str, body: str) -> None:
-    from project_access import demo_mode
-    if not demo_mode():
-        raise ValueError("Use the React customer-care workflow for consented, tracked provider fulfilment.")
     db.add(EnquiryEvent(enquiry_id=enquiry.id, actor="builder", status_after=enquiry.status, note=note))
     notify(db, enquiry.buyer_id, title, body, "profile")
     enquiry.updated_at = datetime.utcnow()
@@ -387,13 +361,6 @@ def own_listings(listings, builder) -> tuple:
     """
     if listings is None or listings.empty:
         return listings, False
-    from project_access import catalogue_ids, demo_mode
-    if not demo_mode():
-        import database
-        with database.SessionLocal() as session:
-            session.info["project_account_id"] = getattr(builder, "_project_account_id", None)
-            ids = catalogue_ids(session, builder.id)
-        return listings[listings["id"].astype(int).isin(ids)], False
     key = builder_key(builder.name)
     own = listings[listings["builder_name"].map(builder_key) == key]
     if not own.empty:

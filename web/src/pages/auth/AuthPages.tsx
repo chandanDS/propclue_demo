@@ -81,19 +81,17 @@ export function SignUp() {
   // /signup?role=builder or ?role=partner comes from the builders' page.
   const [role, setRole] = useState<(typeof ROLES)[number]>(() =>
     params.get("role") === "builder" ? "Builder" : params.get("role") === "partner" ? "Channel partner" : "Buyer");
-  const [form, setForm] = useState({ name: "", email: "", password: "", builder_id: "", partner_company: "", builder_company: "" });
+  const [form, setForm] = useState({ name: "", email: "", password: "", builder_id: "", partner_company: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const options = useQuery({ queryKey: ["account-options"], queryFn: () => http.get<{ demo_mode: boolean }>("/api/auth/options") });
-  const demo = options.data?.demo_mode ?? false;
   const builders = useQuery({ queryKey: ["builder-directory"], queryFn: () => http.get<{ id: number; name: string; city: string }[]>("/api/builders/directory"),
-    enabled: role === "Channel partner" || (role === "Builder" && demo) });
+    enabled: role !== "Buyer" });
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      const body = { ...form, role, builder_id: role === "Builder" && !demo ? null : form.builder_id ? Number(form.builder_id) : null };
+      const body = { ...form, role, builder_id: form.builder_id ? Number(form.builder_id) : null };
       done((await http.post<{ user: Me }>("/api/auth/signup", body)).user);
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
@@ -108,15 +106,12 @@ export function SignUp() {
         <Field label="Your name"><Input autoComplete="name" value={form.name} onChange={set("name")} required /></Field>
         <Field label="Email" hint="Use an inbox you can open. It's how you get back in."><Input type="email" autoComplete="email" value={form.email} onChange={set("email")} required /></Field>
         <Field label="Password" hint="At least 8 characters."><Input type="password" autoComplete="new-password" value={form.password} onChange={set("password")} required minLength={8} /></Field>
-        {(role === "Channel partner" || (role === "Builder" && demo)) && (
+        {role !== "Buyer" && (
           <Field label="Builder company" hint={role === "Builder" ? "The company you work for." : "The builder you sell for."}>
             <Select value={form.builder_id} onChange={set("builder_id")} required
               options={[["", builders.isPending ? "Loading companies" : "Choose a company"], ...(builders.data ?? []).map((b) => [String(b.id), `${b.name}, ${b.city}`] as [string, string])]} />
           </Field>
         )}
-        {role === "Builder" && !demo && <Field label="Builder company" hint="Creates a private workspace. Claim your projects after sign-up; staff confirm access before you see their enquiries.">
-          <Input value={form.builder_company} maxLength={100} onChange={set("builder_company")} required />
-        </Field>}
         {role === "Channel partner" && <Field label="Your company (optional)"><Input value={form.partner_company} onChange={set("partner_company")} /></Field>}
         <Button tone="primary" size="lg" type="submit" busy={busy}>Create account</Button>
         <p className="fine">By creating an account you accept the <Link to="/legal/terms">terms of use</Link>, and PropClue stores your details to run your account as the <Link to="/legal/privacy">privacy policy</Link> explains. You choose about analytics on the next screen.</p>
@@ -127,7 +122,7 @@ export function SignUp() {
 
 export function Forgot() {
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState<{ message: string } | null>(null);
+  const [sent, setSent] = useState<{ message: string; dev_link?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const submit = async (e: FormEvent) => {
@@ -145,7 +140,7 @@ export function Forgot() {
           <Field label="Email"><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
           <Button tone="primary" size="lg" type="submit" busy={busy}>Send reset link</Button>
         </form>
-      ) : null}
+      ) : sent.dev_link ? <p className="fine">Development only: <a href={sent.dev_link}>open the reset link</a>.</p> : null}
     </AuthFrame>
   );
 }

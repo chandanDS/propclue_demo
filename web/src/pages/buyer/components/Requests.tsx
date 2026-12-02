@@ -1,4 +1,3 @@
-import { CarePreferences } from "./CarePreferences";
 // Site visits and enquiries: the form (app.request_panel) and the status card with its timeline
 // (app.render_my_requests, with every builder action from EnquiryEvent).
 import { useState } from "react";
@@ -55,8 +54,6 @@ export function RequestModal({ listing, kind, onClose }: { listing: ListingDetai
     }
   };
 
-  if (kind === null || (kind === "visit" ? !listing.take_visits : !listing.take_enquiries)) return null;
-
   return (
     <Modal open={kind !== null} title={kind === "visit" ? "Book a site visit" : "Ask the builder"} onClose={onClose}
       footer={<><Button tone="ghost" onClick={onClose}>Cancel</Button>
@@ -99,7 +96,6 @@ export function RequestModal({ listing, kind, onClose }: { listing: ListingDetai
       </div>
       <Checkbox label={`Share my name, mobile number and email with ${builder} for this request.`} checked={consent}
         onChange={(e) => setConsent(e.target.checked)} />
-      <p className="fine">After sending, open your request card to choose email, WhatsApp and partner permissions for visit help.</p>
       {error !== null && <ErrorNote error={error} />}
     </Modal>
   );
@@ -128,7 +124,6 @@ export function RequestCard({ r, showProject }: { r: BuyerRequest; showProject?:
           {r.steps.map((s) => <li key={s.status} className={s.done ? "done" : ""}><span>{s.status}</span></li>)}
         </ol>
       )}
-      {r.care && <CarePreferences requestId={r.id} initial={r.care} />}
       <button type="button" className="link-button" style={{ justifySelf: "start", padding: 0 }} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         {open ? "Hide the timeline" : `Show the timeline (${r.events.length})`}
       </button>
@@ -137,7 +132,7 @@ export function RequestCard({ r, showProject }: { r: BuyerRequest; showProject?:
           {r.events.map((e, i) => (
             <li key={i} className={e.actor}>
               <span>{e.note || e.status}</span>
-              <small>{e.actor === "builder" ? r.builder_name : e.actor === "system" ? "PropClue service" : "You"} · {e.status} · {when(e.at, true)}</small>
+              <small>{e.actor === "builder" ? r.builder_name : "You"} · {e.status} · {when(e.at, true)}</small>
             </li>
           ))}
         </ol>

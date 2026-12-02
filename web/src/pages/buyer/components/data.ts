@@ -1,4 +1,3 @@
-import type { CareSummary } from "../../../lib/care";
 // Types and small hooks shared by the buyer pages: the catalogue shapes from api/buyer.py, the
 // compare tray, favourites, and travel estimates.
 import { useCallback, useSyncExternalStore } from "react";
@@ -15,15 +14,6 @@ export interface Photo { url: string; thumb: string; label: string }
 export interface NearbyBlock { places: Record<string, NearbyPlace | null>; method: string; computed_at: string | null }
 
 export interface ListingCard {
-  show_price: boolean;
-  take_visits: boolean;
-  take_enquiries: boolean;
-  listing_source: "builder" | "catalogue";
-  builder_claimed: boolean;
-  approved_at: string | null;
-  unit_types: { Configuration?: string; "Carpet area (sq ft)"?: number | null; "Price from (₹ L)"?: number | null; "Units available"?: number | null }[];
-  amenities: string[];
-  banks: string[];
   id: number;
   name: string;
   builder: string | null;
@@ -59,7 +49,6 @@ export interface ListingCard {
 export interface City { slug: string; name: string; projects: number }
 
 export interface BuyerRequest {
-  care?: CareSummary;
   id: number;
   kind: "visit" | "enquiry";
   kind_label: string;
@@ -81,10 +70,6 @@ export interface BuyerRequest {
 }
 
 export interface ListingDetail extends ListingCard {
-  documents?: Record<string, string>;
-  media?: Record<string, string[]>;
-  media_files?: Record<string, { url: string; name: string; content_type: string }[]>;
-  description?: string | null;
   slug: string | null;
   rera_number: string | null;
   address: string | null;

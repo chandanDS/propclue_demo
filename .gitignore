@@ -10,9 +10,3 @@ deploy/backups/
 deploy/data/
 data/raw/
 data/inbox/
-
-# Copied from npm dependencies by predev/prebuild.
-web/public/model-decoders/
-
-# Server-only local LLM credentials.
-.env.local

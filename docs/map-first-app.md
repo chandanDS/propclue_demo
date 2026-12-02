@@ -71,7 +71,7 @@ Each stage ends with something that runs and is checked at desktop and 390px pho
 6. **Accounts (T117).** Sign in, sign up, sign out, reset, stay signed in, with the HttpOnly
    cookie. Same rules and tables as Streamlit, so an account works in both.
 7. **Favourites, saved searches and compare (T118).** The buyer pages from phase J, on the map.
-8. **Assistant beside the map (T119; superseded by T97).** The React map and general assistant now use grounded Groq evidence selection; see `docs/grounded-assistant.md`. The earlier design below described the rule-based assistant. When it
+8. **Assistant beside the map (T119).** The rule-based Ask PropClue answers first. When it
    names places or projects, the map flies there and highlights them. An LLM comes later.
 9. **Landing page (T120).** Search first, then into the map.
 10. **Builder workspace (T121).** Portfolio, listings and enquiries pages from phase J.

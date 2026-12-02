@@ -3,7 +3,6 @@ import { useNavigate } from "react-router";
 import { http } from "../lib/http";
 import { Button, useToast } from "../ui/kit";
 import { AREA_TRAY_MAX, readAreaTray, useBuyerAction, writeAreaTray } from "../pages/buyer/components/data";
-import { LIVE_LISTINGS } from "../lib/listingFreshness";
 import { api, type Crumb, type Field, type LocalityDetail, type PlaceDetail, type ProjectDetail } from "../api";
 import { count, fieldText, km, LEVEL_NAME, rupees } from "../format";
 import type { Selection } from "../map/MapView";
@@ -286,7 +285,6 @@ export function Panel({ selection, onSelect, onClose, amenities, onLinks, workpl
   const fit: FitProps = { amenities, onLinks, workplace };
   const { kind, id } = selection;
   const query = useQuery({
-    ...(kind === "project" ? LIVE_LISTINGS : {}),
     queryKey: [kind, id],
     queryFn: (): Promise<PlaceDetail | LocalityDetail | ProjectDetail> =>
       kind === "project" ? api.project(id) : kind === "locality" ? api.locality(id) : api.place(id),

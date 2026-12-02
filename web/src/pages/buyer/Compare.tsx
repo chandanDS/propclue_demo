@@ -5,8 +5,6 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { http, qs } from "../../lib/http";
-import { LIVE_LISTINGS } from "../../lib/listingFreshness";
-import { ListingSource } from "./components/ListingFacts";
 import { useBuyerProfile } from "../../lib/profile";
 import { Disclaimer } from "../Legal";
 import { AppShell, PageTitle } from "../../shell/AppShell";
@@ -17,13 +15,12 @@ import { NeedsPanel } from "./components/Needs";
 import "./buyer.css";
 
 type Mode = "projects" | "areas";
-interface ProjectHead { id: number; name: string; area: string; city: string; builder: string | null; photo: string | null; representative_photo: boolean; has_sample: boolean;
-  listing_source: "builder" | "catalogue"; builder_claimed: boolean; approved_at: string | null }
+interface ProjectHead { id: number; name: string; area: string; city: string; builder: string | null; photo: string | null; representative_photo: boolean; has_sample: boolean }
 interface AreaHead { slug: string; name: string; city: string; source: string; generated: boolean }
 const AREA_MAX = 4;
 
 function ids(value: string | null): number[] {
-  return (value ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n !== 0);
+  return (value ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
 }
 
 export default function Compare() {
@@ -57,9 +54,8 @@ function Projects() {
   const choose = (next: number[]) => { set(next); setParams({ projects: next.join(",") }, { replace: true }); };
   useEffect(() => { if (!fromLink && tray.length) setParams({ projects: tray.join(",") }, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const all = useQuery({ ...LIVE_LISTINGS, queryKey: ["catalogue", "all"], queryFn: () => http.get<{ items: ListingCard[] }>("/api/catalogue?sort=name") });
+  const all = useQuery({ queryKey: ["catalogue", "all"], queryFn: () => http.get<{ items: ListingCard[] }>("/api/catalogue?sort=name"), staleTime: 120_000 });
   const q = useQuery({
-    ...LIVE_LISTINGS,
     queryKey: ["compare", "projects", selected.join(",")],
     queryFn: () => http.get<{ projects: ProjectHead[]; sections: MatrixSection[]; has_sample: boolean }>(`/api/compare/projects${qs({ ids: selected })}`),
     enabled: selected.length > 0, placeholderData: keepPreviousData,
@@ -81,7 +77,6 @@ function Projects() {
         </Empty>
       ) : q.isPending ? <Spinner label="Loading the comparison" /> : q.isError ? <ErrorNote error={q.error} /> : (
         <>
-          {!q.data.projects.length && <Empty title="These projects are no longer available">Hidden listings are removed from buyer comparisons. Pick another project above.</Empty>}
           <Matrix
             heads={q.data.projects.map((p) => (
               <div className="b-col-head" key={p.id}>
@@ -89,7 +84,6 @@ function Projects() {
                 {p.photo ? <img src={p.photo} alt="" referrerPolicy="no-referrer" /> : <span className="b-col-pin">🏢</span>}
                 <Link to={`/projects/${p.id}`}>{p.name}</Link>
                 <small>{p.area}, {p.city}</small>
-                <ListingSource listing={p} />
               </div>
             ))}
             sections={q.data.sections}

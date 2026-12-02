@@ -88,19 +88,13 @@ export default function Landing() {
           <Link to="/compare">Compare</Link>
           <Link to="/builders" className="nav-builders">For builders</Link>
         </nav>
-        <div className="head-actions"><AccountMenu signInLabel="Log in" /></div>
+        <div className="head-actions"><AccountMenu /></div>
       </header>
 
       <main>
         <section className="hero">
           <p className="eyebrow">Locality intelligence for home buyers</p>
-          <h1 aria-label="Know the neighbourhood before you buy the home.">
-            Know the <span className="hero-word" aria-hidden="true">
-              <span>neighbourhood</span>
-              <span>commute</span>
-              <span>surroundings</span>
-            </span> before you buy the home.
-          </h1>
+          <h1>Know the neighbourhood before you buy the home.</h1>
           <p className="hero-lede">Point at any ward, locality or project in India's big cities. See what's nearby, how prices compare, and how well it fits the way you live.</p>
           <div className="hero-search"><SearchBox onPick={open} /></div>
           <div className="hero-actions">

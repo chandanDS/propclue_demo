@@ -26,7 +26,7 @@ AMENITIES = ["Swimming pool", "Gym", "Clubhouse", "Children's play area", "Joggi
              "Party hall", "Sports courts", "Pet park", "Senior citizen zone"]
 BANKS = ["SBI", "HDFC Bank", "ICICI Bank", "Axis Bank", "Kotak Mahindra Bank", "LIC Housing Finance", "Bank of Baroda", "PNB Housing"]
 DOCUMENTS = ["RERA certificate", "Building plan approval", "Commencement certificate", "Environmental clearance",
-             "Title deed", "Occupancy certificate", "Payment plan", "Specifications"]
+             "Title deed", "Occupancy certificate"]
 PHOTO_TYPES = ["jpg", "jpeg", "png", "webp"]
 MODEL_TYPES = ["glb", "gltf", "fbx", "obj", "usdz"]
 
@@ -97,7 +97,6 @@ def _prefill(row: dict) -> dict:
     status = str(row.get("construction_status") or "").replace("_", " ").capitalize()
     rera = str(row.get("rera_number") or "")
     return {
-        "city": str(row.get("city_slug") or ""), "latitude": None, "longitude": None,
         "name": str(row.get("project_name") or ""), "type": str(row.get("project_type") or "apartment").replace("_", " ").capitalize(),
         "stage": status if status in STAGES else "Under construction",
         "rera": "" if "DEMO" in rera.upper() else rera,

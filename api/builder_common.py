@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 import enquiries as enq
 from database import Builder, ConsentRecord, Lead, LeadActivity, Project, User
-from project_access import demo_mode, workflow_ids
 
 log = logging.getLogger("propclue.api.builder")
 EMPTY_LISTINGS = pd.DataFrame(columns=["id", "project_name", "builder_name", "city_slug", "locality_slug",
@@ -64,16 +63,11 @@ def the_builder(session: Session, user: User, builder_id: int | None = None) -> 
         builder = session.get(Builder, user.builder_id) if user.builder_id else None
     if builder is None:
         raise HTTPException(400, "Your account isn't linked to a builder company yet. Ask an admin to link it.")
-    account_id = user.id if user.role == "builder" else None
-    session.info["project_account_id"] = account_id
-    builder._project_account_id = account_id
     return builder
 
 
 def seed_workspace(session: Session, builder: Builder) -> None:
     """What Streamlit's portfolio page does on open: portfolio projects, sample requests, sample campaigns."""
-    if not demo_mode():
-        return
     import builder_ui
     from campaign_studio import ensure_sample_campaigns
     localities, listings, ok = catalog()
@@ -136,8 +130,7 @@ def _lakhs(value: int | None) -> str:
 
 def builder_leads(session: Session, builder_id: int, city: str | None = None) -> list[dict]:
     rows = session.execute(select(Lead, User, Project).join(User, Lead.buyer_id == User.id)
-                           .join(Project, Lead.project_id == Project.id).where(Lead.builder_id == builder_id,
-                                Project.builder_id == builder_id, Project.id.in_(workflow_ids(session, builder_id)))).all()
+                           .join(Project, Lead.project_id == Project.id).where(Lead.builder_id == builder_id)).all()
     consent = latest_consents(session, [buyer.id for _, buyer, _ in rows])
     records = []
     for lead, buyer, project in rows:
@@ -146,8 +139,6 @@ def builder_leads(session: Session, builder_id: int, city: str | None = None) ->
         activities = session.scalars(select(LeadActivity).where(LeadActivity.lead_id == lead.id)
                                      .order_by(LeadActivity.created_at)).all()
         initial = next((a for a in activities if a.action in {"Buyer enquiry submitted", "Partner referral submitted"}), None)
-        if initial is None and not demo_mode():
-            continue
         source = ("Channel partner referral" if initial and initial.action == "Partner referral submitted"
                   else "Buyer-submitted request") if initial else "Sample lead"
         shared = initial and initial.share_contact and consent.get((buyer.id, "builder_contact"), False)
