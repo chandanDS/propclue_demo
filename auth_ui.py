@@ -112,17 +112,20 @@ def _sign_in(db) -> None:
 
 def _sign_up(db) -> None:
     _heading("Create your account", "Save areas, compare them and keep your shortlist in one place.")
-    st.caption("New accounts are buyers. Only an existing admin can grant builder or admin access.")
+    role_label = st.segmented_control("I am a", list(auth.SIGNUP_ROLES), default="Buyer", key="signup-role", width="stretch") or "Buyer"
     with st.form("signup-form", border=False):
         name = st.text_input("Full name", autocomplete="name")
         email = st.text_input("Email", placeholder="you@gmail.com", autocomplete="email",
                               help="Your own inbox. Favourites, saved areas and recent searches stay with this account.")
         password = st.text_input("Password", type="password", autocomplete="new-password",
                                  placeholder=f"At least {auth.MIN_PASSWORD_LENGTH} characters")
+        builder_company = st.text_input("Builder company", max_chars=100) if role_label == "Builder" else ""
+        partner_company = st.text_input("Your company (optional)", max_chars=120) if role_label == "Channel partner" else ""
         submitted = st.form_submit_button("Create account", type="primary", width="stretch")
     if submitted:
         try:
-            user = auth.create_account(db, auth.SignupDetails("Buyer", name, email, password))
+            user = auth.create_account(db, auth.SignupDetails(role_label, name, email, password,
+                partner_company=partner_company, builder_company=builder_company))
         except auth.AuthError as exc:
             st.error(str(exc))
         else:

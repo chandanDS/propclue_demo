@@ -2,6 +2,7 @@
 // campaign preview. Ported from app.py show_leads and show_builder_inventory. Nothing is sent:
 // the Streamlit page's live Twilio test is not part of this app.
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { http, qs } from "../../lib/http";
 import { AppShell, PageTitle } from "../../shell/AppShell";
@@ -11,6 +12,7 @@ import { useAct } from "./components/useAct";
 import "./builder.css";
 
 interface Lead {
+  request_id?: number; request_url?: string; visit_when?: string | null;
   id: number; ref: string; buyer_name: string; city: string; locality: string; budget: string; configuration: string; timeline: string;
   project: string; intent: string; last_activity: string; marketing_eligible: boolean; status: string; owner: string; next_action: string;
   source: string; sample: boolean; contact_preference: string; contact_email: string; requested_documents: string; followup_due: boolean;
@@ -29,7 +31,7 @@ const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : nu
 export default function Leads() {
   const [city, setCity] = useState("");
   const [tab, setTab] = useState<Tab>("pipeline");
-  const q = useQuery({ queryKey: ["builder", "leads", city], queryFn: () => http.get<LeadsData>(`/api/builder/leads${qs({ city })}`) });
+  const q = useQuery({ queryKey: ["builder", "leads", city], queryFn: () => http.get<LeadsData>(`/api/builder/leads${qs({ city })}`), refetchInterval: 30_000 });
   const d = q.data;
   return (
     <AppShell>
@@ -72,7 +74,7 @@ function Pipeline({ data }: { data: LeadsData }) {
   const now = Date.now();
   const shown = data.items.filter((r) => (!locality || r.locality === locality) && (!status || r.status === status)
     && (queue !== "due" || r.followup_due) && (queue !== "week" || now - new Date(r.last_activity + "Z").getTime() <= 7 * 864e5)
-    && (queue !== "visit" || ["Site visit scheduled", "Negotiation"].includes(r.status)));
+    && (queue !== "visit" || ["Site visit requested", "Site visit scheduled", "Negotiation"].includes(r.status)));
   if (!data.items.length) return <Empty title="No leads in this market">Leads for your projects show up here when buyers enquire or partners refer them.</Empty>;
   const csv = `/api/builder/leads.csv${qs({ city: data.city, locality, status, queue })}`;
   return (
@@ -96,13 +98,13 @@ function Pipeline({ data }: { data: LeadsData }) {
             {shown.map((r) => (
               <tr key={r.id}>
                 <td><b>{r.buyer_name}</b><div className="muted small">{r.locality} · {r.configuration} · {r.timeline}</div></td>
-                <td>{r.project}</td>
+                <td>{r.project}{r.visit_when && <div className="muted small">{r.visit_when}</div>}</td>
                 <td>{r.budget}</td>
                 <td><span className="bw-status">{r.status}</span>{r.followup_due && <> <Badge tone="bad">Follow-up due</Badge></>}</td>
                 <td>{r.next_action}</td>
                 <td>{r.sample ? <Badge tone="gen">Sample lead</Badge> : r.source}</td>
                 <td>{when(r.last_activity, false)}</td>
-                <td><Button size="sm" onClick={() => setOpen(r)}>Work this lead</Button></td>
+                <td>{r.request_id ? <Link className="btn btn-secondary btn-sm" to={r.request_url!}>Open request</Link> : <Button size="sm" onClick={() => setOpen(r)}>Work this lead</Button>}</td>
               </tr>
             ))}
           </tbody>

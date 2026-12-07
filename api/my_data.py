@@ -65,15 +65,7 @@ def export(user: User = Depends(current_user), session: Session = Depends(db)) -
 
 @router.post("/me/delete")
 def delete_account(response: Response, user: User = Depends(current_user), session: Session = Depends(db)) -> dict:
-    import account_roles
-    from fastapi import HTTPException
-    account_roles.lock_changes(session)
-    session.refresh(user)
-    if user.role == "admin" and not account_roles.other_admins(session, user.id):
-        session.rollback()
-        raise HTTPException(409, "Keep another registered admin before deleting this admin account.")
     user_id = user.id
-    previous_role = user.role
     for table, column in _links():
         if table.name in SHARED:
             scrub = CONTACT_COLUMNS.get(table.name)
@@ -86,11 +78,6 @@ def delete_account(response: Response, user: User = Depends(current_user), sessi
         session.execute(delete(table).where(column == user_id))
     session.execute(update(User).where(User.id == user_id).values(
         name="Deleted account", email=f"deleted-{user_id}@deleted.propclue.invalid", city="", locality="", role="buyer"))
-    if previous_role != "buyer":
-        session.add(AuditLog(actor_id=user_id, action="account_role_changed", detail=json.dumps({
-            "actor_id": user_id, "actor_name": "Deleted account", "target_user_id": user_id,
-            "target_name": "Deleted account", "from_role": previous_role, "to_role": "buyer",
-            "reason": "Account deleted by its owner", "builder_id": None})))
     session.add(AuditLog(actor_id=user_id, action="account_deleted", detail="{}"))
     session.commit()
     response.delete_cookie(COOKIE, path="/")

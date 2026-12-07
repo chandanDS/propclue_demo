@@ -110,7 +110,9 @@ class ProjectClaimTests(unittest.TestCase):
         claim = self.claim()
         self.assertEqual(self.builder.get("/api/builder/leads").json()["items"], [])
         self.assertEqual(self.decide(claim, workspace=project).status_code, 200)
-        self.assertEqual([r["id"] for r in self.builder.get("/api/builder/leads").json()["items"]], [lead])
+        items = self.builder.get("/api/builder/leads").json()["items"]
+        self.assertEqual([r["id"] for r in items if not r.get("request_id")], [lead])
+        self.assertEqual([r["buyer_name"] for r in items if r.get("request_id")], ["Buyer for project 55"])
         self.assertEqual(self.sibling.get("/api/builder/leads").json()["items"], [])
         self.assertEqual(self.other.get("/api/builder/leads?builder_id=1").json()["items"], [])
         csv = self.builder.get("/api/builder/leads.csv").text
@@ -168,9 +170,10 @@ class ProjectClaimTests(unittest.TestCase):
                 "builder_company": "Review Builder"}
         response = self.buyer.post("/api/auth/signup", json=body, headers=HEADERS)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["user"]["role"], "buyer")
-        self.assertIsNone(response.json()["user"]["builder"])
-        self.assertEqual(self.buyer.get("/api/builder/enquiries").status_code, 403)
+        self.assertEqual(response.json()["user"]["role"], "builder")
+        self.assertNotIn(response.json()["user"]["builder"]["id"], (1, 2))
+        self.assertEqual(self.buyer.get("/api/builder/enquiries").json()["items"], [])
+        self.assertEqual(self.buyer.get("/api/builder/leads").json()["items"], [])
 
     def test_stand_ins_only_in_explicit_demo_mode(self):
         with self.factory() as session:

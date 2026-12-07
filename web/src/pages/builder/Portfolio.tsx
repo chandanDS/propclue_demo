@@ -23,7 +23,7 @@ interface Summary {
   campaigns: { live: number; simulated_enquiries: number };
   counts: { projects: number; leads: number };
 }
-interface Listings { items: Listing[]; stand_in_note: string | null; blank: Listing["data"]; options: ListingOptions }
+interface Listings { items: Listing[]; stand_in_note: string | null; blank: Listing["data"]; options: ListingOptions; demo_mode?: boolean }
 
 function trend(now: number, before: number): string {
   if (!now && !before) return "No change on the 30 days before";
@@ -43,6 +43,9 @@ export default function Portfolio() {
   const [editing, setEditing] = useState<Listing | "new" | null>(null);
   const { run, busy } = useAct([["builder", "listings"]]);
   const s = summary.data;
+  const approved = listings.data?.items.filter((item) => item.review.has_approved_version) ?? [];
+  const demoProjects = listings.data?.items.filter((item) => listings.data.demo_mode && item.review.legacy_catalogue) ?? [];
+  const submissions = listings.data?.items.filter((item) => !item.review.has_approved_version && !demoProjects.includes(item)) ?? [];
 
   return (
     <AppShell>
@@ -55,11 +58,11 @@ export default function Portfolio() {
             onChange={(e) => setProject(e.target.value ? Number(e.target.value) : "")} />}
         </div>
       )}>
-        {s ? `${s.builder.name} · ${s.city || "No market yet"}. ${plural(s.counts.projects, "project")} in this market.` : "Your projects, follow-ups and buyer interest in one place."}
+        {s ? `${s.builder.name} · ${plural(approved.length, "approved project")}${demoProjects.length ? ` · ${plural(demoProjects.length, "catalogue demo project")}` : ""}.` : "Your projects, follow-ups and buyer interest in one place."}
       </PageTitle>
 
       {summary.isPending ? <Spinner label="Loading your portfolio" /> : summary.isError ? <ErrorNote error={summary.error} /> : !s!.projects.length ? (
-        <Empty title="No projects in this market">{s!.cities.length ? "Pick another market at the top to see your projects." : "When your company's projects are in PropClue, they show up here."}</Empty>
+        !approved.length && !demoProjects.length ? <Empty title="No approved projects yet">Add a project below and submit it for admin review. Approved projects appear in your portfolio; drafts and pending submissions stay separate.</Empty> : null
       ) : (
         <>
           <div className="bw-tiles">
@@ -99,7 +102,7 @@ export default function Portfolio() {
           <section className="stack">
             <div className="bw-section-head">
               <div>
-                <h2>Your listings</h2>
+                <h2>Projects and submissions</h2>
                 <Link className="link" to="/builder/projects">Claim catalogue projects and check your assignments →</Link>
                 <p className="muted">Submit new listings and edits for PropClue review. Buyers see the last approved version until your changes are approved.</p>
               </div>
@@ -111,9 +114,12 @@ export default function Portfolio() {
                   {listings.data.items.filter((i) => i.review.live).length} of {listings.data.items.length} projects are live for buyers.
                   {listings.data.stand_in_note && ` ${listings.data.stand_in_note}`}
                 </p>
-                {!listings.data.items.length ? <Empty title="No listings yet">Use Add a project to create your first listing.</Empty> : (
-                  <div className="grid-cards">
-                    {listings.data.items.map((item) => (
+                {[...(demoProjects.length ? [{ title: "Catalogue demo projects", items: demoProjects, empty: "" }] : []),
+                  { title: "Approved portfolio", items: approved, empty: "Projects appear here after PropClue admin approves them." },
+                  { title: "Drafts and submissions", items: submissions, empty: "No drafts or projects awaiting their first approval." }].map((group) => (
+                  <section className="stack" key={group.title}><h3>{group.title}</h3>
+                  {!group.items.length ? <p className="muted">{group.empty}</p> : <div className="grid-cards">
+                    {group.items.map((item) => (
                       <Card key={item.id} className="bw-listing">
                         <div className="bw-cover" style={item.cover ? { backgroundImage: `url("${item.cover}")` } : undefined}>
                           <Badge tone={item.review.live ? "good" : "neutral"}>{item.review.live ? "Live version available" : "Hidden from buyers"}</Badge>
@@ -121,8 +127,8 @@ export default function Portfolio() {
                         </div>
                         <div className="bw-listing-body">
                           <b>{item.name}</b>
-                          <div><Badge tone={item.review.status === "approved" ? "good" : item.review.status === "sent_back" ? "bad" : "warn"}>
-                            {({ pending: "Awaiting review", approved: "Approved", sent_back: "Sent back", superseded: "Draft changes", draft: "Draft" } as Record<string, string>)[item.review.status] ?? "Draft"}
+                          <div><Badge tone={item.review.status === "approved" ? "good" : ["sent_back", "rejected"].includes(item.review.status) ? "bad" : "warn"}>
+                            {({ pending: "Awaiting review", approved: "Approved", rejected: "Rejected", sent_back: "Sent back", superseded: "Draft changes", draft: "Draft" } as Record<string, string>)[item.review.status] ?? "Draft"}
                           </Badge></div>
                           {item.review.note && <p className="bw-files-note"><b>Staff note: </b>{item.review.note}</p>}
                           {item.review.live && item.review.status !== "approved" && <small className="muted">Your edits are not live. Buyers still see the previous version.</small>}
@@ -146,8 +152,8 @@ export default function Portfolio() {
                         </div>
                       </Card>
                     ))}
-                  </div>
-                )}
+                  </div>}</section>
+                ))}
               </>
             )}
           </section>

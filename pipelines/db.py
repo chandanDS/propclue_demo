@@ -183,7 +183,10 @@ def engine(url: str | None = None) -> Engine:
 
 @lru_cache(maxsize=4)
 def _engine(url: str) -> Engine:
-    return create_engine(url, pool_pre_ping=True, future=True)
+    # A missing optional map database must not hold buyer requests until the OS TCP timeout.
+    args = {"connect_timeout": 3} if make_url(url).get_backend_name() == "postgresql" else {}
+    return create_engine(url, pool_pre_ping=True, future=True,
+                         **({"pool_timeout": 3, "connect_args": args} if args else {}))
 
 
 def ensure_database(url: str | None = None) -> None:

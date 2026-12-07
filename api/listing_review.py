@@ -123,6 +123,9 @@ def submit_review(session, item, actor, state=None):
     session.add(revision)
     session.flush()
     session.add(AuditLog(actor_id=actor.id, action="listing_submitted", detail=f"Listing {item.id}, revision {revision.id}"))
+    for admin_id in session.scalars(select(User.id).where(User.role == "admin")):
+        enquiries.notify(session, admin_id, f"Project awaiting review: {item.name}",
+                         "Check the project details and documents, then approve or reject with comments.", "admin/reviews")
     return revision
 
 
@@ -134,7 +137,7 @@ def review(session, revision, actor, decision, note):
         submitter = session.get(User, revision.submitted_by)
         if not owner or not owns_catalogue(session, item.builder_id, item.listing_id) or (submitter.role != "admin" and submitter.id != owner):
             raise HTTPException(409, "The submitting account no longer has a confirmed claim for this project.")
-    if decision == "sent_back" and not note.strip():
+    if decision in {"sent_back", "rejected"} and not note.strip():
         raise HTTPException(400, "Add a note explaining what the builder needs to change.")
     if decision == "approved":
         documents(session, json.loads(revision.data_json), item.builder_id)
@@ -150,7 +153,7 @@ def review(session, revision, actor, decision, note):
         state.approved_revision_id = revision.id
         state.visible = True
         item.status = "Active"
-    outcome = "approved" if decision == "approved" else "sent back"
+    outcome = {"approved": "approved", "sent_back": "sent back", "rejected": "rejected"}[decision]
     name = json.loads(revision.data_json).get("name", item.name)
     enquiries.notify(session, revision.submitted_by, f"{name}: {outcome}", note.strip() or "Your listing is now live for buyers.", "builder/portfolio")
     session.add(AuditLog(actor_id=actor.id, action=f"listing_{decision}", detail=f"Listing {item.id}, revision {revision.id}: {note.strip()}"))

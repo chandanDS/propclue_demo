@@ -133,6 +133,8 @@ button { font: inherit; color: inherit; }
 .segmented { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface-2); padding: 3px; border-radius: 10px; }
 .segmented button { border: 0; background: none; padding: 6px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .segmented button[aria-checked="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+.auth-account-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.auth-account-tabs button { padding: 7px 3px; font-size: 12px; }
 .toggle { display: flex; gap: 10px; align-items: flex-start; padding: 6px 4px; border-radius: 8px; cursor: pointer; }
 .toggle:hover { background: var(--surface-2); }
 .toggle input { accent-color: var(--accent); width: 16px; height: 16px; margin-top: 2px; }

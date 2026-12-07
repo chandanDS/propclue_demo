@@ -70,6 +70,23 @@ PROPCLUE_SHOW_RESET_LINKS = "1"   # show password reset links on screen, since e
 
 Or create your own account from the sign-up screen.
 
+For a local demo without a reachable catalogue database, add these settings to the ignored
+`.env.local` file in the project root and restart the API:
+
+```dotenv
+PROPCLUE_DEMO_MODE=1
+PROPCLUE_SOURCE_SNAPSHOT=seed/propclue_catalogue.sql.gz
+PROPCLUE_LOCAL_ASSETS_DIR=data/test-uploads
+```
+
+This reads the bundled public catalogue snapshot and enables labelled sample builder
+requests and campaigns. It does not copy accounts or activity from the hosted demo.
+Builder-created projects still require admin review before publication. Explicit process
+environment settings take priority; `PROPCLUE_DEMO_MODE=0` disables snapshot/demo access.
+`PROPCLUE_LOCAL_ASSETS_DIR` enables local test uploads when no GCS bucket is configured.
+Files retain the same owner, admin and approved-publication access checks. Keep the upload
+directory when restarting the API; these files are local and are not synced to the hosted demo.
+
 ### Sample project data
 
 `deploy/scripts/fill_demo_listings.py` fills empty project fields with plausible sample
@@ -107,7 +124,7 @@ For a self-hosted deployment that runs the app and both source databases togethe
 
 ### Accounts
 
-People sign up with their name, email and a password. Every new account is a buyer. Only an existing admin can grant builder or admin access through Account roles. Passwords are hashed with bcrypt, the scheme the earlier PropClue backend used. After sign-up, a short step asks for the buyer's market and an opt-in (unticked by default) for activity tracking. Admin accounts cannot be created from the sign-up screen.
+People sign up with their name, email and a password. Signup offers Buyer, Builder and Channel Partner account types; builders receive a new private workspace. Passwords are hashed with bcrypt, the scheme the earlier PropClue backend used. After sign-up, a short step asks for the buyer's market and an opt-in (unticked by default) for activity tracking. Admin accounts cannot be created from the sign-up screen.
 
 The React Forgot password flow queues a single-use reset email expiring after 30 minutes. It does not log or display reset links. Configure the transactional sender and worker described in docs/transactional-email.md. The older Streamlit-only preview setting is not used by the React API.
 
@@ -134,7 +151,7 @@ DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST:5432/propclue"
 - Builder inventory workspace separates Available, Reserved, and Sold sample units. Every row shows source, update time, and verification status; buyers see the same unit-level demo register on the project profile.
 - Project evidence register shows source, source reference, check time, and verification status for RERA, title/EC, Khata, tax, technical/occupancy, bank approval, and price. All current rows are `Not connected` and `Unverified` until an authorized provider is integrated.
 - Sign-in checks passwords, but there is no email verification, sign-in persistence across browser refreshes, or production access control review yet. Use synthetic data only.
-- First-time sign-up always creates a buyer, including in demo mode. Only an existing admin can grant builder or admin access. Preconfigured synthetic demo accounts remain separate from public sign-up.
+- First-time sign-up supports buyer, builder and channel partner accounts. Admin access is not available through public signup. Preconfigured synthetic demo accounts remain separate from public sign-up.
 - Channel partner workspace supports consent-confirmed referrals into the assigned builder's project pipeline. Buyers can later sign in with the referred email to track the request. Partner referrals appear in the builder's lead queue with partner attribution and activity history.
 - Live database view with active listings and published localities from PostgreSQL plus a matching locality intelligence document from MongoDB. Remaining demo market and builder workflow modules are marked as demo data.
 - Live market Map Explorer with pan/zoom, centroid-based radius search, listing-price and property-type filters, click-through locality details, and up-to-four-area comparison using PostgreSQL and MongoDB indicators. HSR Layout includes an isolated synthetic parcel/building overlay labeled `zoomedin_demo`; the builder acquisition map remains a labeled demo map.
@@ -251,8 +268,7 @@ record. Confirmed IDs restrict enquiries, notifications, listing edits and submi
 campaigns, leads, CSV exports and inventory updates. Admins can explicitly link an existing
 project workspace when its older leads and inventory belong to the claimed project;
 there is no automatic name-based migration. Without that link, older lead records remain hidden.
-New sign-ups are buyers. An existing admin grants builder access and creates the private
-workspace; users cannot join an existing company by selecting its name. Signing into a
+Builder sign-up creates a private workspace; users cannot join an existing company by selecting its name. Signing into a
 different account clears the previous account's cached data.
 
 `PROPCLUE_DEMO_MODE` is **off by default**. To enable the old name matching, stand-ins and sample
@@ -480,7 +496,35 @@ Validation: `python -m unittest tests.test_demand_measurement`, plus the existin
 Python regression suite, `cd web; npm test`, and `npm run build`.
 
 
+### T100 synthetic validation on localhost
+
+In explicit demo mode, Buyer demand opens the populated **Sample preview** by default.
+Select **Measured buyer activity** to inspect actual eligible activity. Outside demo
+mode the default remains measured; empty measured results never trigger sample fallback.
+
+Run `python -m demand_validation --report results.json` using the repository virtual
+environment. This creates `data/t100-validation.db`, separate from the application
+database, with synthetic consenting/non-consenting buyers and eight privacy/window
+scenarios. The command enables recording only in its own seeder process. In explicit
+demo mode, open **Builder → Buyer demand → Demand source → T100 synthetic validation**
+and select Bengaluru. The preview applies the real aggregation code, shows expected
+versus actual results, and labels all figures **Sample**. Its reporting date is fixed
+to the seed date so the scenarios remain reproducible. No email or request jobs are
+created. Choose a different `PROPCLUE_DEMAND_VALIDATION_DB` to create a fresh fixture.
+
+Landing-page and map autocomplete locality/project selections now record search
+interest for eligible signed-in buyers with analytics consent. Typing, city selections
+and demo activity do not record measured demand. Repeated actions deduplicate;
+today's real activity is eligible from the next UTC day.
+
 ### T14 account security
+
+For local Phase J validation, T14 can be deferred using
+`powershell -ExecutionPolicy Bypass -File .\deploy\local\start-phase-j.ps1`.
+This localhost-only mode keeps existing password sign-in, restores 14-day access sessions,
+and disables T14 refresh tokens and attempt limits. Add `-EnableT14` to that command to
+restore T14. Deployment defaults remain secure. See the temporary-deferral section in
+`docs/authentication-security.md`.
 
 See [authentication security](docs/authentication-security.md). Set a private
 `PROPCLUE_AUTH_SECRET` (at least 32 random bytes) before API startup; local development may
@@ -489,18 +533,3 @@ rotating refresh tokens, and ordinary logout/password reset revoke every device.
 and password-reset endpoints enforce ten attempts per rolling minute with shared database
 counters. Existing long-lived cookies are invalidated by this change. OIDC/provider selection
 with Amar has not been assumed; this implementation secures the existing account system.
-
-
-### Admin-granted roles (P55/P56)
-
-New sign-ups always receive the buyer role, including legacy clients sending role/company
-fields. Existing admins use **Admin → Account roles** to grant builder or admin access,
-record a reason, and inspect who changed each role and when. Grants revoke the target's
-access and refresh sessions; the account must sign in again. Builder grants create a private
-workspace and never assign catalogue projects by name. Project claims still need staff
-confirmation, and listing content edits still need approval before buyers can see them.
-
-Production startup does not seed synthetic privileged identities, and demo reset/credential
-helpers require explicit `PROPCLUE_DEMO_MODE=1`. Existing trusted admins remain available;
-there is no public first-admin or email-based promotion endpoint. See
-[account role controls](docs/account-roles.md) for the workflow and regression tests.

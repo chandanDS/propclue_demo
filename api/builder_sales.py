@@ -22,7 +22,7 @@ from builder_workflow import campaign_audience
 from database import (AuditLog, Builder, Campaign, ChannelPartnerProfile, ConsentRecord, Lead, LeadActivity, Project,
                       ProjectInventory, User)
 
-from .builder_common import builder_leads, catalog, city_labels, followup_due, iso, public_lead, the_builder
+from .builder_common import builder_leads, catalog, city_labels, followup_due, iso, public_lead, request_leads, the_builder
 from .deps import db, role
 from project_access import demo_mode, owns_workflow, workflow_ids
 from .models import BuilderCampaignOwner
@@ -49,21 +49,29 @@ def _num(value) -> float | None:
 
 
 @router.get("/builder/demand")
-def demand(market: str = Query("", max_length=60), source: str = "measured",
+def demand(market: str = Query("", max_length=60), source: str = "",
            user: User = Depends(BUILDER), session: Session = Depends(db)) -> dict:
     import demand_measurement as dm
+    import demand_validation as validation
+    # Demo workspaces open with a populated, explicitly labelled preview. Production
+    # always opens measured demand, including when there are no publishable groups.
+    source = source or ("sample" if demo_mode() else "measured")
     localities, listings, ok = catalog()
     if not ok:
         raise HTTPException(503, "Map data isn't available right now. Try again in a minute.")
-    if source not in {"measured", "sample"}:
+    if source not in {"measured", "sample", "validation"}:
         raise HTTPException(400, "Choose measured or sample demand.")
-    if source == "sample" and not demo_mode():
+    if source in {"sample", "validation"} and not demo_mode():
         raise HTTPException(403, "Sample demand is available only in explicit demo mode.")
     labels = city_labels(localities, listings)
     markets = sorted(labels, key=lambda s: labels[s].casefold())
     market = market if market in labels else ("bangalore" if "bangalore" in labels else (markets[0] if markets else ""))
     areas = localities[(localities["city_slug"] == market) & localities["latitude"].notna() & localities["longitude"].notna()]
-    measured = dm.aggregate(session, market, tuple(str(s) for s in areas["slug"]))
+    fixture = source == "validation"
+    try:
+        measured = validation.aggregate_fixture(market, tuple(str(s) for s in areas["slug"])) if fixture else dm.aggregate(session, market, tuple(str(s) for s in areas["slug"]))
+    except ValueError as error:
+        raise HTTPException(503, str(error)) from None
     figures = measured.pop("figures")
     if source == "sample":
         generated = bd.sample_demand(tuple((str(s), None, None, None) for s in areas["slug"]))
@@ -75,6 +83,8 @@ def demand(market: str = Query("", max_length=60), source: str = "measured",
             for key, n in counts.items():
                 combined[key] += n
         measured["totals"] = {key: {"min": n, "max": n, "label": str(n)} for key, n in combined.items()}
+    if fixture:
+        source = "sample"
     rows = []
     for area in areas.to_dict("records"):
         slug = str(area["slug"])
@@ -84,7 +94,8 @@ def demand(market: str = Query("", max_length=60), source: str = "measured",
     rows.sort(key=lambda r: (-r["counts"]["interest"]["min"], r["name"]))
     return {**measured, "markets": [{"slug": s, "label": labels[s]} for s in markets], "market": market,
             "source": source, "sample_available": demo_mode(), "areas": rows,
-            "note": ("Generated sample signals for demonstration. These are not real buyers." if source == "sample" else
+            "validation_available": demo_mode() and validation.fixture_path().is_file(), "validation_fixture": fixture,
+            "note": ("T100 synthetic validation dataset. These are not real buyers. The same privacy and aggregation rules as measured demand are applied to separate test data." if fixture else "Generated sample signals for demonstration. These are not real buyers." if source == "sample" else
                      "Measured from consenting, signed-in buyers since activity recording was enabled. Each buyer counts once "
                      "per area and signal in the last 30 completed UTC days. Saves include projects and areas; visits mean visit requests. "
                      "Searches use selected areas or exact area/project names, not broad result impressions. "
@@ -110,7 +121,10 @@ def _pick_city(session: Session, builder: Builder, user: User, city: str) -> tup
 def leads(city: str = Query("", max_length=40), builder_id: int | None = None, user: User = Depends(BUILDER),
           session: Session = Depends(db)) -> dict:
     builder = the_builder(session, user, builder_id)
-    cities, city = _pick_city(session, builder, user, city)
+    requests = request_leads(session, builder)
+    cities = sorted(set(_lead_cities(session, builder)) | {r["city"] for r in requests})
+    city = city if city in cities else user.city if user.city in cities else cities[0] if cities else ""
+    requests = [r for r in requests if r["city"] == city]
     now = datetime.utcnow()
     records = builder_leads(session, builder.id, city) if city else []
     workflow = [r for r in records if not r["sample"]]
@@ -122,16 +136,22 @@ def leads(city: str = Query("", max_length=40), builder_id: int | None = None, u
             hours.append(max(0, (reply.created_at - start.created_at).total_seconds() / 3600))
     contacted = [r for r in workflow if any(a.action in {"Contact attempted", "Contacted"} for a in r["Activities"])]
     visited = [r for r in workflow if any(a.action in {"Site visit scheduled", "Site visit completed"} for a in r["Activities"])]
+    request_contacted = [r for r in requests if any(h["action"] in {"Contact attempted", "Contacted"} for h in r["history"])]
+    request_visited = [r for r in requests if any(h["status"] in {"Site visit scheduled", "Site visit completed"} for h in r["history"])]
+    for record in request_contacted:
+        start = record["history"][0]
+        reply = next(h for h in record["history"] if h["action"] in {"Contact attempted", "Contacted"})
+        hours.append(max(0, (datetime.fromisoformat(reply["at"]) - datetime.fromisoformat(start["at"])).total_seconds() / 3600))
     return {
         "builder": {"id": builder.id, "name": builder.name}, "cities": cities, "city": city,
-        "items": sorted([public_lead(r, now) for r in records], key=lambda r: r["last_activity"] or "", reverse=True),
+        "items": sorted([public_lead(r, now) for r in records] + requests, key=lambda r: r["last_activity"] or "", reverse=True),
         "metrics": {
-            "workflow": len(workflow), "first_response_hours": round(sum(hours) / len(hours), 1) if hours else None,
-            "visits": sum(r["status"] in {"Site visit scheduled", "Site visit completed"} for r in workflow),
-            "bookings": sum(r["status"] == "Booked" for r in workflow),
-            "closed": sum(r["status"] in {"Closed - lost", "Closed - cancelled"} for r in workflow),
-            "contacted": len(contacted), "contacted_to_visit": sum(r in visited for r in contacted),
-            "visited": len(visited), "visit_to_booking": sum(r["status"] == "Booked" for r in visited),
+            "workflow": len(workflow) + len(requests), "first_response_hours": round(sum(hours) / len(hours), 1) if hours else None,
+            "visits": sum(r["status"] in {"Site visit scheduled", "Site visit completed"} for r in workflow + requests),
+            "bookings": sum(r["status"] == "Booked" for r in workflow + requests),
+            "closed": sum(r["status"] in {"Closed - lost", "Closed - cancelled"} for r in workflow + requests),
+            "contacted": len(contacted) + len(request_contacted), "contacted_to_visit": sum(r in visited for r in contacted) + sum(r in request_visited for r in request_contacted),
+            "visited": len(visited) + len(request_visited), "visit_to_booking": sum(r["status"] == "Booked" for r in visited + request_visited),
         },
         "options": {"statuses": LEAD_STATUSES, "actions": LEAD_ACTIONS},
     }

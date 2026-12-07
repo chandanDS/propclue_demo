@@ -18,6 +18,3 @@ router.include_router(site_insights.router)
 router.include_router(listing_review_routes.router)
 router.include_router(project_claims.router)
 router.include_router(listing_assets.router)
-
-from . import admin_accounts
-router.include_router(admin_accounts.router)

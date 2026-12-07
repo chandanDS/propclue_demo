@@ -55,6 +55,9 @@ def _mongo_client(uri: str):
 def _load_catalog_rows(schema_version: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Fetch published localities and active listings without writing to either source."""
     del schema_version  # Included in the cache key to invalidate older row shapes.
+    from catalogue_snapshot import configured
+    if snapshot := configured():
+        return snapshot.catalogue()
     engine = _pg_engine(_pg_url())
     with engine.connect() as connection:
         localities = pd.read_sql(text("""
@@ -137,6 +140,10 @@ def load_catalog() -> tuple[pd.DataFrame, pd.DataFrame]:
 @st.cache_data(ttl=120)
 def load_builder_directory(city_slug: str) -> pd.DataFrame:
     """Read builder directory context for one market; no profile data is written."""
+    from catalogue_snapshot import configured
+    if snapshot := configured():
+        rows = [r for r in snapshot.tables["top_builders"] if r["city_slug"] == city_slug]
+        return pd.DataFrame(rows).sort_values(["rank", "builder_name"]) if rows else pd.DataFrame()
     engine = _pg_engine(_pg_url())
     with engine.connect() as connection:
         try:
@@ -154,6 +161,9 @@ def load_builder_directory(city_slug: str) -> pd.DataFrame:
 
 def _area_dna_from_postgres(slug: str, mongodb_id: str) -> tuple[bool, dict[str, Any] | None]:
     """Read area_dna from PostgreSQL. Returns (table_exists, document)."""
+    from catalogue_snapshot import configured
+    if snapshot := configured():
+        return True, snapshot.dna(slug, mongodb_id)
     engine = _pg_engine(_pg_url())
     with engine.connect() as connection:
         exists = connection.execute(text("SELECT to_regclass('public.area_dna_documents') IS NOT NULL")).scalar()
@@ -179,6 +189,9 @@ def load_cover_images() -> dict[int, str]:
     The URLs point at PropClue's Supabase storage. Set PROPCLUE_MEDIA_BASE_URL to serve the
     same paths from somewhere else, for example after moving the files to your own bucket.
     """
+    from catalogue_snapshot import configured
+    if snapshot := configured():
+        return {key: urls[0] for key, urls in snapshot.photos().items()}
     engine = _pg_engine(_pg_url())
     with engine.connect() as connection:
         if not connection.execute(text("SELECT to_regclass('public.listing_images') IS NOT NULL")).scalar():
@@ -194,6 +207,9 @@ def load_cover_images() -> dict[int, str]:
 @st.cache_data(ttl=300)
 def load_listing_photos() -> dict[int, list[str]]:
     """Every photo per listing, cover first. Empty if the table is missing."""
+    from catalogue_snapshot import configured
+    if snapshot := configured():
+        return snapshot.photos()
     engine = _pg_engine(_pg_url())
     with engine.connect() as connection:
         if not connection.execute(text("SELECT to_regclass('public.listing_images') IS NOT NULL")).scalar():
@@ -214,6 +230,9 @@ def load_area_highlights(slugs: tuple[str, ...]) -> dict[str, dict[str, Any]]:
     """A few headline figures per area, for map hover cards. One query for all areas."""
     if not slugs:
         return {}
+    from catalogue_snapshot import configured
+    if snapshot := configured():
+        return snapshot.highlights(slugs)
     engine = _pg_engine(_pg_url())
     with engine.connect() as connection:
         if not connection.execute(text("SELECT to_regclass('public.area_dna_documents') IS NOT NULL")).scalar():

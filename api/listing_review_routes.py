@@ -36,7 +36,7 @@ def revision_json(session, revision):
 
 
 @router.get("/admin/listing-reviews")
-def queue(status: str = Query("pending", pattern="^(pending|approved|sent_back|all)$"),
+def queue(status: str = Query("pending", pattern="^(pending|approved|sent_back|rejected|all)$"),
           user: User = Depends(ADMIN), session: Session = Depends(db)):
     query = select(ListingRevision)
     if status != "all":
@@ -46,7 +46,7 @@ def queue(status: str = Query("pending", pattern="^(pending|approved|sent_back|a
 
 
 class Decision(BaseModel):
-    decision: str = Field(pattern="^(approved|sent_back)$")
+    decision: str = Field(pattern="^(approved|sent_back|rejected)$")
     note: str = Field("", max_length=2000)
     rera_checked: bool = False
     documents_checked: bool = False

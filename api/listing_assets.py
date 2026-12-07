@@ -7,11 +7,12 @@ from io import BytesIO
 from pathlib import PureWindowsPath
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select
 
 from portfolio_editor import DOCUMENTS, PortfolioListing
 from . import asset_storage, listing_review
+from .asset_storage import LOCAL_BUCKET
 from .builder_common import the_builder
 from .deps import db, optional_user, role
 from .models import ListingAsset, ListingPublication, ListingRevision
@@ -223,6 +224,13 @@ def readable(asset_id, user, session):
 @router.get("/listing-assets/{asset_id}")
 def download(asset_id: str, user=Depends(optional_user), session=Depends(db)):
     asset = readable(asset_id, user, session)
+    if asset.bucket == LOCAL_BUCKET:
+        path = asset_storage.local_path(asset.object_name)
+        if not path.is_file():
+            raise HTTPException(404, "File not found.")
+        return FileResponse(path, media_type=asset.content_type, filename=asset.filename,
+            content_disposition_type="inline" if asset.kind == "photos" else "attachment",
+            headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
     try:
         url = asset_storage.signed_url(asset)
     except HTTPException:

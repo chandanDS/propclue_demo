@@ -70,6 +70,11 @@ async def _auth_throttled(_request, exc):
 
 @app.middleware("http")
 async def _private_responses(request: Request, call_next):
+    from auth_security import t14_enabled
+    if not t14_enabled():
+        client = request.client.host if request.client else ""
+        if client not in {"127.0.0.1", "::1"} or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            return JSONResponse({"error": "The deferred T14 build is available on localhost only."}, status_code=403)
     response = await call_next(request)
     if request.url.path.startswith(("/api/auth/", "/api/me", "/api/builder", "/api/admin", "/api/partner")) or request.cookies.get("pc_session"):
         if "no-store" not in response.headers.get("Cache-Control", "").lower():
@@ -123,8 +128,9 @@ async def _error(_request, exc: StarletteHTTPException):
 def _warm() -> None:
     """Build the map's cached layers in the background, so the first visitor after a restart
     doesn't wait for them."""
-    from auth_security import signing_secret
-    signing_secret()  # Fail before database setup or background workers when authentication is unconfigured.
+    from auth_security import signing_secret, t14_enabled
+    if t14_enabled():
+        signing_secret()  # Validate production authentication before any database work.
     import threading
     from .deps import ensure_tables
     ensure_tables()

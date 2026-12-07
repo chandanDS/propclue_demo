@@ -171,7 +171,67 @@ class DemandTests(unittest.TestCase):
             self.assertEqual(self.builder.get("/api/builder/demand?source=sample").status_code, 403)
             self.assertEqual(self.builder.get("/api/builder/demand?source=other").status_code, 400)
             with patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"}):
+                default = self.builder.get("/api/builder/demand").json()
+                self.assertEqual(default["source"], "sample")
+                self.assertTrue(default["areas"])
+                explicit = self.builder.get("/api/builder/demand?source=measured").json()
+                self.assertEqual(explicit["source"], "measured")
+                self.assertEqual(explicit["areas"], [])
                 sample = self.builder.get("/api/builder/demand?source=sample").json()
                 self.assertEqual(sample["source"], "sample")
                 self.assertTrue(sample["areas"])
             self.assertEqual(self.buyer.get("/api/builder/demand").status_code, 403)
+
+    def test_autocomplete_selection_resolves_area_on_server_and_deduplicates(self):
+        data = {"areas": {"a": {"name": "Hebbal", "city_slug": "bangalore"}}, "items": []}
+        item = {"city_slug": "bangalore", "area_slug": "a", "area_note": None}
+        with self.factory() as session:
+            session.add(ConsentRecord(user_id=3, purpose="analytics", granted=True)); session.commit()
+        with patch.object(buyer, "_catalogue", return_value=data), patch.object(buyer, "_listing", return_value=item):
+            for body in ({"kind": "locality", "id": "a", "city": "delhi"}, {"kind": "locality", "id": "a"}, {"kind": "project", "id": "listing-55"}):
+                result = self.buyer.post("/api/me/demand/selection", headers=HEADERS, json=body)
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertTrue(result.json()["recorded"])
+            with self.factory() as session:
+                rows = session.scalars(select(BuyerAreaActivity)).all()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual((rows[0].city_slug, rows[0].area_slug, rows[0].kind), ("bangalore", "a", "searches"))
+            item["area_note"] = "Approximate match"
+            self.assertFalse(self.buyer.post("/api/me/demand/selection", headers=HEADERS, json={"kind": "project", "id": "listing-55"}).json()["recorded"])
+
+    def test_autocomplete_selection_requires_consent_and_never_measures_demo_activity(self):
+        data = {"areas": {"a": {"name": "Hebbal", "city_slug": "bangalore"}}, "items": []}
+        with patch.object(buyer, "_catalogue", return_value=data):
+            body = {"kind": "locality", "id": "a"}
+            self.assertFalse(self.buyer.post("/api/me/demand/selection", headers=HEADERS, json=body).json()["recorded"])
+            with self.factory() as session:
+                session.add(ConsentRecord(user_id=3, purpose="analytics", granted=True)); session.commit()
+            with patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"}):
+                self.assertFalse(self.buyer.post("/api/me/demand/selection", headers=HEADERS, json=body).json()["recorded"])
+        with self.factory() as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(BuyerAreaActivity)), 0)
+
+    def test_synthetic_validation_is_labelled_sample_and_isolated_from_real_demand(self):
+        import tempfile
+        from pathlib import Path
+        import demand_validation as validation
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fixture.db"
+            validation.seed(path)
+            localities = pd.DataFrame([{"slug": "bangalore-"+slug, "name": name, "city_slug": "bangalore", "city": "Bengaluru", "latitude": 13.0, "longitude": 77.6} for slug, name in validation.AREAS.items()])
+            with patch.object(validation, "fixture_path", return_value=path), patch.object(builder_sales, "catalog", return_value=(localities, pd.DataFrame(columns=["city_slug"]), True)):
+                self.assertEqual(self.builder.get("/api/builder/demand?source=validation").status_code, 403)
+                with patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1"}):
+                    response = self.builder.get("/api/builder/demand?source=validation")
+                    self.assertEqual(response.status_code, 200, response.text)
+                    result = response.json()
+                    self.assertEqual(result["source"], "sample")
+                    self.assertTrue(result["validation_fixture"])
+                    self.assertEqual(len(result["validation_cases"]), 8)
+                    self.assertTrue(all(case["passed"] for case in result["validation_cases"]))
+                    self.assertEqual(len(result["areas"]), 3)
+                    self.assertEqual(result["totals"]["interest"]["label"], "20–29")
+                    self.assertEqual(result["totals"]["visits"]["label"], "10–19")
+                    self.assertNotIn("t100.invalid", response.text)
+                with self.factory() as session:
+                    self.assertEqual(session.scalar(select(func.count()).select_from(BuyerAreaActivity)), 0)

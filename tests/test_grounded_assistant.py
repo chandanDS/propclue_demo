@@ -172,3 +172,33 @@ class PublicContextTests(unittest.TestCase):
             self.assertFalse(any(r["id"] == "test-area" for r in rows))
             rows, _ = qa.records("Test Area", city="Bengaluru", bbox=[0, 0, 1, 1])
             self.assertTrue(any(r["id"] == "test-area" for r in rows))
+
+    def test_locality_facts_are_scoped_before_pipeline_query(self):
+        features = [{"properties": {"id": name, "name": name, "city": city},
+                     "geometry": {"coordinates": [77.6, 12.9]}} for name, city in (("local", "Bangalore"), ("other", "Mumbai"))]
+        with patch.object(geo, "localities", return_value={"features": features}), patch.object(geo, "_current", return_value={}) as current:
+            selected, _ = qa.locality_context("Bengaluru", None, None, [])
+            self.assertEqual([f["properties"]["id"] for f in selected], ["local"])
+            current.assert_called_once_with("locality", ["local"])
+
+
+class OfflineAssistantTests(unittest.TestCase):
+    def test_snapshot_context_never_connects_to_optional_pipeline(self):
+        from api import buyer_data
+        from pipelines import db
+        with patch.dict("os.environ", {"PROPCLUE_DEMO_MODE": "1", "PROPCLUE_SOURCE_SNAPSHOT": "seed/propclue_catalogue.sql.gz", "PROPCLUE_DATA_DATABASE_URL": ""}), \
+                patch.object(db, "engine", side_effect=AssertionError("Offline context must not connect to Postgres")):
+            self.assertEqual(buyer_data._pipeline(), ({}, {}))
+            features, facts = qa.locality_context("Bengaluru", None, None, [])
+            whitefield = facts["bangalore-whitefield"]["price_psf"]
+            self.assertEqual(whitefield["value"], 13000)
+            self.assertEqual(whitefield["method"], "generated")
+            self.assertIn("snapshot", whitefield["source"])
+            self.assertTrue(features)
+
+    def test_pipeline_connection_wait_is_bounded(self):
+        from pipelines import db
+        with patch.object(db, "create_engine") as create:
+            db._engine.__wrapped__("postgresql+psycopg://user:password@localhost:5433/test")
+            self.assertEqual(create.call_args.kwargs["connect_args"]["connect_timeout"], 3)
+            self.assertEqual(create.call_args.kwargs["pool_timeout"], 3)

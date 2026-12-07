@@ -114,6 +114,27 @@ def measure_search(body: DemandSearchIn, user: User = Depends(buyer), session: S
     return {"recorded": True}
 
 
+class DemandSelectionIn(BaseModel):
+    kind: str = Field(pattern="^(locality|project)$")
+    id: str = Field(min_length=1, max_length=160)
+
+
+@router.post("/me/demand/selection")
+def measure_selection(body: DemandSelectionIn, user: User = Depends(buyer), session: Session = Depends(db)) -> dict:
+    """Resolve the selected public entity on the server, never trust client-supplied area metadata."""
+    recorded = False
+    if body.kind == "locality":
+        area = _catalogue()["areas"].get(body.id)
+        if area:
+            recorded = demand_events.record(session, user, area.get("city_slug"), body.id, "searches")
+    else:
+        import re
+        if match := re.fullmatch(r"listing-(-?\d+)", body.id):
+            recorded = demand_events.record_listing(session, user, _listing(int(match[1])), "searches")
+    session.commit()
+    return {"recorded": bool(recorded)}
+
+
 # ---------- favourites ----------
 
 @router.put("/me/favourites/{listing_id}")

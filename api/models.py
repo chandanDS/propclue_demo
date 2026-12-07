@@ -113,7 +113,7 @@ class ListingBuyerControls(Base):
 
 
 class ListingAsset(Base):
-    """Metadata only; object bytes live in a private GCS bucket."""
+    """Metadata only; bytes live in GCS or explicitly configured local test storage."""
     __tablename__ = "listing_assets"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     listing_id: Mapped[int] = mapped_column(ForeignKey("portfolio_listings.id"), index=True)

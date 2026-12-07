@@ -20,6 +20,19 @@ function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Demand /></QueryClientProvider>);
 }
+it("lets the server choose the populated demo default while keeping measured selectable", async () => {
+  vi.mocked(http.get).mockImplementation(async (url: string) => ({ ...base, sample_available: true,
+    source: url.includes("source=measured") ? "measured" : "sample",
+    areas: url.includes("source=measured") ? [] : [{ slug: "a", name: "Hebbal", lat: 13, lon: 77,
+      counts: { ...empty, interest: count } }] }));
+  show();
+  expect((await screen.findByTestId("map-points")).textContent).toContain("Sample");
+  expect(http.get).toHaveBeenCalledWith(expect.stringContaining("source="));
+  expect((screen.getByLabelText("Demand source") as HTMLSelectElement).value).toBe("sample");
+  fireEvent.change(screen.getByLabelText("Demand source"), { target: { value: "measured" } });
+  await screen.findByText(/No publishable/);
+  expect(screen.queryByTestId("map-points")).toBeNull();
+});
 it("keeps an empty measured market truthful without automatic sample fallback", async () => {
   show();
   await screen.findByText(/No publishable/);
@@ -46,4 +59,18 @@ it("labels samples only after an explicit preview selection", async () => {
   fireEvent.change(await screen.findByLabelText("Demand source"), { target: { value: "sample" } });
   await waitFor(() => expect(http.get).toHaveBeenLastCalledWith(expect.stringContaining("source=sample")));
   expect((await screen.findAllByText("Sample")).length).toBeGreaterThan(0);
+});
+it("shows the isolated validation results as sample demand", async () => {
+  vi.mocked(http.get).mockImplementation(async (url: string) => ({ ...base, sample_available: true, validation_available: true,
+    ...(url.includes("source=validation") ? { source: "sample", validation_fixture: true,
+      synthetic_buyers: 71, validation_as_of: "2026-12-07", validation_cases: [{ slug: "a", name: "Hebbal",
+        scenario: "Repeated actions must not inflate counts", expected: empty, actual: empty, passed: true }] } : {}) }));
+  show();
+  fireEvent.change(await screen.findByLabelText("Demand source"), { target: { value: "validation" } });
+  await screen.findByText("T100 validation results");
+  expect(screen.getByText(/71 synthetic buyers/)).toBeTruthy();
+  expect(screen.getByText("Pass")).toBeTruthy();
+  expect(screen.getAllByText("Sample").length).toBeGreaterThan(0);
+  expect((screen.getByLabelText("Demand source") as HTMLSelectElement).value).toBe("validation");
+  expect(http.get).toHaveBeenLastCalledWith(expect.stringContaining("source=validation"));
 });

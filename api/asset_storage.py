@@ -1,14 +1,39 @@
-"""Private GCS objects. No credentials, public ACLs or filesystem fallback."""
+"""Private GCS objects, with opt-in filesystem storage for local demo testing."""
 import os
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import HTTPException
+
+LOCAL_BUCKET = "local-test-assets"
+
+
+def local_root():
+    from app_config import demo_mode, local_setting
+    value = local_setting("PROPCLUE_LOCAL_ASSETS_DIR")
+    if not demo_mode() or not value:
+        raise HTTPException(503, "Local test file storage is not enabled.")
+    path = Path(value)
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parents[1] / path
+    return path.resolve()
+
+
+def local_path(name):
+    root = local_root()
+    path = (root / name).resolve()
+    if path == root or not path.is_relative_to(root):
+        raise HTTPException(400, "Invalid file storage path.")
+    return path
 
 
 def bucket_name():
     value = os.getenv("PROPCLUE_ASSETS_BUCKET", "").strip()
     if not value:
+        from app_config import demo_mode, local_setting
+        if demo_mode() and local_setting("PROPCLUE_LOCAL_ASSETS_DIR"):
+            return LOCAL_BUCKET
         raise HTTPException(503, "File storage is not configured. Ask the deployment administrator to connect the GCS bucket.")
     return value
 
@@ -19,6 +44,12 @@ def client():
 
 
 def upload(bucket, name, content, mime):
+    if bucket == LOCAL_BUCKET:
+        path = local_path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as handle:
+            handle.write(content)
+        return "1"
     blob = client().bucket(bucket).blob(name)
     blob.cache_control = "private, no-store"
     blob.upload_from_string(content, content_type=mime, if_generation_match=0, timeout=60)
@@ -26,6 +57,9 @@ def upload(bucket, name, content, mime):
 
 
 def delete(asset):
+    if asset.bucket == LOCAL_BUCKET:
+        local_path(asset.object_name).unlink(missing_ok=True)
+        return
     from google.api_core.exceptions import NotFound
     try:
         client().bucket(asset.bucket).blob(asset.object_name, generation=int(asset.generation)).delete(
@@ -35,6 +69,8 @@ def delete(asset):
 
 
 def open_reader(asset):
+    if asset.bucket == LOCAL_BUCKET:
+        return local_path(asset.object_name).open("rb")
     return client().bucket(asset.bucket).blob(asset.object_name, generation=int(asset.generation)).open(
         "rb", chunk_size=1024 * 1024, timeout=30, if_generation_match=int(asset.generation))
 

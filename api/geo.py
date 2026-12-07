@@ -30,6 +30,12 @@ LEVELS = ("country", "state", "district", "corporation", "ward")
 _RANK = {source: i for i, source in enumerate(PRECEDENCE)}
 
 
+def _offline_snapshot():
+    from app_config import local_setting
+    from catalogue_snapshot import configured
+    return configured() if not local_setting("PROPCLUE_DATA_DATABASE_URL") else None
+
+
 def cached(seconds: int) -> Callable:
     """Keep a result in memory for a while. The data changes hourly at most.
 
@@ -92,6 +98,8 @@ def _point(lat, lon) -> dict | None:
 
 def _current(entity_type: str, ids: list[str] | None = None) -> dict[str, dict[str, dict]]:
     """Best current value per field, by source precedence, for every entity of a type."""
+    if entity_type == "locality" and (snapshot := _offline_snapshot()):
+        return snapshot.locality_facts(ids)
     sql = ("SELECT entity_id, field, value, method, source_id, as_of FROM obs.facts "
            "WHERE entity_type = :t AND is_current")
     params: dict[str, Any] = {"t": entity_type}
@@ -152,6 +160,8 @@ def fields(entity: str, facts: dict[str, dict]) -> list[dict]:
 
 @cached(900)
 def places(level: str) -> dict:
+    if _offline_snapshot():
+        return _collection([])  # The catalogue has centres, not administrative boundaries.
     rows = _rows("SELECT e.entity_id, e.name, e.geometry, e.attrs, s.figures FROM core.entities e "
                  "LEFT JOIN mart.place_summary s ON s.place_id = e.entity_id "
                  "WHERE e.entity_type = 'place' AND e.attrs->>'level' = :l ORDER BY e.name", l=level)
@@ -175,6 +185,12 @@ def display_name(name: str | None) -> str | None:
 
 @cached(900)
 def _place_index() -> dict[str, dict]:
+    if snapshot := _offline_snapshot():
+        return {"catalogue-city-" + row["slug"]: {"id": "catalogue-city-" + row["slug"],
+            "name": display_name(row["name"]), "level": "corporation", "parent": None,
+            "lat": float(row["center_lat"]) if row["center_lat"] else None,
+            "lon": float(row["center_lng"]) if row["center_lng"] else None}
+            for row in snapshot.tables["cities"]}
     rows = _rows("SELECT entity_id, name, attrs->>'level' AS level, attrs->>'parent' AS parent, lat, lon "
                  "FROM core.entities WHERE entity_type = 'place'")
     return {r.entity_id: {"id": r.entity_id, "name": display_name(r.name), "level": r.level, "parent": r.parent,
@@ -193,6 +209,13 @@ def place_chain(place_id: str | None) -> list[dict]:
 
 @cached(300)
 def place(place_id: str) -> dict | None:
+    if _offline_snapshot():
+        item = _place_index().get(place_id)
+        if not item:
+            return None
+        return {**item, "bbox": None, "chain": [], "children": [], "counts": {},
+                "median_locality_price_psf": None, "fields": fields("place", {}), "updated_at": None,
+                "localities": [], "projects": []}
     rows = _rows("SELECT e.entity_id, e.name, e.geometry, e.attrs, s.figures, s.updated_at "
                  "FROM core.entities e LEFT JOIN mart.place_summary s ON s.place_id = e.entity_id "
                  "WHERE e.entity_type = 'place' AND e.entity_id = :id", id=place_id)
@@ -252,6 +275,8 @@ def _area_ids() -> set[str]:
 @cached(600)
 def localities() -> dict:
     """Locality centres. Used for labels, search and localities that have no area yet."""
+    if snapshot := _offline_snapshot():
+        return _collection(snapshot.locality_features())
     rows = _rows("SELECT entity_id, name, lat, lon, place_id, attrs FROM core.entities "
                  "WHERE entity_type = 'locality' AND lat IS NOT NULL")
     facts, areas = _current("locality"), _area_ids()
@@ -261,6 +286,8 @@ def localities() -> dict:
 
 @cached(600)
 def locality_areas() -> dict:
+    if _offline_snapshot():
+        return _collection([])
     """Locality areas drawn by the pipelines (estimated until official shapes exist)."""
     rows = _rows("SELECT e.entity_id, e.name, e.place_id, e.attrs, a.geometry FROM mart.locality_area a "
                  "JOIN core.entities e ON e.entity_type = 'locality' AND e.entity_id = a.locality_id")
@@ -270,6 +297,16 @@ def locality_areas() -> dict:
 
 
 def locality(locality_id: str) -> dict | None:
+    if snapshot := _offline_snapshot():
+        feature = next((f for f in localities()["features"] if f["id"] == locality_id), None)
+        if feature is None:
+            return None
+        from . import buyer_data
+        lon, lat = feature["geometry"]["coordinates"]
+        return {"id": locality_id, "name": feature["properties"]["name"], "lat": lat, "lon": lon,
+                "chain": [], "fields": fields("locality", snapshot.locality_facts([locality_id]).get(locality_id, {})),
+                "boundary": None, "projects": [{"id": f"listing-{p['id']}", "name": p["name"]}
+                    for p in buyer_data.catalogue()["items"] if p.get("area_slug") == locality_id]}
     rows = _rows("SELECT entity_id, name, lat, lon, place_id FROM core.entities "
                  "WHERE entity_type = 'locality' AND entity_id = :id", id=locality_id)
     if not rows:
@@ -317,6 +354,8 @@ def _projects() -> dict:
 
 def projects() -> dict:
     from .public_projects import features
+    if _offline_snapshot():
+        return features(_collection([]))
     try:
         base = _projects()
     except Exception:
@@ -349,6 +388,8 @@ def project(project_id: str) -> dict | None:
 
 @cached(900)
 def metro() -> dict:
+    if _offline_snapshot():
+        return _collection([])
     rows = _rows("SELECT entity_id, name, lat, lon, attrs FROM core.entities "
                  "WHERE entity_type = 'metro_station' AND lat IS NOT NULL")
     # OpenStreetMap routes often list platforms rather than the station, so most stations
@@ -376,6 +417,8 @@ def metro() -> dict:
 
 @cached(900)
 def metro_lines() -> dict:
+    if _offline_snapshot():
+        return _collection([])
     rows = _rows("SELECT entity_id, name, geometry, attrs FROM core.entities "
                  "WHERE entity_type = 'metro_line' AND geometry IS NOT NULL")
     return _collection([_feature(r.entity_id, r.geometry, {
@@ -497,17 +540,23 @@ def surroundings(lat: float, lon: float, radius_km: float = SURROUND_KM) -> dict
 
 # ---------- search ----------
 
-def _search_index() -> list[dict]:
+@cached(600)
+def _area_search_index() -> list[dict]:
     items = []
     for p in _place_index().values():
         if p["level"] in ("state", "district", "corporation", "ward"):
             parent = _place_index().get(p["parent"] or "", {}).get("name")
             items.append({"id": p["id"], "kind": p["level"], "name": p["name"], "hint": parent,
                           "lat": p["lat"], "lon": p["lon"]})
-    city = {k: (v.get("city") or {}).get("value") for k, v in _current("locality").items()}
-    for r in _rows("SELECT entity_id, name, lat, lon FROM core.entities WHERE entity_type = 'locality' AND lat IS NOT NULL"):
-        items.append({"id": r.entity_id, "kind": "locality", "name": r.name, "hint": city.get(r.entity_id),
-                      "lat": r.lat, "lon": r.lon})
+    for feature in localities()["features"]:
+        lon, lat = feature["geometry"]["coordinates"]
+        props = feature["properties"]
+        items.append({"id": props["id"], "kind": "locality", "name": props["name"], "hint": props.get("city"), "lat": lat, "lon": lon})
+    return items
+
+
+def _search_index() -> list[dict]:
+    items = [dict(item) for item in _area_search_index()]
     for f in projects()["features"]:
         lon, lat = f["geometry"]["coordinates"]
         p = f["properties"]
@@ -520,7 +569,8 @@ def _search_index() -> list[dict]:
 
 
 def _norm(value: str | None) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (value or "").casefold()).strip()
+    normal = re.sub(r"[^a-z0-9]+", " ", (value or "").casefold()).strip()
+    return re.sub(r"\bbangalore\b", "bengaluru", normal)
 
 
 _KIND_ORDER = {"state": 0, "district": 1, "corporation": 2, "locality": 3, "ward": 4, "project": 5}
@@ -553,7 +603,7 @@ def methods() -> dict[str, str]:
 
 
 def clear_caches() -> None:
-    for fn in (places, _place_index, place, area_amenities, localities, locality_areas, _area_ids, _projects, metro, metro_lines, coverage):
+    for fn in (places, _place_index, place, area_amenities, localities, locality_areas, _area_ids, _area_search_index, _projects, metro, metro_lines, coverage):
         fn.clear()  # type: ignore[attr-defined]
 
 
@@ -563,6 +613,10 @@ def dumps(value: Any) -> str:
 
 @cached(600)
 def coverage() -> dict:
+    if snapshot := _offline_snapshot():
+        areas, listings = snapshot.catalogue()
+        return {"states": 0, "districts": 0, "wards": 0, "localities": len(areas), "projects": len(listings),
+                "places_nearby": 0, "metro_stations": 0}
     counts = dict(_rows("SELECT CASE WHEN entity_type = 'place' THEN 'place_' || (attrs->>'level') ELSE entity_type END, "
                         "count(*) FROM core.entities GROUP BY 1"))
     return {"states": counts.get("place_state", 0), "districts": counts.get("place_district", 0),

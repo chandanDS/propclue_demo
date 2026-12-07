@@ -96,6 +96,10 @@ def _list(value: Any) -> list:
 
 def _pipeline() -> tuple[dict[str, tuple[float, float] | None], dict[str, dict]]:
     """Project ids in the pipeline (with their point when known) and worked-out nearby places."""
+    from catalogue_snapshot import configured
+    from app_config import local_setting
+    if configured() and not local_setting("PROPCLUE_DATA_DATABASE_URL"):
+        return {}, {}  # Offline demo: no pipeline is configured; do not probe an absent Postgres.
     try:
         from pipelines import db
         with db.engine().connect() as conn:

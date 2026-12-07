@@ -33,7 +33,7 @@ def eligible(session, user):
 def record(session, user, city, area, kind, *, now=None):
     """Flush within caller's transaction, deduplicated even across concurrent requests."""
     if demo_mode() or not city or not area or kind not in KINDS or not eligible(session, user):
-        return
+        return False
     day = (now or datetime.now(timezone.utc)).date()
     values = dict(user_id=user.id, city_slug=city, area_slug=area, kind=kind, day=day)
     # Native upsert prevents concurrent tabs from breaking the business transaction.
@@ -47,12 +47,14 @@ def record(session, user, city, area, kind, *, now=None):
     else:
         raise RuntimeError("Demand activity requires SQLite or PostgreSQL")
     session.execute(delete(BuyerAreaActivity).where(BuyerAreaActivity.day < day - timedelta(days=90)))
+    return True
 
 
 def record_listing(session, user, item, kind):
     # buyer_data flags approximate area matches; those must not become measured locations.
     if not item.get("area_note"):
-        record(session, user, item.get("city_slug"), item.get("area_slug"), kind)
+        return record(session, user, item.get("city_slug"), item.get("area_slug"), kind)
+    return False
 
 
 def search_areas(data, city, areas, query):

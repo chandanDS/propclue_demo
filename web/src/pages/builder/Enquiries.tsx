@@ -3,6 +3,7 @@ import { CareHistory } from "../../ui/CareHistory";
 // The builder's enquiries board: buyer requests moved along the sales workflow. Ported from
 // builder_ui.py render_builder_enquiries. Each step tells the buyer in PropClue. Nothing else is sent.
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { http } from "../../lib/http";
 import { AppShell, PageTitle } from "../../shell/AppShell";
@@ -34,11 +35,13 @@ type Filter = "all" | "visit" | "enquiry";
 type Dialog = { kind: "book" | "lost" | "care"; item: Enquiry } | null;
 
 export default function Enquiries() {
+  const [params, setParams] = useSearchParams();
+  const requestId = params.get("request");
   const q = useQuery({ queryKey: KEY, queryFn: () => http.get<Board>("/api/builder/enquiries"), refetchInterval: 30_000 });
   const [filter, setFilter] = useState<Filter>("all");
   const [dialog, setDialog] = useState<Dialog>(null);
-  const { run, busy } = useAct([KEY]);
-  const shown = useMemo(() => (q.data?.items ?? []).filter((i) => filter === "all" || i.kind === filter), [q.data, filter]);
+  const { run, busy } = useAct([KEY, ["builder", "leads"]]);
+  const shown = useMemo(() => (q.data?.items ?? []).filter((i) => (filter === "all" || i.kind === filter) && (!requestId || String(i.id) === requestId)), [q.data, filter, requestId]);
 
   const advance = (item: Enquiry, body: object = {}) =>
     run(`next-${item.id}`, () => http.post<{ told: string }>(`/api/builder/enquiries/${item.id}/advance`, body),
@@ -65,6 +68,7 @@ export default function Enquiries() {
             <Segmented label="Show" value={filter} onChange={setFilter}
               options={[["all", "All"], ["visit", "Site visits"], ["enquiry", "Enquiries"]]} />
           </div>
+          {requestId && <p className="muted small">{shown.length ? `Showing request #${requestId}.` : "This request is not available on your board."} <Button tone="ghost" size="sm" onClick={() => setParams(p => { p.delete("request"); return p; })}>Show all requests</Button></p>}
           {!q.data.items.length ? (
             <Empty title="No requests yet">Requests for your confirmed projects appear here. Claim your projects from Your projects and wait for staff confirmation.{q.data.demo_mode && " Use Add a sample request to try the demo workflow."}</Empty>
           ) : (
@@ -162,7 +166,7 @@ function BookVisit({ item, options, onClose, onBook, busy }: {
 
 function CloseLost({ item, reasons, onClose }: { item: Enquiry; reasons: string[]; onClose: () => void }) {
   const [reason, setReason] = useState(reasons[0]);
-  const { run, busy } = useAct([KEY]);
+  const { run, busy } = useAct([KEY, ["builder", "leads"]]);
   const go = async () => {
     const ok = await run("lost", () => http.post(`/api/builder/enquiries/${item.id}/close`, { reason }), `${item.contact_name} moved to Lost.`);
     if (ok) onClose();
@@ -179,7 +183,7 @@ function CloseLost({ item, reasons, onClose }: { item: Enquiry; reasons: string[
 }
 
 function CareDialog({ item, options, onClose }: { item: Enquiry; options: Board["options"]; onClose: () => void }) {
-  const { run, busy } = useAct([KEY]);
+  const { run, busy } = useAct([KEY, ["builder", "leads"]]);
   const [docs, setDocs] = useState(["Brochure", "Floor plans"]);
   const [channel, setChannel] = useState<"email" | "whatsapp">("email");
   const [cab, setCab] = useState(item.visitors <= 4 ? "Sedan" : "SUV");

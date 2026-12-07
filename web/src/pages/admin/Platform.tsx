@@ -54,7 +54,7 @@ export default function Platform() {
             </Card>
             <Card className="stack">
               <h2 className="card-title">Account access</h2>
-              <p className="muted">All new accounts are buyers. Use Account roles to grant builder or admin access and record why it was granted.</p>
+              <p className="muted">Buyers, builders and channel partners choose their account type at signup. Admins review project claims and listing changes.</p>
             </Card>
             <Card className="stack span-2">
               <h2 className="card-title">Recent audit activity</h2>

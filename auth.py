@@ -20,7 +20,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import AuditLog, Base, Builder, ChannelPartnerProfile, ConsentRecord, User
-from auth_security import AuthError, RateLimitExceeded, consume_attempt, digest as session_digest
+from auth_security import AuthError, RateLimitExceeded, consume_attempt, digest as session_digest, t14_enabled
 
 _DUMMY_HASH = bcrypt.hashpw(b"not-a-real-account-password", bcrypt.gensalt()).decode("ascii")
 MIN_PASSWORD_LENGTH = 8
@@ -28,7 +28,12 @@ RESET_TOKEN_LIFETIME = timedelta(minutes=30)
 # How long "keep me signed in" lasts on a device, and how often a visit is recorded.
 SESSION_LIFETIME = timedelta(hours=1)
 SESSION_TOUCH_EVERY = timedelta(minutes=10)
-SIGNUP_ROLES = {"Buyer": "buyer"}
+
+
+def session_lifetime():
+    return SESSION_LIFETIME if t14_enabled() else timedelta(days=14)
+
+SIGNUP_ROLES = {"Buyer": "buyer", "Builder": "builder", "Channel partner": "channel_partner"}
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Reserved test domains (RFC 2606 and 6761) and common throwaway inboxes. Favourites and search
 # history belong to the account, so it has to be an inbox the person can use.
@@ -134,8 +139,8 @@ def authenticate(db, email: str, password: str, *, commit: bool = True) -> User:
 
 def create_account(db, details: SignupDetails) -> User:
     """Create a user with a hashed password, or raise AuthError."""
-    # Public input, including legacy role/company fields, never grants privileges.
-    role = "buyer"
+    # Registration never grants catalogue ownership or admin access.
+    role = SIGNUP_ROLES.get(details.role_label, details.role_label if details.role_label in SIGNUP_ROLES.values() else "buyer")
     name = details.name.strip()
     email = normalise_email(details.email)
     if not name:
@@ -149,12 +154,34 @@ def create_account(db, details: SignupDetails) -> User:
     if db.scalar(select(User.id).where(User.email == email)):
         raise AuthError("An account with this email already exists. Sign in instead.")
 
-    user = User(role="buyer", name=name[:100], email=email, city="Bengaluru", builder_id=None)
-    db.add(user)
-    db.flush()
-    db.add(UserCredential(user_id=user.id, password_hash=hash_password(details.password)))
-    db.add(AuditLog(actor_id=user.id, action="sign_up", detail=json.dumps({"role": role})))
-    db.commit()
+    company = details.builder_company.strip()[:100]
+    if role == "builder" and not company:
+        raise AuthError("Enter your builder company name.")
+    try:
+        workspace = None
+        if role == "builder":
+            label, suffix = company, 1
+            while db.scalar(select(Builder.id).where(Builder.name == label)):
+                suffix += 1
+                label = f"{company} ({suffix})"
+            workspace = Builder(name=label, city="Bengaluru", segment="Registered workspace")
+            db.add(workspace)
+            db.flush()
+        user = User(role=role, name=name[:100], email=email, city="Bengaluru",
+                    builder_id=workspace.id if workspace else None)
+        db.add(user)
+        db.flush()
+        if role == "channel_partner":
+            db.add(ChannelPartnerProfile(user_id=user.id, company_name=details.partner_company.strip()[:120] or "Independent partner",
+                                         status="Pending approval"))
+        db.add(UserCredential(user_id=user.id, password_hash=hash_password(details.password)))
+        db.add(AuditLog(actor_id=user.id, action="sign_up", detail=json.dumps({"role": role})))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.scalar(select(User.id).where(User.email == email)):
+            raise AuthError("An account with this email already exists. Sign in instead.") from None
+        raise AuthError("We couldn't create your account. Please try again.") from None
     return user
 
 
@@ -235,7 +262,7 @@ def start_session(db, user: User, user_agent: str = "", *, commit: bool = True) 
     token = secrets.token_urlsafe(32)
     now = datetime.utcnow()
     db.add(UserSession(user_id=user.id, token_hash=session_digest(token), created_at=now, last_seen_at=now,
-                       expires_at=now + SESSION_LIFETIME, user_agent=(user_agent or "")[:200] or None))
+                       expires_at=now + session_lifetime(), user_agent=(user_agent or "")[:200] or None))
     db.flush()
     if commit:
         db.commit()
@@ -247,14 +274,14 @@ def session_user(db, token: str) -> User | None:
         return None
     row = db.scalar(select(UserSession).where(UserSession.token_hash == session_digest(token)))
     now = datetime.utcnow()
-    if not row or row.revoked_at or min(row.expires_at, row.created_at + SESSION_LIFETIME) <= now:
+    if not row or row.revoked_at or min(row.expires_at, row.created_at + session_lifetime()) <= now:
         return None
     if now - row.last_seen_at > SESSION_TOUCH_EVERY:
         row.last_seen_at = now
         db.commit()
     user = db.get(User, row.user_id)
     if user:
-        user._session_expires_at = min(row.expires_at, row.created_at + SESSION_LIFETIME).isoformat() + "Z"
+        user._session_expires_at = min(row.expires_at, row.created_at + session_lifetime()).isoformat() + "Z"
     return user
 
 
@@ -263,7 +290,11 @@ def end_session(db, token: str) -> None:
         return
     row = db.scalar(select(UserSession).where(UserSession.token_hash == session_digest(token)))
     if row:
-        end_all_sessions(db, row.user_id)
+        if t14_enabled():
+            end_all_sessions(db, row.user_id)
+        else:
+            row.revoked_at = datetime.utcnow()
+            db.commit()
 
 
 def end_all_sessions(db, user_id: int, reason: str = "signed_out_everywhere", *, commit: bool = True) -> int:

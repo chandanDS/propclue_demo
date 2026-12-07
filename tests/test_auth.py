@@ -70,14 +70,26 @@ class AuthTests(unittest.TestCase):
                 with self.assertRaises(auth.AuthError):
                     auth.create_account(db, bad)
 
-    def test_signup_role_and_workspace_input_cannot_grant_privileges(self):
+    def test_signup_roles_create_private_workspaces_and_pending_partners(self):
         with Session(self.engine) as db:
-            for i, label in enumerate(("Builder", "Admin", "Channel partner", "buyer")):
-                user = auth.create_account(db, details(role_label=label, email=f"role-{i}@propclue-qa.in", builder_id=1, builder_company="Untrusted workspace"))
-                self.assertEqual(user.role, "buyer")
-                self.assertIsNone(user.builder_id)
-            self.assertIsNone(db.scalar(select(ChannelPartnerProfile)))
-            self.assertEqual(len(db.scalars(select(Builder)).all()), 1)
+            for i, (label, role) in enumerate((("Builder", "builder"), ("Admin", "buyer"), ("Channel partner", "channel_partner"), ("buyer", "buyer"))):
+                user = auth.create_account(db, details(role_label=label, email=f"role-{i}@propclue-qa.in", builder_id=1, builder_company="Aster"))
+                self.assertEqual(user.role, role)
+                if role == "builder":
+                    self.assertNotEqual(user.builder_id, 1)
+                    self.assertEqual(db.get(Builder, user.builder_id).name, "Aster (2)")
+                else:
+                    self.assertIsNone(user.builder_id)
+            partner = db.scalar(select(ChannelPartnerProfile))
+            self.assertEqual(partner.status, "Pending approval")
+            self.assertIsNone(partner.builder_id)
+            self.assertEqual(len(db.scalars(select(Builder)).all()), 2)
+
+    def test_builder_signup_requires_company_without_leaving_partial_account(self):
+        with Session(self.engine) as db:
+            with self.assertRaisesRegex(auth.AuthError, "builder company"):
+                auth.create_account(db, details(role_label="builder"))
+            self.assertIsNone(db.scalar(select(User)))
 
     def test_signup_rejects_test_and_throwaway_domains(self):
         with Session(self.engine) as db:

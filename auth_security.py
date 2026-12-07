@@ -32,6 +32,15 @@ def local_secret():
     return dotenv_values(Path(__file__).resolve().parent / ".env.local").get("PROPCLUE_AUTH_SECRET", "")
 
 
+def t14_enabled():
+    """T14 stays enabled unless the local developer explicitly defers it.
+
+    The API blocks non-loopback clients/hosts while deferred. The local launcher
+    sets this process environment switch explicitly.
+    """
+    return os.environ.get("PROPCLUE_LOCAL_DEFER_T14") != "1"
+
+
 def signing_secret():
     value = os.environ.get("PROPCLUE_AUTH_SECRET")
     if value is None:
@@ -42,11 +51,17 @@ def signing_secret():
 
 
 def digest(value, purpose="session"):
+    if not t14_enabled():
+        # Match the pre-T14 opaque-session hash for the local Phase J demo.
+        message = value if purpose == "session" else purpose + ":" + value
+        return hashlib.sha256(message.encode("utf-8")).hexdigest()
     return hmac.new(signing_secret(), (purpose + ":" + value).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def consume_attempt(session, purpose, identity, *, now=None):
     """Ten attempts in any rolling 60 seconds. An upsert serializes workers on this key."""
+    if not t14_enabled():
+        return
     now = now or datetime.utcnow()
     key = digest(str(identity).strip().casefold(), "attempt:" + purpose)
     table = AuthAttemptBucket.__table__

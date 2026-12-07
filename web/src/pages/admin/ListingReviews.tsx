@@ -6,6 +6,7 @@ import { Badge, Button, Card, Checkbox, Empty, ErrorNote, Field, Input, Select, 
 import { useAct } from "../builder/components/useAct";
 import type { ListingData } from "../builder/components/ListingEditor";
 import { when } from "../buyer/components/data";
+import { ReviewValue, reviewLabel } from "./ReviewValue";
 import "../builder/builder.css";
 import "./reviews.css";
 
@@ -14,8 +15,7 @@ interface Review {
   documents: Record<string, { name: string; url: string }>; submitted_at: string; reviewed_at: string | null;
   reviewed_by: string | null; note: string; approved_data: ListingData | null; live: boolean;
 }
-const statuses: Record<string, string> = { pending: "Awaiting review", approved: "Approved", sent_back: "Sent back", superseded: "Replaced by builder" };
-const display = (value: unknown): string => value == null || value === "" ? "Not provided" : typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+const statuses: Record<string, string> = { pending: "Awaiting review", approved: "Approved", rejected: "Rejected", sent_back: "Sent back", superseded: "Replaced by builder" };
 
 export default function ListingReviews() {
   const [status, setStatus] = useState("pending");
@@ -29,7 +29,7 @@ export default function ListingReviews() {
     <div className="review-toolbar">
       <Input aria-label="Search reviews" placeholder="Search project, builder or RERA number" value={find} onChange={(e) => setFind(e.target.value)} />
       <Select aria-label="Review status" value={status} onChange={(e) => { setStatus(e.target.value); setSelected(null); }}
-        options={[["pending", "Awaiting review"], ["sent_back", "Sent back"], ["approved", "Approved"], ["all", "All submissions"]]} />
+        options={[["pending", "Awaiting review"], ["rejected", "Rejected"], ["sent_back", "Sent back"], ["approved", "Approved"], ["all", "All submissions"]]} />
     </div>
     {q.isPending ? <Spinner label="Loading review queue" /> : q.isError ? <ErrorNote error={q.error} /> : !rows.length ?
       <Empty title={status === "pending" ? "No listings waiting for review" : "No matching submissions"}>Builder submissions will appear here with their RERA details and documents.</Empty> :
@@ -52,7 +52,7 @@ function ReviewDetail({ item }: { item: Review }) {
   const changed = Object.keys(item.data).filter((key) => !["documents", "photos", "floor_plans", "model_3d", "brochure", "show_price", "take_visits", "take_enquiries"].includes(key)
     && (!item.approved_data || JSON.stringify(item.data[key]) !== JSON.stringify(item.approved_data[key])));
   const decide = (decision: string) => run(decision, () => http.post(`/api/admin/listing-reviews/${item.id}/decision`,
-    { decision, note, rera_checked: rera, documents_checked: documents }), decision === "approved" ? "Listing approved and published." : "Sent back to the builder with your note.");
+    { decision, note, rera_checked: rera, documents_checked: documents }), decision === "approved" ? "Listing approved and published." : "Listing rejected. Your comments have been sent to the builder.");
   return <Card className="stack review-detail">
     <div className="bw-section-head"><div><h2>{item.name}</h2><p className="muted">{item.builder} · Submission #{item.id}</p></div>
       <Badge tone={item.status === "approved" ? "good" : "warn"}>{statuses[item.status]}</Badge></div>
@@ -73,15 +73,15 @@ function ReviewDetail({ item }: { item: Review }) {
     })}
     <section className="stack tight"><h3>{item.approved_data ? "Changes from the last approved version" : "Submitted listing details"}</h3>
       {!changed.length ? <p className="muted">No detail changes. Check the submitted documents.</p> : <div className="table-wrap"><table className="table review-changes"><thead><tr><th>Detail</th>{item.approved_data && <th>Last approved</th>}<th>Submitted</th></tr></thead>
-        <tbody>{changed.map((key) => <tr key={key}><th>{key.replaceAll("_", " ")}</th>{item.approved_data && <td><pre>{display(item.approved_data[key])}</pre></td>}<td><pre>{display(item.data[key])}</pre></td></tr>)}</tbody></table></div>}
+        <tbody>{changed.map((key) => <tr key={key}><th scope="row">{reviewLabel(key)}</th>{item.approved_data && <td><ReviewValue value={item.approved_data[key]} /></td>}<td><ReviewValue value={item.data[key]} /></td></tr>)}</tbody></table></div>}
     </section>
     {item.status === "pending" ? <section className="stack">
       <h3>Review decision</h3>
       <Checkbox label="I checked the RERA number against the registration record" checked={rera} onChange={(e) => setRera(e.target.checked)} />
       <Checkbox label="I checked the supporting documents for this project" checked={documents} onChange={(e) => setDocuments(e.target.checked)} />
-      <Field label="Note to the builder" hint="Required when sending back. Explain exactly what needs to change."><Textarea rows={3} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></Field>
+      <Field label="Comments to the builder" hint="Required when rejecting. Explain exactly what needs to change before resubmission."><Textarea rows={3} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></Field>
       <div className="bw-row"><Button tone="primary" disabled={!rera || !documents || !!busy} busy={busy === "approved"} onClick={() => decide("approved")}>Approve and publish</Button>
-        <Button disabled={!note.trim() || !!busy} busy={busy === "sent_back"} onClick={() => decide("sent_back")}>Send back with note</Button></div>
+        <Button disabled={!note.trim() || !!busy} busy={busy === "rejected"} onClick={() => decide("rejected")}>Reject with comments</Button></div>
     </section> : <div className="review-public-note"><b>{statuses[item.status]}</b>{item.reviewed_by && <> by {item.reviewed_by}</>}{item.reviewed_at && <> · {when(item.reviewed_at, true)}</>}{item.note && <p>{item.note}</p>}</div>}
   </Card>;
 }

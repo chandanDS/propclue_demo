@@ -10,6 +10,7 @@ deploy/backups/
 deploy/data/
 data/raw/
 data/inbox/
+data/test-uploads/
 
 # Copied from npm dependencies by predev/prebuild.
 web/public/model-decoders/

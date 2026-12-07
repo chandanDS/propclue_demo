@@ -285,7 +285,7 @@ class GCSAdapterTests(unittest.TestCase):
     def test_unconfigured_bucket_has_actionable_error(self):
         from api import asset_storage
         from fastapi import HTTPException
-        with patch.dict("os.environ", {"PROPCLUE_ASSETS_BUCKET": ""}):
+        with patch.dict("os.environ", {"PROPCLUE_ASSETS_BUCKET": "", "PROPCLUE_DEMO_MODE": "0"}):
             with self.assertRaises(HTTPException) as exc:
                 asset_storage.bucket_name()
             self.assertEqual(exc.exception.status_code, 503)

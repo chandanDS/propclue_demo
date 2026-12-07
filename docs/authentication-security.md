@@ -1,5 +1,19 @@
 # T14 account and session security
 
+## Temporary local deferral
+
+T14 is deferred for local Phase J validation when the API process is launched with
+`PROPCLUE_LOCAL_DEFER_T14=1`. The implementation remains available for later activation.
+This restores 14-day opaque access sessions, ordinary sign-out on the current device,
+no rotating refresh token, no T14 attempt limiter, and no startup sign-in secret requirement.
+Existing password verification, account separation, role checks, generic reset replies,
+and password-reset revocation remain in place. Switching modes requires signing in again.
+
+The launcher sets this override for its API process; it has not been added to `.env.local`.
+While set, the API accepts only loopback clients using a localhost host. Bind both local
+servers to loopback. Remove the override and restart to restore T14; production defaults
+remain enabled. The local launcher is `deploy/local/start-phase-j.ps1`.
+
 ## Method and audit
 
 This build secures the existing PropClue email/password account system. It already stores

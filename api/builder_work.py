@@ -303,6 +303,7 @@ def listings(builder_id: int | None = None, user: User = Depends(BUILDER), sessi
     items = [i for i in items if owns_local_listing(session, i) and (i.listing_id is None or owns_catalogue(session, builder.id, i.listing_id))]
     stand_in = own_catalog_rows(builder)[1] if demo_mode() else False
     return {"items": [_listing(i, photos, activity, session) for i in items], "stand_in_note": enq.STAND_IN_NOTE if stand_in else None,
+            "demo_mode": demo_mode(),
             "blank": pe._prefill({}),
             "options": {"stages": pe.STAGES, "types": pe.TYPES, "amenities": pe.AMENITIES, "banks": pe.BANKS,
                         "documents": pe.DOCUMENTS, "configurations": ["1 BHK", "2 BHK", "2.5 BHK", "3 BHK", "3.5 BHK",

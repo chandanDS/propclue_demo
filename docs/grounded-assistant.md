@@ -27,6 +27,12 @@ Keep permissions `640` and owner `root:propclue-demo`. The updated API systemd c
 
 The backend uses HTTPS to the fixed Groq chat-completion endpoint, bounded output and request timeout, three simultaneous calls per API process, and twelve questions per client address per minute per process. Keep the existing reverse-proxy limits in front of the API. Multiple workers have independent limits. Provider quota/authentication/network errors are shown as service errors, rather than fabricated answers or false missing-data claims. No server-side conversation history is stored. Each turn is a standalone question; ask with the project/area name rather than relying on earlier pronouns.
 
+For an explicitly configured offline catalogue demo, project and locality evidence comes from
+the bundled snapshot without probing an unconfigured pipeline database. Snapshot provenance
+and generated-data labels remain attached. An explicitly configured pipeline takes precedence.
+Locality facts are fetched after city/project scope is applied. Pipeline database connection
+and pool waits are bounded to three seconds rather than the operating system's TCP timeout.
+
 ## Verification
 
 The supplied key authenticated successfully and the configured model was available. Live checks using an explicitly synthetic verification fixture selected the supplied price fact and declined an absent crime-rate figure. No account or lead data was sent in that verification.

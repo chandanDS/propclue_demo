@@ -122,6 +122,36 @@ def in_scope(city, bbox, actual_city, point):
     return True
 
 
+def locality_context(city, bbox, listing_id, projects):
+    """Scope locality reads before fetching facts; offline demos never probe the pipeline."""
+    from . import geo
+    from catalogue_snapshot import configured
+    from app_config import local_setting
+    snapshot = configured() if not local_setting("PROPCLUE_DATA_DATABASE_URL") else None
+    if snapshot:
+        areas, _ = snapshot.catalogue()
+        features = [{"properties": {"id": row["slug"], "name": row["name"], "city": row["city"]},
+                     "geometry": {"coordinates": [row["longitude"], row["latitude"]]}}
+                    for row in areas.to_dict("records") if valid_number(row["latitude"]) and valid_number(row["longitude"])]
+    else:
+        features = geo.localities()["features"]
+    area_ids = {p.get("area_id") for p in projects}
+    features = [f for f in features if (
+        f["properties"]["id"] in area_ids if listing_id is not None else
+        in_scope(city, bbox, f["properties"].get("city"), list(reversed(f["geometry"]["coordinates"]))))]
+    ids = [f["properties"]["id"] for f in features]
+    if not snapshot:
+        return features, geo._current("locality", ids) if ids else {}
+    highlights = snapshot.highlights(ids)
+    current = {}
+    for slug, row in highlights.items():
+        method = "generated" if "ai_generated" in (row.get("data_sources") or []) else "catalogue, unverified"
+        current[slug] = {field: {"value": row.get(key), "source": "bundled PropClue catalogue snapshot", "method": method}
+                         for field, key in (("price_psf", "price_psf"), ("score_connectivity", "connectivity"),
+                                            ("score_lifestyle", "lifestyle"), ("rental_yield", "rental_yield"))}
+    return features, current
+
+
 def records(question, *, city="", bbox=None, workplace=None, listing_id=None):
     """Canonical buyer data only: excludes drafts, hidden prices and private account data."""
     from . import buyer_data, geo
@@ -160,9 +190,7 @@ def records(question, *, city="", bbox=None, workplace=None, listing_id=None):
             "href": f"/projects/{p['id']}", "facts": facts, "search": " ".join(str(p.get(k, "")) for k in ("builder", "locality", "amenities", "banks")),
             "price": p.get("price_min"), "area_id": p.get("area_slug")})
     try:
-        features = geo.localities()["features"]
-        ids = [f["properties"]["id"] for f in features if listing_id is None or any(p.get("area_id") == f["properties"]["id"] for p in result)]
-        current = geo._current("locality", ids) if ids else {}
+        features, current = locality_context(city, bbox, listing_id, result)
     except Exception:
         features, current = [], {}
         issues.append("Locality data is unavailable right now.")
@@ -179,7 +207,7 @@ def records(question, *, city="", bbox=None, workplace=None, listing_id=None):
             fact = current.get(props["id"], {}).get(key)
             # Provenance must travel with figures. A missing provenance entry is not inferred.
             facts.append({"key": key, "field": label, "value": clean_value(fact.get("value")) if fact else None,
-                "source": "PropClue locality pipeline / " + str(fact.get("source") or "source not recorded") if fact else "PropClue locality pipeline (not available)",
+                "source": "PropClue locality data / " + str(fact.get("source") or "source not recorded") if fact else "PropClue locality data (not available)",
                 "method": str(fact.get("method") or "unverified") if fact else "not available"})
         result.append({"id": props["id"], "name": props["name"], "kind": "locality", "point": [lat, lon], "facts": facts,
             "href": "/map?at=" + quote("locality:" + props["id"], safe=""), "search": props.get("city") or "",

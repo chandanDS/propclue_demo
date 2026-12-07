@@ -191,6 +191,39 @@ def public_lead(record: dict, now: datetime | None = None) -> dict:
     return out
 
 
+def request_leads(session: Session, builder: Builder) -> list[dict]:
+    """Project-page requests are leads too; keep their existing enquiry workflow authoritative."""
+    import care_services
+    from builder_ui import REPLY_WITHIN
+    from portfolio_editor import PortfolioListing
+    statuses = {"Requested": "Site visit requested", "Confirmed": "Site visit scheduled",
+                "Visit done": "Site visit completed", "Details shared": "Qualified", enq.CLOSED: "Closed - lost"}
+    result = []
+    for request in enq.builder_requests(session, builder):
+        if "(sample)" in request.contact_name:
+            continue
+        listing = session.get(PortfolioListing, -request.listing_id) if request.listing_id < 0 else None
+        data = json.loads(listing.data_json or "{}") if listing and listing.builder_id == builder.id else {}
+        status = statuses.get(request.status, request.status)
+        history = [{"at": iso(event.created_at), "action": "Buyer enquiry submitted" if event.actor == "buyer" else statuses.get(event.status_after, event.status_after),
+                    "status": statuses.get(event.status_after, event.status_after), "note": event.note,
+                    "visit_at": None, "due_at": None} for event in enq.events(session, request.id)]
+        contact = care_services.contact_allowed(session, request.buyer_id)
+        step = enq.next_step(request)
+        result.append({"id": -request.id, "request_id": request.id, "request_url": f"/builder?request={request.id}",
+            "ref": f"REQ-{request.id:06d}", "buyer_name": request.contact_name,
+            "city": {"Bangalore": "Bengaluru", "bangalore": "Bengaluru", "bengaluru": "Bengaluru"}.get(data.get("city") or builder.city, data.get("city") or builder.city), "locality": request.locality, "budget": "Not provided",
+            "configuration": "Not provided", "timeline": "Not provided", "project": request.project_name,
+            "intent": "Not scored", "last_activity": iso(request.updated_at), "marketing_eligible": False,
+            "status": status, "owner": "Your team", "next_action": step.action if step else "Review request history",
+            "source": "Buyer site visit request" if request.kind == "visit" else "Buyer enquiry",
+            "sample": False, "contact_preference": "Request contact details" if contact else "Contact paused",
+            "contact_email": request.email if contact else "Not shared", "requested_documents": "",
+            "followup_due": request.status in {"New", "Requested"} and datetime.utcnow() - request.created_at > REPLY_WITHIN, "history": history,
+            "visit_when": enq.when_text(request) if request.visit_date else None})
+    return result
+
+
 def own_catalog_rows(builder: Builder) -> tuple[pd.DataFrame, bool]:
     _, listings, _ = catalog()
     own, stand_in = enq.own_listings(listings, builder)

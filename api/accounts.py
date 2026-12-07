@@ -32,12 +32,16 @@ class SignIn(BaseModel):
     email: str = Field(max_length=180)
     password: str = Field(max_length=200)
     keep: bool = True
+    role: str | None = Field(None, pattern="^(buyer|builder|channel_partner|admin)$")
 
 
 class SignUp(BaseModel):
     name: str = Field(max_length=100)
     email: str = Field(max_length=180)
     password: str = Field(max_length=200)
+    role: str = Field("buyer", max_length=30)
+    builder_company: str = Field("", max_length=100)
+    partner_company: str = Field("", max_length=120)
 
 
 class Forgot(BaseModel):
@@ -55,7 +59,7 @@ class Profile(BaseModel):
 
 def _set_cookie(request: Request, response: Response, token: str, keep: bool, refresh: str | None = None) -> None:
     response.set_cookie(COOKIE, token, httponly=True, secure=secure_request(request), samesite="lax", path="/",
-                        max_age=int(auth.SESSION_LIFETIME.total_seconds()) if keep else None)
+                        max_age=int(auth.session_lifetime().total_seconds()) if keep else None)
     if refresh:
         response.set_cookie(REFRESH_COOKIE, refresh, httponly=True, secure=secure_request(request), samesite="lax",
                             path="/api", max_age=int(auth_sessions.REFRESH_LIFETIME.total_seconds()))
@@ -70,7 +74,7 @@ def _clear_cookies(response):
 
 def _login(session, request, response, user, keep):
     access = auth.start_session(session, user, request.headers.get("user-agent", ""), commit=False)
-    refresh = auth_sessions.issue(session, user, access) if keep else None
+    refresh = auth_sessions.issue(session, user, access) if keep and auth.t14_enabled() else None
     session.commit()
     _set_cookie(request, response, access, keep, refresh)
     auth.session_user(session, access)
@@ -106,7 +110,7 @@ def _fail(error: auth.AuthError) -> HTTPException:
 @router.get("/me")
 def me(request: Request, user: User | None = Depends(optional_user), session: Session = Depends(db)) -> dict:
     return {"user": _me(session, user) if user else None,
-            "can_refresh": not user and bool(request.cookies.get(REFRESH_COOKIE))}
+            "can_refresh": auth.t14_enabled() and not user and bool(request.cookies.get(REFRESH_COOKIE))}
 
 
 @router.post("/auth/signin", dependencies=[Depends(signin_limit)])
@@ -115,13 +119,16 @@ def sign_in(body: SignIn, request: Request, response: Response, session: Session
         user = auth.authenticate(session, body.email, body.password, commit=False)
     except auth.AuthError as error:
         raise _fail(error)
+    if body.role is not None and user.role != body.role:
+        raise HTTPException(403, "This account does not have access to the selected workspace. Choose your account type or contact a PropClue admin.")
     return _login(session, request, response, user, body.keep)
 
 
 @router.post("/auth/signup", dependencies=[Depends(signup_limit)])
 def sign_up(body: SignUp, request: Request, response: Response, session: Session = Depends(db)) -> dict:
     try:
-        user = auth.create_account(session, auth.SignupDetails("Buyer", body.name, body.email, body.password))
+        user = auth.create_account(session, auth.SignupDetails(body.role, body.name, body.email, body.password,
+                                   builder_company=body.builder_company, partner_company=body.partner_company))
     except auth.AuthError as error:
         raise _fail(error)
     return _login(session, request, response, user, True)
@@ -135,6 +142,10 @@ def account_options():
 
 @router.post("/auth/signout")
 def sign_out(request: Request, response: Response, session: Session = Depends(db)) -> dict:
+    if not auth.t14_enabled():
+        auth.end_session(session, request.cookies.get(COOKIE, ""))
+        _clear_cookies(response)
+        return {"ok": True}
     user_id = auth_sessions.user_for_logout(session, request.cookies.get(COOKIE, ""), request.cookies.get(REFRESH_COOKIE, ""))
     if user_id:
         auth.end_all_sessions(session, user_id)
@@ -175,6 +186,8 @@ def reset(body: Reset, request: Request, response: Response, session: Session = 
 
 @router.post("/auth/refresh")
 def refresh_session(request: Request, response: Response, session: Session = Depends(db)) -> dict:
+    if not auth.t14_enabled():
+        raise HTTPException(401, "Sign in again to start a new session.")
     try:
         user, access, refresh = auth_sessions.rotate(session, request.cookies.get(REFRESH_COOKIE, ""),
                                                     request.headers.get("user-agent", ""))
