@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { type Map as MapLibre, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useQuery } from "@tanstack/react-query";
@@ -7,12 +7,14 @@ import { LEVEL_NAME, priceRange, rupees, words } from "../format";
 import type { Amenity } from "../lib/profile";
 import { scoreHome } from "../lib/score";
 import {
-  addOverlays, BASEMAPS, LAYER_GROUPS, LOCALITY_MIN, POI_MIN, POINTABLE, setBuildings, setData,
+  addOverlays, BASEMAPS, LAYER_GROUPS, LOCALITY_MIN, POI_MIN, POINTABLE, rankPrices, setBuildings, setData,
   type Basemap, type LayerGroup, type OverlayData,
 } from "./layers";
 
 export interface Selection { kind: Kind; id: string }
-export interface Focus { key: number; bbox?: [number, number, number, number]; center?: [number, number]; zoom?: number }
+/** Where to move the map. instant: jump without a flight, for the opening view, where a long
+ *  flight from all of India could be cut short half way. */
+export interface Focus { key: number; bbox?: [number, number, number, number]; center?: [number, number]; zoom?: number; instant?: boolean }
 
 interface Props {
   basemap: Basemap;
@@ -38,6 +40,8 @@ interface Props {
   panelOpen: boolean;
   onSelect: (selection: Selection) => void;
   onZoom?: (zoom: number) => void;
+  /** The map centre after every move, so the legend can show the price range of the city in view. */
+  onCenter?: (center: [number, number]) => void;
 }
 
 const SOURCES_FOR: Partial<Record<Kind, (keyof OverlayData)[]>> = {
@@ -152,7 +156,7 @@ function tiltFor(zoom: number): number {
   return TILT_MAX * t * t * (3 - 2 * t);
 }
 
-export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, ranked, onReady, onHoverProject, hideTip, selection, focus, panelOpen, onSelect, onZoom }: Props) {
+export function MapView({ basemap, visible, amenities, links, buildings3d, budget, scoreAmenities, ranked, onReady, onHoverProject, hideTip, selection, focus, panelOpen, onSelect, onZoom, onCenter }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const hovered = useRef<{ source: string; id: string | number } | null>(null);
@@ -168,8 +172,8 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
   const popup = useRef<maplibregl.Popup | null>(null);
   const popupFor = useRef<string | number | undefined>(undefined);
   buildingsRef.current = buildings3d;
-  const handlers = useRef({ onSelect, onZoom, onHoverProject });
-  handlers.current = { onSelect, onZoom, onHoverProject };
+  const handlers = useRef({ onSelect, onZoom, onHoverProject, onCenter });
+  handlers.current = { onSelect, onZoom, onHoverProject, onCenter };
   const basemapRef = useRef(basemap);
   basemapRef.current = basemap;
 
@@ -268,6 +272,7 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
       handlers.current.onZoom?.(z);
     };
     map.on("zoomend", zoomed);
+    map.on("moveend", () => { const c = map.getCenter(); handlers.current.onCenter?.([c.lng, c.lat]); });
     map.on("zoom", () => setZoom(map.getZoom()));
     // 3D follows the zoom on every camera frame (wheel, pinch, buttons and flights alike): flat
     // at zoom 13, rising smoothly to full tilt at 15.5. A buyer who tilts by hand keeps their
@@ -302,23 +307,30 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     mapRef.current?.setStyle(BASEMAPS[basemap].url);
   }, [basemap]);
 
+  // Each locality and ward coloured against its own city's rates, with its rate as a label.
+  const [rankedWards, rankedLocalities, rankedAreas] = useMemo(
+    () => rankPrices([wards.data, localities.data, areas.data], rupees),
+    [wards.data, localities.data, areas.data]);
+
   // Feed data into sources as it arrives (and again after a style reload).
   useEffect(() => {
     dataRef.current = { ...dataRef.current, states: states.data, districts: districts.data,
-      corporations: corporations.data, wards: wards.data,
-      localities: localities.data, areas: areas.data, metro: metro.data, metroLines: metroLines.data };
+      corporations: corporations.data, wards: rankedWards,
+      localities: rankedLocalities, areas: rankedAreas, metro: metro.data, metroLines: metroLines.data };
     const map = mapRef.current;
     if (!map || !ready) return;
     setData(map, "states", states.data);
     setData(map, "districts", districts.data);
     setData(map, "corporations", corporations.data);
-    setData(map, "wards", wards.data);
-    setData(map, "localities", localities.data);
-    setData(map, "areas", areas.data);
+    setData(map, "wards", rankedWards);
+    setData(map, "localities", rankedLocalities);
+    setData(map, "areas", rankedAreas);
+    // City price ranges exist now; let the legend read them for the city in view.
+    const c = map.getCenter(); handlers.current.onCenter?.([c.lng, c.lat]);
     setData(map, "metro", metro.data);
     setData(map, "metroLines", metroLines.data);
     if (dataRef.current.pois) setData(map, "pois", dataRef.current.pois);
-  }, [ready, states.data, districts.data, corporations.data, wards.data, localities.data, areas.data, metro.data, metroLines.data]);
+  }, [ready, states.data, districts.data, corporations.data, rankedWards, rankedLocalities, rankedAreas, metro.data, metroLines.data]);
 
   // Nearest-place links for the selected home, or the amenities inside a selected area. While an
   // area's amenities are highlighted, the rest fade back so the ones inside stand out.
@@ -504,7 +516,8 @@ export function MapView({ basemap, visible, amenities, links, buildings3d, budge
     const map = mapRef.current;
     if (!map || !focus) return;
     const pad = padding(panelOpen);
-    if (focus.bbox) map.fitBounds(focus.bbox, { padding: pad, maxZoom: 13, duration: 1100 });
+    if (focus.instant && focus.center) map.jumpTo({ center: focus.center, zoom: focus.zoom ?? 13, padding: pad });
+    else if (focus.bbox) map.fitBounds(focus.bbox, { padding: pad, maxZoom: 13, duration: 1100 });
     else if (focus.center) map.flyTo({ center: focus.center, zoom: focus.zoom ?? 13, padding: pad, duration: 1100, essential: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.key]);

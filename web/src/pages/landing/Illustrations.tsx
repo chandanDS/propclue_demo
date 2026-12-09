@@ -198,67 +198,6 @@ export function TrustScene() {
 }
 
 /** The map, as a picture: wards, metro lines in their colours and projects with fit scores. */
-export function MapPreview() {
-  const pill = (x: number, y: number, name: string, score: number, tone: string) => (
-    <g transform={`translate(${x} ${y})`}>
-      <rect x="0" y="0" width={name.length * 6.4 + 52} height="24" rx="12" fill={C.white} stroke="#cfe7e3" />
-      <circle cx="12" cy="12" r="4" fill={C.teal} />
-      <text x="22" y="16" fontSize="10.5" fontWeight="700" fill={C.ink} fontFamily="Inter, sans-serif">{name}</text>
-      <rect x={name.length * 6.4 + 22} y="5" width="26" height="14" rx="7" fill={tone} />
-      <text x={name.length * 6.4 + 35} y="15" textAnchor="middle" fontSize="8.5" fontWeight="800" fill={C.white} fontFamily="Inter, sans-serif">{score}%</text>
-    </g>
-  );
-  return (
-    <svg viewBox="0 0 640 400" className="illo illo-wide" aria-hidden="true" focusable="false">
-      <rect width="640" height="400" rx="18" fill="#eef2ef" />
-      <path d="M0 300 C120 270 160 340 300 320 S520 350 640 300 V400 H0 Z" fill="#cfe3ee" />
-      <path d="M470 40 C500 60 520 90 512 120 C500 150 460 150 452 120 C444 90 446 60 470 40 Z" fill="#cfe3ee" />
-      {/* wards */}
-      <g stroke="#ffffff" strokeWidth="2.5">
-        <path d="M60 60 L180 50 L200 140 L80 160 Z" fill="#c9ece3" />
-        <path d="M180 50 L320 56 L330 150 L200 140 Z" fill="#9fd8ca" />
-        <path d="M320 56 L440 70 L430 170 L330 150 Z" fill="#d6f1ec" />
-        <path d="M80 160 L200 140 L220 250 L90 270 Z" fill="#7cc7b5" />
-        <path d="M200 140 L330 150 L340 260 L220 250 Z" fill="#c9ece3" />
-        <path d="M330 150 L430 170 L450 270 L340 260 Z" fill="#a8ddd0" />
-      </g>
-      <path d="M200 140 L330 150 L340 260 L220 250 Z" fill="none" stroke={C.tealDark} strokeWidth="4" />
-      {/* metro lines */}
-      <path d="M20 210 C140 190 240 200 340 180 S520 120 620 110" stroke={C.purple} strokeWidth="7" fill="none" strokeLinecap="round" />
-      <path d="M250 20 C260 100 270 200 300 380" stroke={C.green} strokeWidth="7" fill="none" strokeLinecap="round" opacity=".5" />
-      <path d="M380 380 C390 300 420 240 520 200" stroke={C.yellow} strokeWidth="7" fill="none" strokeLinecap="round" opacity=".5" />
-      {[[110, 198], [220, 196], [340, 180], [460, 146], [560, 116]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="6" fill={C.purple} stroke={C.white} strokeWidth="2.5" />)}
-      {/* nearest lines */}
-      <path d="M280 205 L340 180" stroke={C.purple} strokeWidth="2" strokeDasharray="5 4" />
-      <path d="M280 205 L240 232" stroke={C.blue} strokeWidth="2" strokeDasharray="5 4" />
-      <path d="M280 205 L312 236" stroke={C.red} strokeWidth="2" strokeDasharray="5 4" />
-      <circle cx="240" cy="232" r="6" fill={C.blue} stroke={C.white} strokeWidth="2" />
-      <circle cx="312" cy="236" r="6" fill={C.red} stroke={C.white} strokeWidth="2" />
-      {pill(206, 168, "Maple Court", 82, "#16a06a")}
-      {pill(380, 96, "Hill View", 64, "#d99a00")}
-      {pill(90, 102, "Riverside", 48, "#e5484d")}
-      {/* panel */}
-      <g transform="translate(470 180)">
-        <rect width="150" height="200" rx="14" fill={C.white} stroke={C.line} />
-        <rect x="10" y="10" width="130" height="70" rx="8" fill="#b9d8d2" />
-        <path d="M20 80 L50 40 L66 58 L84 30 L130 80 Z" fill="#8fc4b8" />
-        <circle cx="114" cy="28" r="8" fill={C.sun} />
-        <rect x="12" y="92" width="80" height="9" rx="4" fill={C.ink} />
-        <rect x="12" y="107" width="56" height="7" rx="3.5" fill={C.line} />
-        <circle cx="122" cy="102" r="14" fill="none" stroke="#16a06a" strokeWidth="4" />
-        <text x="122" y="106" textAnchor="middle" fontSize="10" fontWeight="800" fill="#0e6b45" fontFamily="Inter, sans-serif">82</text>
-        {[128, 146, 164].map((y, i) => (
-          <g key={y}>
-            <circle cx="16" cy={y} r="4" fill={[C.blue, C.red, C.purple][i]} />
-            <rect x="26" y={y - 3} width="60" height="6" rx="3" fill={C.line} />
-            <rect x="92" y={y - 3} width={[46, 40, 24][i]} height="6" rx="3" fill={[C.blue, C.red, C.purple][i]} />
-          </g>
-        ))}
-        <rect x="12" y="178" width="126" height="14" rx="7" fill={C.teal} />
-      </g>
-    </svg>
-  );
-}
 
 export function StepAnswer() {
   return (

@@ -11,7 +11,7 @@ import { SearchBox } from "../ui/SearchBox";
 import { Button } from "../ui/kit";
 import { CITIES } from "./Onboarding";
 import {
-  CareScene, CommuteScene, InvestScene, MapPreview, NeighbourhoodScene, SchoolScene, StepAnswer, StepCompare,
+  CareScene, CommuteScene, InvestScene, NeighbourhoodScene, SchoolScene, StepAnswer, StepCompare,
   StepMap, TrustScene,
 } from "./landing/Illustrations";
 import "./landing/landing.css";
@@ -149,10 +149,16 @@ export default function Landing() {
                 <Button tone="ghost" size="lg" className="on-dark" onClick={() => navigate("/search")}>Browse homes</Button>
               </div>
             </div>
-            <div className="device">
-              <div className="device-bar"><i /><i /><i /></div>
-              <MapPreview />
-            </div>
+            {/* Real captures of the map, not drawings: Bengaluru coloured by price, and a project picked on it. */}
+            <figure className="shot">
+              <div className="shot-window">
+                <div className="shot-bar"><i /><i /><i /><span>demo.propclue.com/map</span></div>
+                <img src="/landing/map-bengaluru.jpg" width="1600" height="1000" loading="lazy" decoding="async"
+                  alt="The PropClue map of Bengaluru, with wards shaded by price per sq ft, metro lines in their colours and projects labelled with how well they fit" />
+              </div>
+              <img className="shot-panel" src="/landing/project-panel.jpg" width="560" height="977" loading="lazy" decoding="async"
+                alt="A project picked on the map: photos first, then price, fit score, sizes and a button to request a site visit" />
+            </figure>
           </div>
         </section>
 

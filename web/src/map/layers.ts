@@ -30,15 +30,46 @@ export const COLOURS = {
   poi: { school: "#2563eb", hospital: "#dc2626", mall: "#d97706", office: "#475569", dining: "#db2777", park: "#16a34a" } as Record<string, string>,
 };
 
-// Price per sq ft ramp for localities. Values are generated estimates, and the legend says so.
-export const PRICE_STOPS: [number, string][] = [
-  [3000, "#d9f2ec"], [6000, "#99dccb"], [9000, "#4fb8a3"], [13000, "#1c8f7c"], [20000, "#0b5d52"],
-];
+// Price per sq ft colours for localities, relative to their own city. A fixed scale turned all of
+// Mumbai the darkest shade, so each area is coloured by where its rate falls among its city's
+// rates (price_rank, 0 cheapest to 1 dearest). Values are generated estimates, and the legend says so.
+export const PRICE_COLOURS = ["#d9f2ec", "#99dccb", "#4fb8a3", "#1c8f7c", "#0b5d52"];
 
 const priceColour = [
-  "case", ["!=", ["typeof", ["get", "price_psf"]], "number"], COLOURS.missing,
-  ["interpolate", ["linear"], ["get", "price_psf"], ...PRICE_STOPS.flat()],
+  "case", ["!=", ["typeof", ["get", "price_rank"]], "number"], COLOURS.missing,
+  ["interpolate", ["linear"], ["get", "price_rank"], ...PRICE_COLOURS.flatMap((c, i) => [i / (PRICE_COLOURS.length - 1), c])],
 ] as unknown as ExpressionSpecification;
+
+export interface CityPrices { min: number; median: number; max: number }
+/** Price range per city in the data, filled by rankPrices. Keys are the data's city names. */
+export const CITY_PRICES: Record<string, CityPrices> = {};
+
+// Wards carry no city; official wards exist only for Bengaluru.
+const cityOf = (p: GeoJSON.GeoJsonProperties): string | null => (p?.city as string | undefined) ?? (p?.level === "ward" ? "Bangalore" : null);
+
+/** Copies of the collections with price_rank and a short price label on every priced feature. */
+export function rankPrices(collections: (GeoJSON.FeatureCollection | undefined)[], label: (v: number) => string): (GeoJSON.FeatureCollection | undefined)[] {
+  const byCity: Record<string, number[]> = {};
+  for (const fc of collections) for (const f of fc?.features ?? []) {
+    const v = f.properties?.price_psf; const city = cityOf(f.properties);
+    if (typeof v === "number" && city) (byCity[city] ??= []).push(v);
+  }
+  for (const [city, values] of Object.entries(byCity)) {
+    values.sort((a, b) => a - b);
+    CITY_PRICES[city] = { min: values[0], median: values[Math.floor(values.length / 2)], max: values[values.length - 1] };
+  }
+  // Rank by position among the city's sorted rates, so one very dear area cannot wash out the rest.
+  const rank = (values: number[], v: number) => {
+    let lo = 0, hi = values.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (values[mid] < v) lo = mid + 1; else hi = mid; }
+    return values.length > 1 ? lo / (values.length - 1) : 0.5;
+  };
+  return collections.map((fc) => fc && { ...fc, features: fc.features.map((f) => {
+    const v = f.properties?.price_psf; const city = cityOf(f.properties);
+    if (typeof v !== "number" || !city) return f;
+    return { ...f, properties: { ...f.properties, price_rank: Math.min(1, rank(byCity[city], v)), price_label: `${label(v)}/sq ft` } };
+  }) });
+}
 
 const state = (key: string): ExpressionSpecification => ["boolean", ["feature-state", key], false];
 
@@ -153,7 +184,9 @@ export function addOverlays(map: MapLibre, data: OverlayData, dark: boolean): vo
     "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 7.5, 0, 8.5, 0.9],
   } });
   map.addLayer({ id: "localities-label", type: "symbol", source: "localities", minzoom: 11.5, layout: {
-    "text-field": ["get", "name"], "text-size": 12, "text-offset": ["case", ["get", "in_ward"], ["literal", [0, 0]], ["literal", [0, 1.4]]],
+    "text-field": ["format", ["get", "name"], {}, ["case", ["has", "price_label"], "\n", ""], {},
+      ["coalesce", ["get", "price_label"], ""], { "font-scale": 0.9, "text-font": ["literal", ["Noto Sans Regular"]] }],
+    "text-size": 12, "text-offset": ["case", ["get", "in_ward"], ["literal", [0, 0]], ["literal", [0, 1.4]]],
     "text-anchor": ["case", ["get", "in_ward"], "center", "top"],
     "text-font": ["Noto Sans Bold"], "text-max-width": 9, "text-optional": true,
   }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.4, "text-opacity": 0.85 } });

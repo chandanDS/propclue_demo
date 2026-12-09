@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type Kind, type LocalityDetail, type PlaceDetail, type ProjectDetail, type SearchHit } from "../api";
 import { MapView, type Focus, type Selection } from "../map/MapView";
-import type { Basemap, LayerGroup } from "../map/layers";
+import { CITY_PRICES, type Basemap, type LayerGroup } from "../map/layers";
 import { Panel } from "../panels/Panel";
 import { useBuyerProfile, type Amenity } from "../lib/profile";
 import { AccountMenu, Bell, Brand } from "../shell/AppShell";
@@ -23,6 +23,22 @@ function readSelection(value: string | null): Selection | null {
   const kind = value.slice(0, at) as Kind;
   const id = value.slice(at + 1);
   return KINDS.includes(kind) && id ? { kind, id } : null;
+}
+
+const DATA_CITY: Record<string, string> = { Bengaluru: "Bangalore", "Delhi NCR": "Delhi" };
+
+// The covered city closest to a point, if one is within 300 km. Further away, the caller keeps its default.
+function nearestCity(lon: number, lat: number): (typeof CITIES)[number] | null {
+  const rad = Math.PI / 180;
+  const km = ([clon, clat]: [number, number]) => {
+    const a = Math.sin((clat - lat) * rad / 2) ** 2
+      + Math.cos(lat * rad) * Math.cos(clat * rad) * Math.sin((clon - lon) * rad / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(a));
+  };
+  let best: (typeof CITIES)[number] | null = null;
+  let bestKm = 300;
+  for (const c of CITIES) { const d = km(c[1]); if (d < bestKm) { best = c; bestKm = d; } }
+  return best;
 }
 
 function load<T>(key: string, fallback: T): T {
@@ -63,6 +79,11 @@ export default function MapPage() {
     if (next) setHoverNow(next);
     else hoverTimer.current = window.setTimeout(() => setHoverNow(null), 350);
   }, []);
+  const [center, setCenter] = useState<[number, number] | null>(null);
+  // The legend shows the rates of the city in view. The data spells two cities differently.
+  const legendCity = center ? nearestCity(center[0], center[1]) : null;
+  const dataCity = legendCity ? (DATA_CITY[legendCity[0]] ?? legendCity[0]) : null;
+  const legendPrices = dataCity && CITY_PRICES[dataCity] ? { city: legendCity![0], range: CITY_PRICES[dataCity] } : null;
   const boundsRef = useRef<() => [number, number, number, number] | null>(() => null);
   const client = useQueryClient();
 
@@ -104,11 +125,22 @@ export default function MapPage() {
 
   const close = useCallback(() => { setLinks(null); setParams((p) => { p.delete("at"); return p; }); }, [setParams]);
 
-  // Opening a link flies to the place once; otherwise start on the chosen city.
+  // Opening a link flies to the place once. Otherwise start on the chosen city, or, with no city
+  // chosen, on Bengaluru and then on the covered city nearest the visitor if the browser shares where they are.
   useEffect(() => {
     if (selection) { void flyTo(selection); return; }
     const city = CITIES.find(([name]) => name === (params.get("city") ?? profile?.city));
-    if (city) setFocus({ key: Date.now(), center: city[1], zoom: city[2] });
+    if (city) { setFocus({ key: Date.now(), center: city[1], zoom: city[2], instant: true }); return; }
+    const [, home, homeZoom] = CITIES[0];
+    setFocus({ key: Date.now(), center: home, zoom: homeZoom, instant: true });
+    if (!("geolocation" in navigator)) return;
+    let cancelled = false;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      if (cancelled) return;
+      const near = nearestCity(pos.coords.longitude, pos.coords.latitude);
+      if (near && near[0] !== CITIES[0][0]) setFocus({ key: Date.now(), center: near[1], zoom: near[2] });
+    }, () => { /* refused or unavailable: stay on Bengaluru */ }, { timeout: 8000, maximumAge: 30 * 60_000 });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -119,7 +151,7 @@ export default function MapPage() {
     <div className={`app ${selection ? "has-panel" : ""}`}>
       <MapView basemap={basemap} visible={visible} amenities={poiAmenities} links={links} buildings3d={buildings3d}
         budget={profile?.budget} scoreAmenities={amenities} ranked={ranked} onReady={(get) => { boundsRef.current = get; }} onHoverProject={setHover} hideTip={!!hover}
-        selection={selection} focus={focus} panelOpen={!!selection} onSelect={select} />
+        selection={selection} focus={focus} panelOpen={!!selection} onSelect={select} onCenter={setCenter} />
       <header className="topbar">
         <Brand />
         <SearchBox onPick={onPick} />
@@ -133,7 +165,7 @@ export default function MapPage() {
         <Bell />
         <AccountMenu />
       </header>
-      <Legend visible={visible} amenities={poiAmenities} />
+      <Legend visible={visible} amenities={poiAmenities} prices={legendPrices} />
       {hover && <HoverCard pipelineId={hover.id} x={hover.x} y={hover.y} score={hover.score}
         onEnter={() => window.clearTimeout(hoverTimer.current)} onLeave={() => setHover(null)} />}
       <AskPanel initial={askParam} city={askParam ? params.get("city") : null} open={askOpen} onClose={() => setAskOpen(false)} bbox={() => boundsRef.current()} profile={profile}

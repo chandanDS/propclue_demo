@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BASEMAPS, COLOURS, PRICE_STOPS, type Basemap, type LayerGroup } from "../map/layers";
+import { BASEMAPS, COLOURS, PRICE_COLOURS, type Basemap, type CityPrices, type LayerGroup } from "../map/layers";
 import { rupees } from "../format";
 
 interface Props {
@@ -63,15 +63,19 @@ export function LayerMenu({ basemap, visible, buildings3d, onBasemap, onToggle, 
 
 const AMENITY_LABEL: Record<string, string> = { school: "Schools", hospital: "Hospitals", mall: "Malls", office: "Offices", dining: "Places to eat", park: "Parks" };
 
-export function Legend({ visible, amenities }: { visible: Record<LayerGroup, boolean>; amenities: string[] }) {
+/** prices: the city in view and its range of rates, when the map is over a city with prices. */
+export function Legend({ visible, amenities, prices }: { visible: Record<LayerGroup, boolean>; amenities: string[];
+  prices?: { city: string; range: CityPrices } | null }) {
   if (!visible.localities && !amenities.length) return null;
   return (
     <div className="legend" aria-label="Legend">
       {visible.localities && (
         <>
-          <span className="legend-title">Price per sq ft</span>
-          <div className="ramp">{PRICE_STOPS.map(([, c]) => <i key={c} style={{ background: c }} />)}</div>
-          <div className="ramp-ends"><span>{rupees(PRICE_STOPS[0][0])}</span><span>{rupees(PRICE_STOPS[PRICE_STOPS.length - 1][0])}+</span></div>
+          <span className="legend-title">Price per sq ft{prices ? `, ${prices.city}` : ""}</span>
+          <div className="ramp">{PRICE_COLOURS.map((c) => <i key={c} style={{ background: c }} />)}</div>
+          <div className="ramp-ends">{prices
+            ? <><span>{rupees(prices.range.min)}</span><span>{rupees(prices.range.max)}</span></>
+            : <><span>Lower for its city</span><span>Higher</span></>}</div>
           <span className="legend-note"><i style={{ background: COLOURS.missing }} /> Not available · prices are generated estimates</span>
         </>
       )}

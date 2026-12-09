@@ -1,6 +1,6 @@
-import { lazy, StrictMode, Suspense, type ReactNode } from "react";
+import { lazy, StrictMode, Suspense, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, RequireAuth } from "./lib/auth";
 import { ToastProvider } from "./ui/kit";
@@ -29,6 +29,13 @@ const Platform = lazy(() => import("./pages/admin/Platform"));
 const DataCoverage = lazy(() => import("./pages/admin/DataCoverage"));
 const Markets = lazy(() => import("./pages/admin/Markets"));
 
+// A new page opens at its top, not at the scroll position of the page before it.
+function ScrollToTop() {
+  const { pathname, hash } = useLocation();
+  useLayoutEffect(() => { if (!hash) window.scrollTo(0, 0); }, [pathname, hash]);
+  return null;
+}
+
 const client = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 
 const builder = (page: ReactNode) => <RequireAuth roles={["builder"]}>{page}</RequireAuth>;
@@ -40,6 +47,7 @@ createRoot(document.getElementById("root")!).render(
       <AuthProvider>
         <ToastProvider>
           <BrowserRouter>
+            <ScrollToTop />
             <Suspense fallback={<div className="page-loading" aria-label="Loading" />}>
               <Routes>
                 <Route path="/" element={<Landing />} />
