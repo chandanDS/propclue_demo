@@ -199,47 +199,5 @@ export function TrustScene() {
 
 /** The map, as a picture: wards, metro lines in their colours and projects with fit scores. */
 
-export function StepAnswer() {
-  return (
-    <svg viewBox="0 0 160 110" className="illo illo-step" aria-hidden="true">
-      <rect x="20" y="10" width="120" height="90" rx="12" fill={C.white} stroke={C.line} />
-      <rect x="32" y="24" width="70" height="8" rx="4" fill={C.ink} />
-      {[[32, 44, 1], [86, 44, 0], [32, 66, 0], [86, 66, 1]].map(([x, y, on]) => (
-        <rect key={`${x}${y}`} x={x} y={y} width="44" height="16" rx="8" fill={on ? C.tealSoft : C.white} stroke={on ? C.teal : C.line} />
-      ))}
-      <rect x="96" y="86" width="34" height="8" rx="4" fill={C.teal} />
-    </svg>
-  );
-}
 
-export function StepMap() {
-  return (
-    <svg viewBox="0 0 160 110" className="illo illo-step" aria-hidden="true">
-      <rect x="10" y="10" width="140" height="90" rx="12" fill="#eef2ef" stroke={C.line} />
-      <path d="M10 70 C60 50 100 76 150 40" stroke={C.purple} strokeWidth="5" fill="none" />
-      <path d="M40 20 L90 16 L96 60 L46 66 Z" fill={C.mint} stroke={C.white} strokeWidth="2" />
-      <rect x="62" y="40" width="70" height="20" rx="10" fill={C.white} stroke="#cfe7e3" />
-      <circle cx="73" cy="50" r="3.5" fill={C.teal} />
-      <rect x="80" y="46" width="26" height="7" rx="3.5" fill={C.ink} />
-      <rect x="110" y="44" width="18" height="11" rx="5.5" fill="#16a06a" />
-    </svg>
-  );
-}
 
-export function StepCompare() {
-  return (
-    <svg viewBox="0 0 160 110" className="illo illo-step" aria-hidden="true">
-      {[18, 86].map((x, i) => (
-        <g key={x}>
-          <rect x={x} y="14" width="56" height="84" rx="10" fill={C.white} stroke={i ? C.teal : C.line} strokeWidth={i ? 2 : 1} />
-          <rect x={x + 6} y="20" width="44" height="28" rx="6" fill={i ? "#b9d8d2" : C.line} />
-          <rect x={x + 6} y="56" width="34" height="6" rx="3" fill={C.ink} />
-          <rect x={x + 6} y="68" width="44" height="5" rx="2.5" fill={C.line} />
-          <rect x={x + 6} y="78" width="26" height="5" rx="2.5" fill={C.line} />
-        </g>
-      ))}
-      <circle cx="136" cy="18" r="11" fill={C.teal} />
-      <path d="M131 18 L135 22 L142 14" stroke={C.white} strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}

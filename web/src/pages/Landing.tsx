@@ -11,8 +11,7 @@ import { SearchBox } from "../ui/SearchBox";
 import { Button } from "../ui/kit";
 import { CITIES } from "./Onboarding";
 import {
-  CareScene, CommuteScene, InvestScene, NeighbourhoodScene, SchoolScene, StepAnswer, StepCompare,
-  StepMap, TrustScene,
+  CareScene, CommuteScene, InvestScene, NeighbourhoodScene, SchoolScene, TrustScene,
 } from "./landing/Illustrations";
 import "./landing/landing.css";
 
@@ -54,10 +53,17 @@ const PURPOSES = [
   },
 ] as const;
 
+// Each step is a capture of the real screen it describes.
 const STEPS = [
-  { art: <StepAnswer />, title: "Tell us what you need", text: "Nine quick questions about budget, size, family and work. Skip any of them." },
-  { art: <StepMap />, title: "Explore the map", text: "Areas light up as you point. Every project shows how well it fits you, and why." },
-  { art: <StepCompare />, title: "Compare and visit", text: "Shortlist homes, compare them side by side and ask for a site visit when you're ready." },
+  { img: "/landing/step-questions.jpg", tag: "About a minute", title: "Tell us what you need",
+    text: "Nine quick questions about budget, size, family and work. Skip any of them.",
+    alt: "The first question: what brings you to PropClue, with a home to live in, an investment, both, or just exploring" },
+  { img: "/landing/step-map.jpg", tag: "Live map", title: "Explore the map",
+    text: "Areas light up as you point. Every project shows how well it fits you, and why.",
+    alt: "Hebbal on the map, with its rate per sq ft, rental yield, and the schools and hospitals nearby" },
+  { img: "/landing/step-compare.jpg", tag: "Up to four homes", title: "Compare and visit",
+    text: "Shortlist homes, compare them side by side and ask for a site visit when you're ready.",
+    alt: "Three Bengaluru projects side by side, with the lowest price and lowest rate per sq ft marked" },
 ];
 
 const DIFFERENT = [
@@ -170,8 +176,10 @@ export default function Landing() {
           <ol className="steps">
             {STEPS.map((s, i) => (
               <li key={s.title} className="step">
-                <div className="step-art">{s.art}</div>
-                <span className="step-n">{i + 1}</span>
+                <div className="step-shot">
+                  <img src={s.img} alt={s.alt} width="800" height="500" loading="lazy" decoding="async" />
+                </div>
+                <div className="step-meta"><span className="step-n">{i + 1}</span><span className="step-tag">{s.tag}</span></div>
                 <h3>{s.title}</h3>
                 <p>{s.text}</p>
               </li>
