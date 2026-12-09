@@ -7,7 +7,7 @@ import { AccountMenu, Brand } from "../shell/AppShell";
 import { Button } from "../ui/kit";
 import { InvestScene, NeighbourhoodScene } from "./landing/Illustrations";
 import {
-  BuilderHero, BuilderStepAccount, BuilderStepList, BuilderStepReply, CampaignScene, ConsentScene, DashboardPreview,
+  BuilderHero, CampaignScene, ConsentScene,
   DemandScene, EnquiriesScene, ListingScene, PartnerScene,
 } from "./landing/BuilderIllustrations";
 import "./landing/landing.css";
@@ -27,10 +27,17 @@ const OFFERINGS = [
     text: "Every lead carries its consent history. Export only the buyers who agreed to hear from you." },
 ];
 
+// Each step is a capture of the real screen, filled with a made-up builder, Lakeview Developers.
 const STEPS = [
-  { art: <BuilderStepAccount />, title: "Create your builder account", text: "Sign up and pick the company you work for. Your team joins the same workspace." },
-  { art: <BuilderStepList />, title: "Add your projects", text: "Photos, units, prices and documents. Switch each listing live when it's ready for buyers." },
-  { art: <BuilderStepReply />, title: "Reply to buyers", text: "Book visits, send the docket and follow every request until the buyer decides." },
+  { img: "/landing/builder-step-signup.jpg", tag: "One workspace per company", title: "Create your builder account",
+    text: "Sign up and pick the company you work for. Your team joins the same workspace.",
+    alt: "The sign-up form with Builder chosen and the company set to Lakeview Developers, Bengaluru" },
+  { img: "/landing/builder-step-listings.jpg", tag: "You choose what's live", title: "Add your projects",
+    text: "Photos, units, prices and documents. Switch each listing live when it's ready for buyers.",
+    alt: "Three project listings with cover photos, how complete each one is, what's left to add and a switch to make it live" },
+  { img: "/landing/builder-step-board.jpg", tag: "One board", title: "Reply to buyers",
+    text: "Book visits, send the docket and follow every request until the buyer decides.",
+    alt: "The enquiries board with requests in New, Working, Visit booked and Won, each with its next step" },
 ];
 
 const WHY = [
@@ -138,10 +145,14 @@ export default function Builders() {
                 <Button tone="primary" size="lg" onClick={primary}>{signedInBuilder ? "Open your workspace" : "Get started"}</Button>
               </div>
             </div>
-            <div className="device">
-              <div className="device-bar"><i /><i /><i /></div>
-              <DashboardPreview />
-            </div>
+            {/* A real capture of the enquiries board, filled with a made-up builder and buyers. */}
+            <figure className="shot shot-solo">
+              <div className="shot-window">
+                <div className="shot-bar"><i /><i /><i /><span>demo.propclue.com/builder</span></div>
+                <img src="/landing/builder-workspace.jpg" width="1600" height="1000" loading="lazy" decoding="async"
+                  alt="The enquiries board: counts of requests waiting, visits coming up and won, then each buyer's request in New, Working, Visit booked or Won with its next step" />
+              </div>
+            </figure>
           </div>
         </section>
 
@@ -153,8 +164,10 @@ export default function Builders() {
           <ol className="steps">
             {STEPS.map((s, i) => (
               <li key={s.title} className="step">
-                <div className="step-art">{s.art}</div>
-                <span className="step-n">{i + 1}</span>
+                <div className="step-shot">
+                  <img src={s.img} alt={s.alt} width="800" height="500" loading="lazy" decoding="async" />
+                </div>
+                <div className="step-meta"><span className="step-n">{i + 1}</span><span className="step-tag">{s.tag}</span></div>
                 <h3>{s.title}</h3>
                 <p>{s.text}</p>
               </li>

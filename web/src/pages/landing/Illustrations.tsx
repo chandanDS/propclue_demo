@@ -1,203 +1,282 @@
-// PropClue's own illustrations for the landing page. Flat shapes in the brand palette, drawn as
-// SVG so they load instantly and stay sharp. Decorative: each has aria-hidden and the text
-// beside it carries the meaning.
-import type { ReactNode } from "react";
+// PropClue's own illustrations for the landing pages. Each one is a small, quiet picture of the
+// product: a piece of map, a card of facts, the labels a buyer would read. Drawn as SVG so they
+// load instantly and stay sharp. Decorative: each has aria-hidden and the text beside it carries
+// the meaning.
+import { useId, type ReactNode } from "react";
 
 export const C = {
-  ink: "#1f2a30", teal: "#0d9488", tealDark: "#0f766e", tealSoft: "#d6f1ec", mint: "#bfe9df",
-  coral: "#ff8a65", coralSoft: "#ffe4da", sun: "#f6c453", sunSoft: "#fff1d2", sky: "#eef7f5",
-  purple: "#7b2d8e", green: "#20a04b", yellow: "#f2c400", pink: "#e8559a", blue: "#2563eb", red: "#e5484d",
-  white: "#ffffff", line: "#d9e3e6", grey: "#9aa8ae",
-  skin: ["#f2c6a0", "#d7a07a", "#a86f4c"], hair: ["#2b2b2b", "#5a3825", "#d9d9d9"],
+  ink: "#1f2a30", muted: "#6b7a80", faint: "#9aa8ae", line: "#e2e8ea", white: "#ffffff",
+  teal: "#0d9488", tealDark: "#0f766e", tealSoft: "#e3f4f0", tealMid: "#9fd8cb",
+  land: "#eef2f0", road: "#ffffff", roadEdge: "#dde4e2", park: "#d9ebdc", water: "#d5e5ee",
+  purple: "#7b2d8e", purpleSoft: "#f2e8f5", green: "#1f8a4c", greenSoft: "#e4f3ea",
+  amber: "#9a6700", amberSoft: "#fdf1d8", red: "#d93f45", redSoft: "#fde8e8",
+  blue: "#2563eb", blueSoft: "#e6eefd", coral: "#e8663d", coralSoft: "#fde9e1",
 };
+const FONT = "Inter, system-ui, sans-serif";
 
-export function Frame({ children, bg }: { children: ReactNode; bg: string }) {
+/** Ids for one picture, so two of the same picture on a page don't share filters. */
+export function useIds() {
+  const id = useId().replace(/:/g, "");
+  return { shadow: `sh${id}`, clip: `cl${id}`, dots: `dt${id}`, fade: `fd${id}` };
+}
+export type Ids = ReturnType<typeof useIds>;
+
+/** The 240 by 180 canvas every card picture sits on: a pale panel with a faint dot grid. */
+export function Frame({ ids, children, tint = "#f4f7f6", w = 240, h = 180 }: { ids: Ids; children: ReactNode; tint?: string; w?: number; h?: number }) {
   return (
-    <svg viewBox="0 0 240 180" className="illo" aria-hidden="true" focusable="false">
-      <ellipse cx="120" cy="96" rx="104" ry="78" fill={bg} />
-      <ellipse cx="120" cy="166" rx="92" ry="7" fill={C.ink} opacity=".07" />
+    <svg viewBox={`0 0 ${w} ${h}`} className="illo" aria-hidden="true" focusable="false">
+      <defs>
+        <filter id={ids.shadow} x="-20%" y="-20%" width="140%" height="150%">
+          <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="#0f1a1e" floodOpacity=".10" />
+        </filter>
+        <pattern id={ids.dots} width="10" height="10" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r=".8" fill="#0f1a1e" opacity=".07" />
+        </pattern>
+      </defs>
+      <rect width={w} height={h} rx="14" fill={tint} />
+      <rect width={w} height={h} rx="14" fill={`url(#${ids.dots})`} />
       {children}
     </svg>
   );
 }
 
-interface PersonProps { x: number; y: number; s?: number; skin?: string; shirt: string; pants?: string; hair?: string; long?: boolean; old?: boolean; children?: ReactNode }
+export function T({ x, y, size = 8, weight = 500, fill = C.ink, anchor = "start", children }: {
+  x: number; y: number; size?: number; weight?: number; fill?: string; anchor?: "start" | "middle" | "end"; children: ReactNode;
+}) {
+  return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} fontFamily={FONT}>{children}</text>;
+}
 
-/** A friendly standing figure. (x, y) is the top of the head; s scales it. */
-export function Person({ x, y, s = 1, skin = C.skin[0], shirt, pants = C.ink, hair = C.hair[0], long, old, children }: PersonProps) {
+/** A white card with a soft shadow. */
+export function Card({ ids, x, y, w, h, r = 10, children }: { ids: Ids; x: number; y: number; w: number; h: number; r?: number; children?: ReactNode }) {
   return (
-    <g transform={`translate(${x} ${y}) scale(${s})`}>
+    <g transform={`translate(${x} ${y})`}>
+      <rect width={w} height={h} rx={r} fill={C.white} stroke={C.line} filter={`url(#${ids.shadow})`} />
       {children}
-      <rect x="-9" y="62" width="7.5" height="34" rx="3.7" fill={pants} />
-      <rect x="1.5" y="62" width="7.5" height="34" rx="3.7" fill={pants} />
-      <ellipse cx="-6" cy="96" rx="6" ry="3" fill={C.ink} />
-      <ellipse cx="6" cy="96" rx="6" ry="3" fill={C.ink} />
-      <rect x="-19" y="31" width="7" height="30" rx="3.5" fill={shirt} transform="rotate(8 -15 31)" />
-      <rect x="12" y="31" width="7" height="30" rx="3.5" fill={shirt} transform="rotate(-8 15 31)" />
-      <circle cx="-17" cy="62" r="4" fill={skin} />
-      <circle cx="17" cy="62" r="4" fill={skin} />
-      <rect x="-14" y="26" width="28" height="42" rx="12" fill={shirt} />
-      <rect x="-3.5" y="20" width="7" height="9" rx="3" fill={skin} />
-      <circle cx="0" cy="12" r="12.5" fill={skin} />
-      {long
-        ? <path d="M-13 12 C-14 -4 14 -4 13 12 L13 26 C10 22 9 16 9 10 C4 7 -4 7 -9 10 C-9 16 -10 22 -13 26 Z" fill={hair} />
-        : <path d={old ? "M-12.5 9 C-12 -3 12 -3 12.5 9 C8 5 -8 5 -12.5 9 Z" : "M-12.5 10 C-13 -5 13 -5 12.5 10 C10 4 4 2 0 3 C-5 2 -10 5 -12.5 10 Z"} fill={hair} />}
-      <circle cx="-4.2" cy="13" r="1.3" fill={C.ink} />
-      <circle cx="4.2" cy="13" r="1.3" fill={C.ink} />
-      <path d="M-3.5 18 Q0 21 3.5 18" stroke={C.ink} strokeWidth="1.3" fill="none" strokeLinecap="round" />
-      {old && <path d="M-7 8.5 h5 M2 8.5 h5" stroke={C.ink} strokeWidth="1.1" />}
     </g>
   );
 }
 
-export function Tag({ x, y, text, fill = C.white, color = C.ink, w }: { x: number; y: number; text: string; fill?: string; color?: string; w?: number }) {
-  const width = w ?? text.length * 5.6 + 14;
+/** A rounded label. Width follows the text unless given. */
+export function Pill({ x, y, text, fill, color, w, size = 6.8 }: { x: number; y: number; text: string; fill: string; color: string; w?: number; size?: number }) {
+  const width = w ?? text.length * size * 0.56 + 12;
   return (
     <g transform={`translate(${x} ${y})`}>
-      <rect x={-width / 2} y="-9" width={width} height="18" rx="9" fill={fill} stroke={C.line} />
-      <text x="0" y="3.6" textAnchor="middle" fontSize="9.5" fontWeight="700" fill={color} fontFamily="Inter, sans-serif">{text}</text>
+      <rect width={width} height={size + 7} rx={(size + 7) / 2} fill={fill} />
+      <T x={width / 2} y={size + 2.2} size={size} weight={650} fill={color} anchor="middle">{text}</T>
+    </g>
+  );
+}
+
+/** A small square badge with an icon in it, as used at the start of a row. */
+export function Badge({ x, y, fill, children, s = 18 }: { x: number; y: number; fill: string; children: ReactNode; s?: number }) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <rect width={s} height={s} rx={s * 0.28} fill={fill} />
+      <g transform={`translate(${s / 2} ${s / 2})`}>{children}</g>
+    </g>
+  );
+}
+
+// Icons, drawn around (0, 0) at roughly 10 units across.
+export const Icon = {
+  school: (c: string) => <path d="M-5.5 -1 L0 -4 L5.5 -1 L0 2 Z M-3 0.5 V3 C-1.5 4.5 1.5 4.5 3 3 V0.5" fill="none" stroke={c} strokeWidth="1.3" strokeLinejoin="round" />,
+  cross: (c: string) => <path d="M0 -4.5 V4.5 M-4.5 0 H4.5" stroke={c} strokeWidth="2.2" strokeLinecap="round" />,
+  metro: (c: string) => <T x={0} y={3} size={8} weight={800} fill={c} anchor="middle">M</T>,
+  home: (c: string) => <path d="M-4.5 0 L0 -4 L4.5 0 V4.5 H-4.5 Z" fill="none" stroke={c} strokeWidth="1.4" strokeLinejoin="round" />,
+  check: (c: string) => <path d="M-3.5 0 L-1 2.5 L3.5 -2.5" fill="none" stroke={c} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />,
+  pill: (c: string) => <path d="M-3.5 2.5 L2.5 -3.5 M-1 -1 L1 1" stroke={c} strokeWidth="1.8" strokeLinecap="round" />,
+  work: (c: string) => <path d="M-4.5 -1.5 H4.5 V4 H-4.5 Z M-2 -1.5 V-3.5 H2 V-1.5" fill="none" stroke={c} strokeWidth="1.3" strokeLinejoin="round" />,
+  calendar: (c: string) => <path d="M-4.5 -3 H4.5 V4.5 H-4.5 Z M-4.5 -0.5 H4.5 M-2 -4.5 V-2 M2 -4.5 V-2" fill="none" stroke={c} strokeWidth="1.3" strokeLinejoin="round" />,
+  search: (c: string) => <path d="M-1 -1 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 M1.3 1.3 L4.5 4.5" fill="none" stroke={c} strokeWidth="1.4" strokeLinecap="round" />,
+};
+
+/** A map pin: a filled circle with an icon, and a small stem. */
+export function Pin({ x, y, fill, icon }: { x: number; y: number; fill: string; icon: ReactNode }) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <ellipse cx="0" cy="11" rx="4" ry="1.4" fill="#0f1a1e" opacity=".15" />
+      <path d="M0 11 L-3.5 6 H3.5 Z" fill={fill} />
+      <circle r="8.5" fill={fill} stroke={C.white} strokeWidth="2" />
+      {icon}
+    </g>
+  );
+}
+
+/** A piece of street map: land, a park, water and a grid of roads, clipped to a rounded box. */
+export function MapBase({ ids, x, y, w, h, children }: { ids: Ids; x: number; y: number; w: number; h: number; children?: ReactNode }) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <defs><clipPath id={ids.clip}><rect width={w} height={h} rx="10" /></clipPath></defs>
+      <g clipPath={`url(#${ids.clip})`}>
+        <rect width={w} height={h} fill={C.land} />
+        <path d={`M${w * 0.62} ${h * 0.58} h${w * 0.3} v${h * 0.5} h-${w * 0.3} Z`} fill={C.park} />
+        <path d={`M-10 ${h * 0.12} C${w * 0.12} ${h * 0.02} ${w * 0.22} ${h * 0.3} ${w * 0.08} ${h * 0.42} C-2 ${h * 0.5} -10 ${h * 0.45} -10 ${h * 0.45} Z`} fill={C.water} />
+        {[0.22, 0.5, 0.78].map((f) => <line key={`h${f}`} x1="0" x2={w} y1={h * f} y2={h * f} stroke={C.roadEdge} strokeWidth="5" />)}
+        {[0.3, 0.58, 0.86].map((f) => <line key={`v${f}`} y1="0" y2={h} x1={w * f} x2={w * f} stroke={C.roadEdge} strokeWidth="5" />)}
+        {[0.22, 0.5, 0.78].map((f) => <line key={`hh${f}`} x1="0" x2={w} y1={h * f} y2={h * f} stroke={C.road} strokeWidth="3.4" />)}
+        {[0.3, 0.58, 0.86].map((f) => <line key={`vv${f}`} y1="0" y2={h} x1={w * f} x2={w * f} stroke={C.road} strokeWidth="3.4" />)}
+        <path d={`M0 ${h * 0.95} L${w} ${h * 0.05}`} stroke={C.roadEdge} strokeWidth="7" />
+        <path d={`M0 ${h * 0.95} L${w} ${h * 0.05}`} stroke="#fbf6e9" strokeWidth="5" />
+        {children}
+      </g>
+      <rect width={w} height={h} rx="10" fill="none" stroke={C.line} />
     </g>
   );
 }
 
 export function SchoolScene() {
+  const ids = useIds();
   return (
-    <Frame bg={C.tealSoft}>
-      {/* school */}
-      <rect x="142" y="70" width="70" height="56" rx="4" fill={C.white} stroke={C.line} />
-      <path d="M136 72 L177 44 L218 72 Z" fill={C.coral} />
-      <rect x="170" y="100" width="14" height="26" rx="2" fill={C.tealDark} />
-      <rect x="150" y="82" width="12" height="11" rx="2" fill={C.sky} stroke={C.line} />
-      <rect x="192" y="82" width="12" height="11" rx="2" fill={C.sky} stroke={C.line} />
-      <circle cx="177" cy="60" r="6" fill={C.white} />
-      <path d="M177 56 v4 l3 2" stroke={C.ink} strokeWidth="1.2" fill="none" />
-      <line x1="214" y1="44" x2="214" y2="22" stroke={C.ink} strokeWidth="1.6" />
-      <path d="M214 22 h14 l-4 5 l4 5 h-14 Z" fill={C.sun} />
-      {/* path */}
-      <path d="M70 150 C100 150 120 136 150 132" stroke={C.teal} strokeWidth="2.5" strokeDasharray="5 5" fill="none" />
-      <Tag x={160} y={150} text="350 m · 5 min" fill={C.white} color={C.tealDark} />
-      {/* parent and child */}
-      <Person x={52} y={52} s={0.95} shirt={C.teal} skin={C.skin[1]} long hair={C.hair[1]} />
-      <Person x={86} y={88} s={0.62} shirt={C.sun} pants={C.tealDark}>
-        <rect x="-19" y="28" width="16" height="22" rx="5" fill={C.coral} />
-      </Person>
+    <Frame ids={ids}>
+      <MapBase ids={ids} x={12} y={12} w={216} h={156}>
+        <path d="M54 118 V78 H125 L150 46" fill="none" stroke={C.teal} strokeWidth="2.4" strokeDasharray="1 4.5" strokeLinecap="round" />
+      </MapBase>
+      <Pin x={66} y={118} fill={C.teal} icon={Icon.home(C.white)} />
+      <Pin x={162} y={52} fill={C.blue} icon={Icon.school(C.white)} />
+      <Card ids={ids} x={112} y={112} w={110} h={44}>
+        <Badge x={9} y={13} fill={C.blueSoft}>{Icon.school(C.blue)}</Badge>
+        <T x={34} y={20} size={7.4} weight={700}>Nearest school</T>
+        <T x={34} y={32} size={6.8} fill={C.muted}>350 m · 5 min walk</T>
+      </Card>
     </Frame>
   );
 }
 
 export function CommuteScene() {
+  const ids = useIds();
+  const stations: [number, number][] = [[30, 128], [86, 104], [140, 76], [196, 46]];
   return (
-    <Frame bg={C.coralSoft}>
-      <line x1="22" y1="128" x2="222" y2="128" stroke={C.purple} strokeWidth="6" strokeLinecap="round" />
-      <line x1="22" y1="128" x2="222" y2="128" stroke={C.white} strokeWidth="1.5" strokeDasharray="4 6" />
-      {/* train */}
-      <rect x="118" y="96" width="92" height="30" rx="12" fill={C.purple} />
-      {[130, 150, 170, 190].map((x) => <rect key={x} x={x} y="103" width="13" height="11" rx="3" fill={C.white} opacity=".9" />)}
-      <circle cx="134" cy="128" r="4" fill={C.ink} /><circle cx="194" cy="128" r="4" fill={C.ink} />
-      {/* station sign */}
-      <line x1="104" y1="128" x2="104" y2="70" stroke={C.ink} strokeWidth="2" />
-      <circle cx="104" cy="62" r="12" fill={C.purple} />
-      <text x="104" y="66.5" textAnchor="middle" fontSize="13" fontWeight="800" fill={C.white} fontFamily="Inter, sans-serif">M</text>
-      {/* person with bag and clock */}
-      <Person x={58} y={42} shirt={C.blue} skin={C.skin[0]}>
-        <rect x="10" y="44" width="18" height="14" rx="3" fill={C.ink} />
-      </Person>
-      <g transform="translate(34 30)">
-        <circle r="15" fill={C.white} stroke={C.line} />
-        <path d="M0 -8 V0 L6 4" stroke={C.teal} strokeWidth="2.2" fill="none" strokeLinecap="round" />
-      </g>
-      <Tag x={168} y={74} text="Metro 400 m" color={C.purple} />
+    <Frame ids={ids}>
+      <MapBase ids={ids} x={12} y={12} w={216} h={156}>
+        <path d="M-10 124 C50 110 70 98 128 66 S200 32 230 26" fill="none" stroke={C.purple} strokeWidth="4" strokeLinecap="round" />
+        <path d="M62 140 V100 H74" fill="none" stroke={C.teal} strokeWidth="2.4" strokeDasharray="1 4.5" strokeLinecap="round" />
+      </MapBase>
+      {stations.map(([x, y]) => <circle key={x} cx={x} cy={y} r="4" fill={C.white} stroke={C.purple} strokeWidth="2" />)}
+      <Pin x={74} y={146} fill={C.teal} icon={Icon.home(C.white)} />
+      <Card ids={ids} x={18} y={18} w={118} h={44}>
+        <Badge x={9} y={13} fill={C.purpleSoft}>{Icon.metro(C.purple)}</Badge>
+        <T x={34} y={20} size={7.4} weight={700}>Nearest open station</T>
+        <T x={34} y={32} size={6.8} fill={C.muted}>400 m · 6 min walk</T>
+      </Card>
+      <Card ids={ids} x={144} y={116} w={78} h={28} r={14}>
+        <Badge x={6} y={6} s={16} fill={C.tealSoft}>{Icon.work(C.tealDark)}</Badge>
+        <T x={27} y={17.5} size={7} weight={700}>Work 32 min</T>
+      </Card>
     </Frame>
   );
 }
 
 export function CareScene() {
+  const ids = useIds();
+  const rows: [string, string, ReactNode, string][] = [
+    ["Multispeciality hospital", "1.2 km", Icon.cross(C.red), C.redSoft],
+    ["Children's clinic", "650 m", Icon.cross(C.red), C.redSoft],
+    ["24-hour pharmacy", "300 m", Icon.pill(C.green), C.greenSoft],
+  ];
   return (
-    <Frame bg={C.mint}>
-      {/* hospital */}
-      <rect x="140" y="58" width="76" height="70" rx="5" fill={C.white} stroke={C.line} />
-      <rect x="166" y="40" width="24" height="24" rx="5" fill={C.red} />
-      <path d="M178 45 v14 M171 52 h14" stroke={C.white} strokeWidth="4" strokeLinecap="round" />
-      {[[150, 74], [196, 74], [150, 96], [196, 96]].map(([x, y]) => <rect key={`${x}${y}`} x={x} y={y} width="12" height="10" rx="2" fill={C.sky} stroke={C.line} />)}
-      <rect x="170" y="106" width="16" height="22" rx="2" fill={C.tealDark} />
-      {/* older parent with stick, adult child */}
-      <Person x={56} y={50} s={0.92} shirt={C.coral} skin={C.skin[2]} hair={C.hair[2]} old>
-        <line x1="20" y1="60" x2="26" y2="98" stroke={C.ink} strokeWidth="3" strokeLinecap="round" />
-      </Person>
-      <Person x={100} y={44} shirt={C.teal} skin={C.skin[1]} long hair={C.hair[0]} />
-      <Tag x={120} y={152} text="Hospital 1.2 km" color={C.red} />
+    <Frame ids={ids}>
+      <MapBase ids={ids} x={12} y={12} w={120} h={156} />
+      <Pin x={46} y={62} fill={C.red} icon={Icon.cross(C.white)} />
+      <Pin x={92} y={118} fill={C.teal} icon={Icon.home(C.white)} />
+      <Card ids={ids} x={74} y={26} w={154} h={128}>
+        <T x={12} y={20} size={8} weight={700}>Care near this home</T>
+        <T x={12} y={31} size={6.6} fill={C.muted}>Distances by road</T>
+        {rows.map(([name, km, icon, bg], i) => (
+          <g key={name} transform={`translate(12 ${42 + i * 27})`}>
+            {i > 0 && <line x1="0" x2="130" y1="-4" y2="-4" stroke={C.line} />}
+            <Badge x={0} y={0} fill={bg}>{icon}</Badge>
+            <T x={25} y={12} size={7} weight={600}>{name}</T>
+            <T x={130} y={12} size={7} weight={700} fill={C.tealDark} anchor="end">{km}</T>
+          </g>
+        ))}
+      </Card>
     </Frame>
   );
 }
 
 export function InvestScene() {
+  const ids = useIds();
+  const pts = [[0, 46], [26, 42], [52, 44], [78, 34], [104, 30], [130, 22], [156, 14], [176, 10]];
+  const line = pts.map(([x, y], i) => `${i ? "L" : "M"}${x} ${y}`).join(" ");
   return (
-    <Frame bg={C.sunSoft}>
-      <rect x="112" y="40" width="108" height="88" rx="10" fill={C.white} stroke={C.line} />
-      {[[126, 98, 18], [148, 86, 30], [170, 74, 42], [192, 58, 58]].map(([x, y, h]) => (
-        <rect key={x} x={x} y={y} width="14" height={h} rx="3" fill={x === 192 ? C.teal : C.mint} />
-      ))}
-      <path d="M124 92 L150 80 L172 70 L204 50" stroke={C.coral} strokeWidth="3" fill="none" strokeLinecap="round" />
-      <path d="M198 46 L206 49 L202 57" stroke={C.coral} strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      {/* coins */}
-      {[0, 1, 2, 3].map((i) => <ellipse key={i} cx="74" cy={148 - i * 6} rx="15" ry="5" fill={C.sun} stroke="#d9a51f" />)}
-      <Person x={60} y={36} s={0.95} shirt={C.tealDark} skin={C.skin[0]} hair={C.hair[1]}>
-        <rect x="14" y="30" width="7" height="28" rx="3.5" fill={C.tealDark} transform="rotate(-60 17 32)" />
-      </Person>
-      <Tag x={166} y={142} text="Yield 3.8% · estimate" color="#8a5a00" />
+    <Frame ids={ids}>
+      <defs>
+        <linearGradient id={ids.fade} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor={C.teal} stopOpacity=".22" /><stop offset="1" stopColor={C.teal} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <Card ids={ids} x={16} y={16} w={208} h={148}>
+        <T x={14} y={20} size={7} fill={C.muted}>Price per sq ft, this area</T>
+        <T x={14} y={38} size={15} weight={750}>₹10,250</T>
+        <Pill x={94} y={27} text="Four-year trend" fill={C.tealSoft} color={C.tealDark} />
+        <g transform="translate(16 52)">
+          {[0, 18, 36].map((y) => <line key={y} x1="0" x2="176" y1={y + 4} y2={y + 4} stroke={C.line} strokeDasharray="2 3" />)}
+          <path d={`${line} L176 56 L0 56 Z`} fill={`url(#${ids.fade})`} />
+          <path d={line} fill="none" stroke={C.teal} strokeWidth="2" strokeLinejoin="round" />
+          <circle cx="176" cy="10" r="3" fill={C.white} stroke={C.teal} strokeWidth="2" />
+          <T x={0} y={66} size={6} fill={C.faint}>2022</T>
+          <T x={176} y={66} size={6} fill={C.faint} anchor="end">2026</T>
+        </g>
+        <line x1="14" x2="194" y1="126" y2="126" stroke={C.line} />
+        <T x={14} y={141} size={7} fill={C.muted}>Rental yield</T>
+        <T x={66} y={141} size={7.4} weight={700}>3.8%</T>
+        <Pill x={150} y={132} text="Estimate" fill={C.amberSoft} color={C.amber} />
+      </Card>
     </Frame>
   );
 }
 
 export function NeighbourhoodScene() {
+  const ids = useIds();
+  const wards: [string, string][] = [
+    ["M0 0 L70 0 L64 52 L0 60 Z", "#d6efe8"], ["M70 0 L150 0 L146 46 L64 52 Z", "#b9e3d8"],
+    ["M150 0 L216 0 L216 58 L146 46 Z", "#e3f4f0"], ["M0 60 L64 52 L72 112 L0 120 Z", "#c7e9df"],
+    ["M64 52 L146 46 L150 104 L72 112 Z", "#9fd8cb"], ["M146 46 L216 58 L216 120 L150 104 Z", "#d6efe8"],
+    ["M0 120 L72 112 L78 156 L0 156 Z", "#e3f4f0"], ["M72 112 L150 104 L156 156 L78 156 Z", "#c7e9df"],
+    ["M150 104 L216 120 L216 156 L156 156 Z", "#b9e3d8"],
+  ];
   return (
-    <Frame bg={C.sky}>
-      <g transform="translate(36 30)">
-        <rect width="168" height="118" rx="12" fill={C.white} stroke={C.line} />
-        <path d="M10 18 L70 12 L80 56 L22 64 Z" fill={C.tealSoft} stroke={C.white} strokeWidth="2" />
-        <path d="M70 12 L150 16 L156 50 L80 56 Z" fill={C.mint} stroke={C.white} strokeWidth="2" />
-        <path d="M22 64 L80 56 L88 106 L14 104 Z" fill="#a8ddd0" stroke={C.white} strokeWidth="2" />
-        <path d="M80 56 L156 50 L158 106 L88 106 Z" fill={C.tealSoft} stroke={C.white} strokeWidth="2" />
-        <path d="M80 56 L156 50 L158 106 L88 106 Z" fill="none" stroke={C.tealDark} strokeWidth="3" />
-        <path d="M6 90 C50 70 110 80 162 32" stroke={C.purple} strokeWidth="4" fill="none" strokeLinecap="round" />
-        <path d="M30 6 C40 50 60 80 70 116" stroke={C.green} strokeWidth="4" fill="none" strokeLinecap="round" opacity=".85" />
-        <circle cx="122" cy="80" r="5" fill={C.coral} stroke={C.white} strokeWidth="2" />
-      </g>
-      <g transform="translate(160 112)">
-        <circle r="22" fill={C.white} fillOpacity=".55" stroke={C.ink} strokeWidth="5" />
-        <line x1="16" y1="16" x2="34" y2="34" stroke={C.ink} strokeWidth="7" strokeLinecap="round" />
-      </g>
-      <Tag x={92} y={22} text="Official ward boundary" color={C.tealDark} />
+    <Frame ids={ids}>
+      <MapBase ids={ids} x={12} y={12} w={216} h={156}>
+        {wards.map(([d, fill]) => <path key={d} d={d} fill={fill} fillOpacity=".85" stroke={C.white} strokeWidth="1.5" />)}
+        <path d="M64 52 L146 46 L150 104 L72 112 Z" fill="none" stroke={C.tealDark} strokeWidth="2.4" strokeLinejoin="round" />
+        <path d="M-6 132 C60 120 120 96 222 30" fill="none" stroke={C.purple} strokeWidth="3.4" strokeLinecap="round" />
+        <path d="M40 -6 C52 50 60 100 66 162" fill="none" stroke={C.green} strokeWidth="3.4" strokeLinecap="round" />
+      </MapBase>
+      <Card ids={ids} x={128} y={100} w={94} h={60}>
+        <T x={10} y={16} size={7.2} weight={700}>Inside this ward</T>
+        {[["Schools", "12"], ["Hospitals", "4"], ["Metro stations", "2"]].map(([k, v], i) => (
+          <g key={k}>
+            <T x={10} y={29 + i * 10.5} size={6.6} fill={C.muted}>{k}</T>
+            <T x={84} y={29 + i * 10.5} size={6.6} weight={700} anchor="end">{v}</T>
+          </g>
+        ))}
+      </Card>
+      <Pill x={20} y={20} text="Official ward boundary" fill={C.white} color={C.tealDark} />
     </Frame>
   );
 }
 
 export function TrustScene() {
+  const ids = useIds();
+  const rows: [string, string, string, string, string][] = [
+    ["Metro station", "400 m", "Measured", C.greenSoft, C.green],
+    ["Units available", "48", "From builder", C.blueSoft, C.blue],
+    ["Price per sq ft", "₹10,250", "Estimate", C.amberSoft, C.amber],
+  ];
   return (
-    <Frame bg={C.tealSoft}>
-      <rect x="98" y="30" width="110" height="128" rx="10" fill={C.white} stroke={C.line} />
-      <rect x="133" y="22" width="40" height="16" rx="5" fill={C.teal} />
-      {[{ y: 58, label: "Measured", fill: "#e5f4ec", color: C.green }, { y: 86, label: "From builder", fill: "#e5f4ec", color: C.green },
-        { y: 114, label: "Estimate", fill: "#fdf3dc", color: "#8a5a00" }].map((r) => (
-        <g key={r.y}>
-          <rect x="110" y={r.y - 4} width="40" height="6" rx="3" fill={C.line} />
-          <rect x="110" y={r.y + 6} width="26" height="5" rx="2.5" fill={C.line} />
-          <rect x="152" y={r.y - 6} width="46" height="16" rx="8" fill={r.fill} />
-          <text x="175" y={r.y + 5} textAnchor="middle" fontSize="7.6" fontWeight="700" fill={r.color} fontFamily="Inter, sans-serif">{r.label}</text>
-        </g>
-      ))}
-      <Person x={58} y={44} shirt={C.coral} skin={C.skin[1]} long hair={C.hair[0]}>
-        <rect x="12" y="32" width="7" height="26" rx="3.5" fill={C.coral} transform="rotate(-50 15 34)" />
-      </Person>
-      <g transform="translate(206 140)">
-        <circle r="13" fill={C.teal} />
-        <path d="M-6 0 L-1 5 L7 -5" stroke={C.white} strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      </g>
+    <Frame ids={ids}>
+      <Card ids={ids} x={20} y={22} w={200} h={136}>
+        <T x={14} y={21} size={8} weight={700}>Where each figure comes from</T>
+        {rows.map(([label, value, source, bg, fg], i) => (
+          <g key={label} transform={`translate(14 ${36 + i * 33})`}>
+            <line x1="0" x2="172" y1="0" y2="0" stroke={C.line} />
+            <T x={0} y={14} size={6.6} fill={C.muted}>{label}</T>
+            <T x={0} y={25} size={8.4} weight={700}>{value}</T>
+            <Pill x={172 - (source.length * 6.6 * 0.56 + 12)} y={9} text={source} fill={bg} color={fg} />
+          </g>
+        ))}
+      </Card>
     </Frame>
   );
 }
-
-/** The map, as a picture: wards, metro lines in their colours and projects with fit scores. */
-
-
-
